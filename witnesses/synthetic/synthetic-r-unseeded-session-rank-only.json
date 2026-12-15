@@ -1,0 +1,38 @@
+{
+  "schema": "seed42/1",
+  "id": "synthetic-r-unseeded-session-rank-only",
+  "source": {
+    "kind": "synthetic",
+    "citation": "Synthetic test case made for this repository; not from any paper.",
+    "locator": "Same values as synthetic-r-unseeded-session, claimed by ordering alone"
+  },
+  "disclosure": "synthetic",
+  "values": [
+    "100.5",
+    "113.1",
+    "107.1",
+    "70.6",
+    "95.4",
+    "96.5",
+    "118.7",
+    "108.6",
+    "92",
+    "72.4",
+    "86.5",
+    "118.4",
+    "106.3",
+    "117.1",
+    "112.6",
+    "107.7",
+    "121.6",
+    "118",
+    "129.5",
+    "100.1"
+  ],
+  "claim": {
+    "kind": "rank",
+    "stream": "r_mt:rnorm",
+    "seed": 1114971430,
+    "skip_words": 0
+  }
+}

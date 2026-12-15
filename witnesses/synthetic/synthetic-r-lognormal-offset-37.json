@@ -1,0 +1,44 @@
+{
+  "schema": "seed42/1",
+  "id": "synthetic-r-lognormal-offset-37",
+  "program": "synthetic-r-lognormal-two-groups",
+  "source": {
+    "kind": "synthetic",
+    "citation": "Synthetic test case made for this repository; not from any paper.",
+    "locator": "Rscript -e 'set.seed(1987654321); invisible(rnorm(37)); round(exp(1.2 + 0.4*rnorm(20)), 2)'"
+  },
+  "disclosure": "synthetic",
+  "values": [
+    "3.56",
+    "4.17",
+    "2.8",
+    "8.52",
+    "4.3",
+    "4.15",
+    "3.59",
+    "5.97",
+    "3.58",
+    "4.11",
+    "5.36",
+    "3.27",
+    "1.3",
+    "3.91",
+    "2.94",
+    "3.59",
+    "2.17",
+    "5.23",
+    "3.14",
+    "1.4"
+  ],
+  "claim": {
+    "kind": "recipe",
+    "stream": "r_mt:rnorm",
+    "seed": 1987654321,
+    "skip_words": 74,
+    "transform": {
+      "kind": "exp_affine",
+      "a": 1.2,
+      "b": 0.4
+    }
+  }
+}

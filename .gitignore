@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.coverage
+htmlcov/
+tools/rseed_scan
+.pytest_cache/
+site/
+leads/
+tools/rseed_index
+tools/numpy_index
+tools/rseed_deep
+tools/rseed_filter
+tools/rseed_int
+tools/rseed_sorted
+tools/rseed_stride
+tools/*_cuda
