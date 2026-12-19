@@ -38,8 +38,7 @@
  * stride); replaying at the printed rounding tells them apart.
  *
  * Evidence. The full sweep tests 2^32 seeds x 23 (stream, stride) pairs x 2
- * directions x sequences. With the 34,221-line corpus that is 2^52.59, so a hit must
- * carry at least 62.59 bits and the default min_bits is 63. Sequences whose whole line
+ * directions x loaded sequences; the default min_bits is 63. Sequences whose whole line
  * carries fewer than min_bits bits are dropped before the scan and never reported.
  * (Counting rnorm and runif separately is conservative, given the near-equivalence.)
  *
@@ -61,7 +60,6 @@
 #define PREFIX_WORDS ((PREFIX - 1) * W_MAX + 2)
 #define MAX_WORDS ((MAX_N - 1) * W_MAX + 2)
 #define DEFAULT_MIN_BITS 63.0
-#define CORPUS_LINES 34221.0
 
 typedef struct { uint32_t a, c; } affine32;
 
@@ -188,15 +186,15 @@ int main(int argc, char **argv) {
     for (int c = 0; c < N_CODES; c++) ix.start[c + 1] += ix.start[c];
     if (usable == 0) { fprintf(stderr, "no sequence carries min_bits=%.2f\n", min_bits); return 2; }
 
-    const double log2_full = 32.0 + log2((double)n_combos * 2.0 * usable);
-    const double log2_corpus = 32.0 + log2((double)n_combos * 2.0 * CORPUS_LINES);
+    const double log2_usable = 32.0 + log2((double)n_combos * 2.0 * usable);
+    const double log2_loaded = 32.0 + log2((double)n_combos * 2.0 * n_seqs);
     fprintf(stderr, "sequences=%d usable=%d weak=%d entries=%zu skipped_short=%d skipped_ties=%d "
-                    "min_bits=%.2f log2_search(full sweep, these sequences)=%.2f needs>=%.2f "
-                    "(corpus: %.2f needs>=%.2f) threads=%d\n",
+                    "min_bits=%.2f log2_search(full sweep, usable)=%.2f needs>=%.2f "
+                    "(all loaded: %.2f needs>=%.2f) threads=%d\n",
             n_seqs, usable, weak, n_entries, ix.skipped_short, ix.skipped_ties, min_bits,
-            log2_full, log2_full + 10.0, log2_corpus, log2_corpus + 10.0, omp_get_max_threads());
-    if (min_bits < log2_full + 10.0)
-        fprintf(stderr, "WARNING: min_bits %.2f is below the evidence threshold %.2f\n", min_bits, log2_full + 10.0);
+            log2_usable, log2_usable + 10.0, log2_loaded, log2_loaded + 10.0, omp_get_max_threads());
+    if (min_bits < log2_usable + 10.0)
+        fprintf(stderr, "WARNING: min_bits %.2f is below the evidence threshold %.2f\n", min_bits, log2_usable + 10.0);
 
     const uint32_t *start = ix.start;
     uint64_t n_hits = 0, n_candidates = 0;

@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from seed42.certificate import CertificateError, load_certificate, parse_certificate
 from seed42.generators import STREAMS, draws
-from seed42.verify import Outcome, main, search_bits, verify
+from seed42.target import TargetError, TargetStore, load_target, parse_target
+from seed42.verify import FailureReason, Outcome, ReplayKind, main, search_bits, verify, verify_certificate
 from seed42.witness import WitnessError, load_witness, parse_witness
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -481,3 +483,165 @@ def test_seal_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     seal_module.check_reveal(sealed, _published(), salt)
     path.write_text("{}")
     assert seal_module.main([str(path)]) == 1 and seal_module.main([]) == 2
+
+
+# --- versioned targets and target-bound certificates ----------------------------------------
+
+SYNTHETIC_TARGETS = ROOT / "targets" / "synthetic"
+SYNTHETIC_CERTS = ROOT / "certificates" / "synthetic"
+
+
+def _raw_target() -> dict:
+    return json.loads(
+        (SYNTHETIC_TARGETS / "synthetic-r-lognormal-seed-outside-dictionary.v1.json").read_text()
+    )
+
+
+def _raw_cert(name: str = "synthetic-r-lognormal-seed-outside-dictionary") -> dict:
+    return json.loads((SYNTHETIC_CERTS / f"{name}.json").read_text())
+
+
+def test_target_bound_certificate_passes_and_distinguishes_replay_kind() -> None:
+    store = TargetStore.from_paths([SYNTHETIC_TARGETS])
+    recipe = verify_certificate(
+        load_certificate(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary.json"),
+        store,
+    )
+    rank = verify_certificate(
+        load_certificate(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary-rank-only.json"),
+        store,
+    )
+    assert recipe.outcome is Outcome.STRONG
+    assert recipe.replay_kind is ReplayKind.EXACT_VALUES
+    assert recipe.failure_reason is None
+    assert rank.outcome is Outcome.MATCH
+    assert rank.replay_kind is ReplayKind.ORDER_ONLY
+    assert rank.replay_kind is not ReplayKind.EXACT_VALUES
+    assert rank.failure_reason is None
+
+
+def test_legacy_rank_witness_reports_order_only_never_exact_values() -> None:
+    recipe = verify(parse_witness(raw("synthetic-r-unseeded-session")))
+    rank = verify(parse_witness(raw("synthetic-r-unseeded-session-rank-only")))
+    assert recipe.replay_kind is ReplayKind.EXACT_VALUES
+    assert rank.replay_kind is ReplayKind.ORDER_ONLY
+
+
+def test_substituted_target_fails_even_when_new_recipe_fits() -> None:
+    store = TargetStore.from_paths([SYNTHETIC_TARGETS])
+    z = draws("r_mt:rnorm", 42, 20)
+    alt_values = [f"{round(100.0 + 15.0 * v, 2):.2f}" for v in z]
+
+    # Build a self-consistent substituted target under the same (id, version).
+    alt_raw = _raw_target()
+    alt_raw.pop("digest")
+    alt_raw["values"] = alt_values
+    alt_target = parse_target(alt_raw)
+    alt_claim = {
+        "kind": "recipe",
+        "stream": "r_mt:rnorm",
+        "seed": 42,
+        "skip_words": 0,
+        "transform": {"kind": "affine", "a": 100.0, "b": 15.0},
+    }
+    # Sanity check: the alternative recipe genuinely fits the substituted target.
+    alt_cert = parse_certificate(
+        {
+            "schema": "seed42-certificate/1",
+            "id": "cert-substituted",
+            "target": {"id": alt_target.id, "version": alt_target.version, "digest": alt_target.digest},
+            "claim": alt_claim,
+        }
+    )
+    assert verify_certificate(alt_cert, TargetStore([alt_target])).outcome is Outcome.STRONG
+
+    # 1. Against the independently pinned target store, the substituted digest fails.
+    against_real = verify_certificate(alt_cert, store)
+    assert against_real.outcome is Outcome.MISMATCH
+    assert against_real.replay_kind is ReplayKind.NONE
+    assert against_real.failure_reason is FailureReason.TARGET_DIGEST_MISMATCH
+
+    # 2. Keeping the real digest with the alternative recipe also fails replay.
+    spoofed = _raw_cert()
+    spoofed["claim"] = alt_claim
+    replay_fail = verify_certificate(parse_certificate(spoofed), store)
+    assert replay_fail.outcome is Outcome.MISMATCH
+    assert replay_fail.replay_kind is ReplayKind.NONE
+    assert replay_fail.failure_reason is FailureReason.VALUE_MISMATCH
+
+    # 3. Even a shifted target that preserves rank order fails digest binding on a rank claim.
+    shifted_raw = _raw_target()
+    shifted_raw.pop("digest")
+    shifted_raw["values"] = [f"{float(v) + 1000.0:.2f}" for v in shifted_raw["values"]]
+    shifted_store = TargetStore([parse_target(shifted_raw)])
+    rank_cert = load_certificate(
+        SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary-rank-only.json"
+    )
+    shifted_verdict = verify_certificate(rank_cert, shifted_store)
+    assert shifted_verdict.outcome is Outcome.MISMATCH
+    assert shifted_verdict.failure_reason is FailureReason.TARGET_DIGEST_MISMATCH
+
+
+def test_missing_target_and_embedded_certificate_values_are_rejected() -> None:
+    cert = load_certificate(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary.json")
+    missing = verify_certificate(cert, TargetStore())
+    assert missing.outcome is Outcome.MISMATCH
+    assert missing.failure_reason is FailureReason.TARGET_NOT_FOUND
+
+    embedded = _raw_cert()
+    embedded["values"] = _raw_target()["values"]
+    with pytest.raises(CertificateError):
+        parse_certificate(embedded)
+
+
+def test_target_validation_and_store_conflict_detection() -> None:
+    good = load_target(SYNTHETIC_TARGETS / "synthetic-r-lognormal-seed-outside-dictionary.v1.json")
+    bad_shape = _raw_target()
+    bad_shape.pop("digest")
+    bad_shape["shape"] = [4, 4]
+    with pytest.raises(TargetError):
+        parse_target(bad_shape)
+
+    too_precise = _raw_target()
+    too_precise.pop("digest")
+    too_precise["values"][0] = "4.688"
+    with pytest.raises(TargetError):
+        parse_target(too_precise)
+
+    conflicting_raw = _raw_target()
+    conflicting_raw.pop("digest")
+    conflicting_raw["values"][0] = "4.70"
+    with pytest.raises(TargetError):
+        TargetStore([good, parse_target(conflicting_raw)])
+
+
+def test_scientific_notation_exponent_and_non_finite_parameters() -> None:
+    from seed42.witness import parse_value
+
+    val = parse_value("1.2e5")
+    assert val.exponent == 4 and val.half_width == 5000.0
+
+    bad = raw("synthetic-r-unseeded-session")
+    bad["claim"]["transform"]["a"] = float("inf")
+    with pytest.raises(WitnessError):
+        parse_witness(bad)
+
+
+def test_cli_verifies_target_bound_certificates(capsys: pytest.CaptureFixture[str]) -> None:
+    rc = main(
+        [
+            "--targets",
+            str(SYNTHETIC_TARGETS),
+            str(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary.json"),
+            str(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary-rank-only.json"),
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert ReplayKind.EXACT_VALUES.value in out
+    assert ReplayKind.ORDER_ONLY.value in out
+
+    # Without --targets, a target-bound certificate fails instead of passing unverified.
+    rc_missing = main([str(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary.json")])
+    assert rc_missing == 1
+

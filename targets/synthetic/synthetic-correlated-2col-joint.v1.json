@@ -1,0 +1,63 @@
+{
+  "schema": "seed42-target/1",
+  "id": "synthetic-correlated-2col-joint",
+  "version": 1,
+  "source": {
+    "kind": "synthetic",
+    "citation": "Synthetic correlated 2-column joint DGP made for this repository; not from any paper.",
+    "locator": "seed42-program/1 synthetic fixture (20x2 row-major matrix, 2 decimals, half_even)"
+  },
+  "shape": [
+    20,
+    2
+  ],
+  "selection": "20 rows x 2 columns (x, y) in row-major order",
+  "precision": {
+    "kind": "fixed_decimals",
+    "decimals": 2
+  },
+  "rounding": "half_even",
+  "values": [
+    "11.04",
+    "27.00",
+    "7.84",
+    "20.88",
+    "10.28",
+    "22.51",
+    "9.83",
+    "29.44",
+    "8.67",
+    "23.16",
+    "4.97",
+    "20.68",
+    "8.53",
+    "27.50",
+    "7.96",
+    "21.73",
+    "10.23",
+    "28.00",
+    "9.05",
+    "28.56",
+    "9.18",
+    "22.63",
+    "8.54",
+    "23.22",
+    "9.56",
+    "24.15",
+    "9.55",
+    "25.75",
+    "4.91",
+    "15.81",
+    "12.69",
+    "34.49",
+    "11.23",
+    "29.92",
+    "10.44",
+    "24.20",
+    "8.39",
+    "24.04",
+    "11.38",
+    "26.33"
+  ],
+  "digest": "468b92535c18b4f08eadc95a6181d8e9466216d445523b3a8a1916e40d088b13"
+}

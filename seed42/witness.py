@@ -7,6 +7,7 @@ passed through this transform. Nothing in it is trusted; `verify.py` replays it.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from enum import Enum
@@ -51,7 +52,9 @@ class Value:
 
     text: str
     number: float
-    half_width: float  # half a unit in the last printed digit
+    half_width: float  # half a unit in the last printed (or pinned) digit
+    decimal: Decimal
+    exponent: int  # decimal exponent of the rounding quantum (e.g. -2 for 0.01)
 
 
 @dataclass(frozen=True)
@@ -97,7 +100,7 @@ def _require(obj: Mapping[str, Any], key: str, kind: type | tuple[type, ...], wh
     return value
 
 
-def _parse_value(text: Any) -> Value:
+def parse_value(text: Any, fixed_decimals: int | None = None) -> Value:
     if not isinstance(text, str):
         raise WitnessError("values must be strings, so the published precision is kept")
     try:
@@ -106,11 +109,19 @@ def _parse_value(text: Any) -> Value:
         raise WitnessError(f"not a number: {text!r}") from exc
     if not dec.is_finite():
         raise WitnessError(f"not a finite number: {text!r}")
-    exponent = min(int(dec.as_tuple().exponent), 0)
-    return Value(text, float(dec), 0.5 * 10.0**exponent)
+    raw_exponent = int(dec.as_tuple().exponent)
+    if fixed_decimals is not None:
+        if raw_exponent < -fixed_decimals:
+            raise WitnessError(
+                f"value {text!r} has more decimal places than pinned fixed_decimals={fixed_decimals}"
+            )
+        exponent = -fixed_decimals
+    else:
+        exponent = raw_exponent
+    return Value(text, float(dec), 0.5 * 10.0**exponent, dec, exponent)
 
 
-def _parse_claim(raw: Mapping[str, Any]) -> Claim:
+def parse_claim(raw: Mapping[str, Any]) -> Claim:
     try:
         kind = ClaimKind(_require(raw, "kind", str, "claim"))
     except ValueError as exc:
@@ -134,6 +145,8 @@ def _parse_claim(raw: Mapping[str, Any]) -> Claim:
         raise WitnessError(f"claim.transform: unknown kind {name!r} (known: {sorted(TRANSFORMS)})")
     a = float(_require(tr, "a", (int, float), "claim.transform"))
     b = float(_require(tr, "b", (int, float), "claim.transform"))
+    if not math.isfinite(a) or not math.isfinite(b):
+        raise WitnessError("claim.transform: a and b must be finite numbers")
     if b == 0.0:
         raise WitnessError("claim.transform: b must be non-zero")
     return Claim(kind, stream, seed, skip_words, name, a, b)
@@ -152,7 +165,7 @@ def _parse_sealed(raw: Mapping[str, Any], source: Mapping[str, Any], claim: Clai
     ranks = _require(raw, "ranks", list, "witness")
     if any(isinstance(r, bool) or not isinstance(r, int) or r < 1 for r in ranks):
         raise WitnessError("ranks must be positive integers (equal ranks mark tied values)")
-    return commitment, tuple(Value(str(r), float(r), 0.0) for r in ranks)
+    return commitment, tuple(Value(str(r), float(r), 0.0, Decimal(r), 0) for r in ranks)
 
 
 def parse_witness(raw: Mapping[str, Any]) -> Witness:
@@ -185,7 +198,7 @@ def parse_witness(raw: Mapping[str, Any]) -> Witness:
             "(who was told, and when) before it can be recorded"
         )
 
-    claim = _parse_claim(_require(raw, "claim", dict, "witness"))
+    claim = parse_claim(_require(raw, "claim", dict, "witness"))
     if source_kind is SourceKind.SEALED:
         commitment, values = _parse_sealed(raw, source, claim)
         citation = locator = ""
@@ -193,7 +206,7 @@ def parse_witness(raw: Mapping[str, Any]) -> Witness:
         if "ranks" in raw:
             raise WitnessError("'ranks' belong to a sealed witness; give 'values'")
         commitment = None
-        values = tuple(_parse_value(v) for v in _require(raw, "values", list, "witness"))
+        values = tuple(parse_value(v) for v in _require(raw, "values", list, "witness"))
         citation = _require(source, "citation", str, "source")
         locator = _require(source, "locator", str, "source")
     if len(values) < 3:

@@ -127,3 +127,10 @@ The verifier already charges the whole seed space, every stream it knows and eve
 - **Who confirms and who notifies.** Who signs off that a paper presents values as measured, and who contacts authors and journals.
 - **Credit.** What earns it: confirming targets, recording failed searches, programs, audits. Each can be gamed in its own way.
 - **A private channel** for submissions that name a paper not yet public.
+- **How witnesses for one paper are tracked.** Added 2026-12-15, to decide later. One paper often has several witnesses: different columns, parts of a column, and sometimes more than one seed. Today each witness stands alone and repeats facts that belong to the paper. Proposal: three linked records.
+  1. *Source*, one per paper: identifiers, what the paper says about the data, who was told and when, and who first reported it.
+  2. *Target*, one per published column or block: the file, table or figure it came from, the rows, how it was extracted, and the values. A target exists whether or not anyone has matched it, so failed searches attach here too.
+  3. *Witness*, one per claim: a target, a range of its rows, the program, who found it and when.
+
+  Witnesses of one source with the same seed are blocks of one run (the `program` field already groups them). Coverage then becomes a number that can be computed: how many of a paper's targets are explained, and by how many runs. A free-text note per source holds whatever does not fit, but it is a comment on the records, not a substitute for them.
+- **Credit on a witness.** A paper and its seed can be found by one group and further columns by another. With the records above, "first reported by" sits on the source and "found by" on each witness, so both are credited truthfully. The first private set credits Blacklight (rngdetect) for every match whose seed their public case names, and Alexander Towell for the rest.

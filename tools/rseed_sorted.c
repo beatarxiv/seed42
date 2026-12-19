@@ -747,14 +747,14 @@ int main(int argc, char **argv) {
     }
     const double auto_thr = 33.0 + log2(K > 0 ? (double)K : 1.0) + 10.0;
     threshold = auto_thr > min_bits ? auto_thr : min_bits;
-    int active_per[N_STREAMS] = {0, 0}, active_m = 0, active_targets = 0;
+    int active_per[N_STREAMS] = {0, 0}, active_targets = 0;
     for (int k = 0; k < K; k++) {
         target *t = &targets[rk[k].t];
         t->active[rk[k].st] = 1;
         active_per[rk[k].st]++;
     }
     for (int t = 0; t < n_targets; t++)
-        if (targets[t].active[0] || targets[t].active[1]) { active_targets++; active_m += targets[t].id[0] == 'm'; }
+        if (targets[t].active[0] || targets[t].active[1]) active_targets++;
     free(rk);
     if (K == 0) { fprintf(stderr, "no target can reach the evidence threshold\n"); return 2; }
 
@@ -924,24 +924,24 @@ int main(int argc, char **argv) {
     free(cells);
 
     /* what is actually searched, after unscreened entries were left out */
-    int searched_targets = 0, searched_m = 0;
+    int searched_targets = 0;
     {
         unsigned char *seen = calloc((size_t)n_targets, 1);
         for (int x = 0; x < n_entries; x++) seen[entries[x].t] |= (unsigned char)(1 << entries[x].stream);
         for (int t = 0; t < n_targets; t++) {
             targets[t].active[0] = seen[t] & 1;
             targets[t].active[1] = (seen[t] >> 1) & 1;
-            if (seen[t]) { searched_targets++; searched_m += targets[t].id[0] == 'm'; }
+            if (seen[t]) searched_targets++;
         }
         free(seen);
     }
     fprintf(stderr,
-            "targets=%d skipped_short=%d skipped_long=%d evidence_pairs=%d (runif=%d rnorm=%d, in %d targets, "
-            "id m*=%d) threshold_bits=%.1f (auto %.1f) entries=%d degenerate=%d unscreened=%d "
-            "searched_targets=%d (id m*=%d) slots=%d cells=%zu nmax_runif=%d nmax_rnorm=%d words=%d threads=%d\n"
+            "targets=%d skipped_short=%d skipped_long=%d evidence_pairs=%d (runif=%d rnorm=%d, in %d targets) "
+            "threshold_bits=%.1f (auto %.1f) entries=%d degenerate=%d unscreened=%d "
+            "searched_targets=%d slots=%d cells=%zu nmax_runif=%d nmax_rnorm=%d words=%d threads=%d\n"
             "expected per seed: %.3g pass the extreme-gap filters, %.3g reach the exact check\n",
-            n_targets, skipped_short, skipped_long, K, active_per[0], active_per[1], active_targets, active_m,
-            threshold, auto_thr, n_entries, degenerate, unscreened, searched_targets, searched_m, n_slots, n_cells,
+            n_targets, skipped_short, skipped_long, K, active_per[0], active_per[1], active_targets,
+            threshold, auto_thr, n_entries, degenerate, unscreened, searched_targets, n_slots, n_cells,
             nmax_stream[0], nmax_stream[1], W2, omp_get_max_threads(), load_pre, load_full);
     if (getenv("RSEED_SORTED_LIST"))
         for (int t = 0; t < n_targets; t++)

@@ -1,0 +1,42 @@
+{
+  "schema": "seed42-target/1",
+  "id": "synthetic-r-lognormal-seed-outside-dictionary",
+  "version": 1,
+  "source": {
+    "kind": "synthetic",
+    "citation": "Synthetic test case made for this repository; not from any paper.",
+    "locator": "Rscript -e 'set.seed(1987654321); round(exp(1.2 + 0.4*rnorm(20)), 2)'"
+  },
+  "shape": [
+    20
+  ],
+  "selection": "all 20 values in published order",
+  "precision": {
+    "kind": "fixed_decimals",
+    "decimals": 2
+  },
+  "rounding": "half_even",
+  "values": [
+    "4.69",
+    "6.34",
+    "4.77",
+    "2.55",
+    "5.06",
+    "5.74",
+    "2.97",
+    "2.76",
+    "1.77",
+    "5.2",
+    "2.39",
+    "5.19",
+    "4.64",
+    "3.42",
+    "2.89",
+    "3.73",
+    "4.76",
+    "1.95",
+    "1.99",
+    "2.24"
+  ],
+  "digest": "d21068289bd6bac69421235a129682a4db197447d3bc380ee11da6155fd04de4"
+}

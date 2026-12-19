@@ -1,0 +1,15 @@
+{
+  "schema": "seed42-certificate/1",
+  "id": "cert-synthetic-seasonal-trend-noise",
+  "program": "synthetic-seasonal-trend-noise",
+  "target": {
+    "id": "synthetic-seasonal-trend-noise",
+    "version": 1,
+    "digest": "29ec3a5ecccf9f04054af91e552d8aae1f3e05978887eec26fc94641bcddbd13"
+  },
+  "claim": {
+    "kind": "program",
+    "grammar": "seed42-program/1",
+    "source": "t = arange(48)\nz = r_rnorm(4242, 48)\n320 + 0.15 * t + 2.8 * sin(2 * pi * t / 12) + 0.7 * cos(4 * pi * t / 12) + 0.3 * (z - mean(z))"
+  }
+}

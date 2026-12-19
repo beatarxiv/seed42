@@ -1,0 +1,15 @@
+{
+  "schema": "seed42-certificate/1",
+  "id": "cert-synthetic-r-lognormal-program",
+  "program": "synthetic-r-lognormal-program",
+  "target": {
+    "id": "synthetic-r-lognormal-seed-outside-dictionary",
+    "version": 1,
+    "digest": "d21068289bd6bac69421235a129682a4db197447d3bc380ee11da6155fd04de4"
+  },
+  "claim": {
+    "kind": "program",
+    "grammar": "seed42-program/1",
+    "source": "exp(1.2 + 0.4 * r_rnorm(1987654321, 20))"
+  }
+}

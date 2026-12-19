@@ -1,0 +1,21 @@
+{
+  "schema": "seed42-certificate/1",
+  "id": "cert-synthetic-r-lognormal-seed-outside-dictionary",
+  "program": "synthetic-r-lognormal-two-groups",
+  "target": {
+    "id": "synthetic-r-lognormal-seed-outside-dictionary",
+    "version": 1,
+    "digest": "d21068289bd6bac69421235a129682a4db197447d3bc380ee11da6155fd04de4"
+  },
+  "claim": {
+    "kind": "recipe",
+    "stream": "r_mt:rnorm",
+    "seed": 1987654321,
+    "skip_words": 0,
+    "transform": {
+      "kind": "exp_affine",
+      "a": 1.2,
+      "b": 0.4
+    }
+  }
+}

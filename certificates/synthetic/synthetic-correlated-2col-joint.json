@@ -1,0 +1,15 @@
+{
+  "schema": "seed42-certificate/1",
+  "id": "cert-synthetic-correlated-2col-joint",
+  "program": "synthetic-correlated-2col-joint",
+  "target": {
+    "id": "synthetic-correlated-2col-joint",
+    "version": 1,
+    "digest": "468b92535c18b4f08eadc95a6181d8e9466216d445523b3a8a1916e40d088b13"
+  },
+  "claim": {
+    "kind": "program",
+    "grammar": "seed42-program/1",
+    "source": "s = r_stream(2026)\nx = 10 + 2 * s.rnorm(20)\ne = standardize(orthogonalize(s.rnorm(20), x))\ny = 25 + 4 * (0.8 * standardize(x) + 0.6 * e)\ncolumns(x, y)"
+  }
+}
