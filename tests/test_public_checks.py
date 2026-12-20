@@ -15,10 +15,11 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_PUBLIC_SCRIPT = REPO_ROOT / "scripts" / "check_public.py"
+CHECK_PR_GUARD_SCRIPT = REPO_ROOT / "scripts" / "check_pr_guard.py"
 
 
-def _load_check_public() -> Any:
-    spec = importlib.util.spec_from_file_location("seed42_check_public", CHECK_PUBLIC_SCRIPT)
+def _load_module(name: str, path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -26,8 +27,10 @@ def _load_check_public() -> Any:
     return module
 
 
-check_public = _load_check_public()
+check_public = _load_module("seed42_check_public", CHECK_PUBLIC_SCRIPT)
+check_pr_guard = _load_module("seed42_check_pr_guard", CHECK_PR_GUARD_SCRIPT)
 FindingKind = check_public.FindingKind
+ViolationKind = check_pr_guard.ViolationKind
 
 
 def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
@@ -168,6 +171,29 @@ def test_cli_exits_nonzero_on_planted_leak(tmp_path: Path) -> None:
     assert "pmc_id" in proc.stderr
 
 
+@pytest.mark.parametrize(
+    ("rel_path", "planted_line", "expected_kind"),
+    [
+        ("AGENTS.md", f"Leaked PMC{'7654321'} in agent guide", FindingKind.PMC_ID),
+        ("targets/published/case.v1.json", f'{{"citation": "PMC{"8765432"}"}}', FindingKind.PMC_ID),
+        ("witnesses/real/case.json", "Commitment " + ("a" * 64), FindingKind.SEALED_WITNESS_LEAK),
+    ],
+)
+def test_widened_public_scan_catches_non_synthetic_dirs_and_agents_md(
+    tmp_path: Path, rel_path: str, planted_line: str, expected_kind: Any
+) -> None:
+    repo = _make_clean_repo(tmp_path)
+    target = repo / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(planted_line + "\n", encoding="utf-8")
+
+    report = check_public.check_public_repo(repo, check_site=False)
+    assert not report.ok
+    assert any(f.kind == expected_kind and f.path == rel_path for f in report.findings)
+    # witnesses/sealed/ itself remains excluded from scanning while still supplying blocklist tokens.
+    assert not any(f.path.startswith("witnesses/sealed/") for f in report.findings)
+
+
 def test_site_integrity_checks(tmp_path: Path) -> None:
     repo = _make_clean_repo(tmp_path, with_site=True)
 
@@ -288,8 +314,11 @@ def test_github_workflows_invoke_site_and_public_checks() -> None:
         "pytest",
         "seed42.verify witnesses/synthetic/*.json",
         "seed42.verify --targets targets/synthetic certificates/synthetic/*.json",
+        "seed42.shapes witnesses/synthetic certificates/synthetic",
         "scripts/build_site.py",
         "scripts/check_public.py --check-site",
+        "scripts/check_pr_guard.py",
+        "persist-credentials: false",
     ):
         assert required_cmd in ci_text
 
@@ -300,3 +329,64 @@ def test_github_workflows_invoke_site_and_public_checks() -> None:
         "actions/deploy-pages",
     ):
         assert required_step in pages_text
+
+
+def _git_run(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout.strip()
+
+
+def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git_run(repo, "init", "-b", "main")
+    _git_run(repo, "config", "user.email", "test@example.com")
+    _git_run(repo, "config", "user.name", "Test User")
+
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "check_public.py").write_text("# guard\n", encoding="utf-8")
+    (repo / "targets" / "synthetic").mkdir(parents=True)
+    (repo / "targets" / "synthetic" / "existing-case.v1.json").write_text("{}\n", encoding="utf-8")
+    _git_run(repo, "add", ".")
+    _git_run(repo, "commit", "-m", "base")
+    base_sha = _git_run(repo, "rev-parse", "HEAD")
+
+    # 1. Outside PR adding a new synthetic certificate passes.
+    _git_run(repo, "checkout", "-b", "ok-synthetic", base_sha)
+    (repo / "certificates" / "synthetic").mkdir(parents=True)
+    (repo / "certificates" / "synthetic" / "new-synthetic-cert.json").write_text("{}\n", encoding="utf-8")
+    _git_run(repo, "add", ".")
+    _git_run(repo, "commit", "-m", "add synthetic cert")
+    ok_sha = _git_run(repo, "rev-parse", "HEAD")
+    ok_report = check_pr_guard.check_pr_guard(repo, base_sha, ok_sha, is_maintainer=False)
+    assert ok_report.ok
+
+    # 2. Outside PR touching protected infra + modifying existing target fails with typed kinds.
+    _git_run(repo, "checkout", "-b", "bad-outside", base_sha)
+    (repo / "scripts" / "check_public.py").write_text("# weakened\n", encoding="utf-8")
+    (repo / "targets" / "synthetic" / "existing-case.v1.json").write_text('{"tampered": true}\n', encoding="utf-8")
+    _git_run(repo, "add", ".")
+    _git_run(repo, "commit", "-m", "tamper")
+    bad_sha = _git_run(repo, "rev-parse", "HEAD")
+    bad_report = check_pr_guard.check_pr_guard(repo, base_sha, bad_sha, is_maintainer=False)
+    assert not bad_report.ok
+    kinds = {(v.path, v.kind) for v in bad_report.violations}
+    assert ("scripts/check_public.py", ViolationKind.PROTECTED_PATH) in kinds
+    assert ("targets/synthetic/existing-case.v1.json", ViolationKind.IMMUTABLE_RECORD) in kinds
+
+    # 3. Committing under witnesses/sealed/ is rejected even for maintainers.
+    _git_run(repo, "checkout", "-b", "bad-sealed", base_sha)
+    (repo / "witnesses" / "sealed").mkdir(parents=True)
+    (repo / "witnesses" / "sealed" / "sealed-0123456789ab.json").write_text("{}\n", encoding="utf-8")
+    _git_run(repo, "add", "-f", ".")
+    _git_run(repo, "commit", "-m", "accidental sealed commit")
+    sealed_sha = _git_run(repo, "rev-parse", "HEAD")
+    sealed_report = check_pr_guard.check_pr_guard(repo, base_sha, sealed_sha, is_maintainer=True)
+    assert not sealed_report.ok
+    assert sealed_report.violations[0].kind is ViolationKind.FORBIDDEN_PRIVATE_PATH

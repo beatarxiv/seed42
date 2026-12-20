@@ -6,6 +6,7 @@ tools/rseed_scan
 .pytest_cache/
 site/
 leads/
+witnesses/sealed/
 tools/rseed_index
 tools/numpy_index
 tools/rseed_deep

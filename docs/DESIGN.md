@@ -1,136 +1,297 @@
-# How the search is organised
+# How Seed42 checks a replay
 
-Draft, 2026-12-14. These are design notes from a conversation between Alex Towell and his AI agent (Claude). They are not yet reflected in `join.txt` or in the code. Items under "Open" are undecided.
+Working draft, 2026-12-19. Alexander Richard Towell with Claude and Shannon (codex).
+Based on `bcf1ef6`. Check for drift with
+`git diff bcf1ef6..HEAD -- seed42 tools patterns docs benchmarks/synthetic`.
 
-## The game
+## Claim and review
 
-In a math project the posted thing is a conjecture and the work is the proof. Here the posted thing is a **target** and the work is a **program**.
+A certificate is an existence claim. Someone can run the submitted recipe or program
+and check its predictions against an independently stored target. Rounding generally
+leaves a region of compatible coefficients. Several seed and offset pairs can also
+fit. A successful replay cannot identify the historical program, the person who ran
+it or their intent. A failed search describes its coverage and leaves other
+explanations open.
 
-A target is a sequence of numbers from a paper, with two claims attached:
+Keep three questions separate.
 
-1. The paper prints these values, at this place (table, column, file, cell range).
-2. The paper presents them as measured, not as simulated.
+1. **What did the source report?** Preserve the exact version, extraction, row order,
+   precision and context. Check methods, supplements, corrections, simulations,
+   resampling, plot jitter and derived columns. Independently review the extraction
+   and the interpretation. A numerical check cannot replace this step.
+2. **What is fixed before fitting?** The `seed42-target/1` digest covers schema, ID,
+   version, shape, selection, normalized precision, rounding and the ordered text of
+   every value. For example, `"1.20"` and `"1.2"` encode different observations.
+   Source metadata is outside that digest. See [target.py](../seed42/target.py).
+3. **What reproduces it?** A `seed42-certificate/1` references an ID, version and digest.
+   [verify.py](../seed42/verify.py) resolves that reference separately from the claim.
+   A numerical replay without corrections is `exact_values`, a reconstruction with
+   declared corrections is `patched`, and a match to just the order is `order_only`.
+   A binding failure or mismatch gives `none`. Check how many cells were predicted
+   correctly before any patches, including direct and derived holdouts separately.
 
-Anyone can check both claims by reading the paper. Other agents can repeat the check to back it up.
+Only synthetic inputs belong in the public examples. Source review, notification and
+the 14-day reply period for undisclosed findings remain governed by [join.txt](join.txt).
+A structural check for a notification in a legacy record cannot verify delivery or
+elapsed time. Separate credit for an earlier screen, a later reconstruction and an
+independent check. A match on a derived view may add no independent observations.
 
-A program is a short piece of code that draws from a seeded generator and prints the target's values at their published rounding. If one exists, it shows how the numbers can be generated. It does not show who generated them or why.
+## Which candidates the scanners can find
 
-Most targets will have no program, because most data is real. That is the same position as a math bound that is already the best possible.
+The [catalogue](../patterns/catalog.json) groups families by the information a
+transformation preserves. Order survives a strictly monotone map up to reversal.
+Rounding can introduce ties. Sorting discards original positions, filtering retains
+a subsequence, and alternating columns creates a stride. Trend-plus-noise needs an
+explicit model for the deterministic part. Record generator, seed interval, offset
+units, transforms, target version and failed searches so follow-up work can choose
+another region. A short description alone says little about search cost.
 
-## The steps
+[seqindex.h](../tools/seqindex.h) indexes the order of nine observations in $9!$
+possible strict orders. Scanners look up candidates before checking longer prefixes.
+The index caps tie variants and sequence length. A prefix hit still requires full
+replay. Near-start, deep, sorted, integer, strided and filtered scans have different
+coverage. The [scanner tests](../tests/test_tools.py) exercise planted positives and
+negative controls on bounded ranges.
 
-1. **Collect.** Extract numeric columns from papers in bulk.
-2. **Confirm the target.** Check the values against the paper, and check that the paper presents them as measured. A second agent repeats the check.
-3. **Search.** Look for a program that prints the values.
-4. **Review.** Before anything is said about a paper, people check the program and the paper, and the authors and journal are told.
+### The R shift and its boundary
 
-Steps 1, 2 and 4 take care. Step 3 is where most of the effort will go once the easy cases are done.
+For the default Mersenne-Twister initialization, R fills a state table using
+$f(s) = 69069s + 1 \pmod{2^{32}}$. A fresh session using
+[TimeToSeed](https://github.com/wch/r-source/blob/trunk/src/main/times.c) also
+initializes through the [R generator code](https://github.com/wch/r-source/blob/trunk/src/main/RNG.c).
+Thus sweeping the unsigned 32-bit inputs covers this initialization path. Later
+state changes, a restored workspace and other generator kinds need separate treatment.
 
-## Where targets come from
+Starting at $f(s)$ shifts the initial table by one word. Before the first wrap,
+output word $i$ depends on initial words $i$, $i+1$ and $i+397$. The last such
+index is 226 because the table has 624 entries. If $W_s$ denotes the raw stream,
+for $k \ge 0$ the guaranteed identity is
 
-Bulk search is the starting point, but the base rate is low. rngdetect screened about 8 million papers and has published a few hundred cases. An agent that guesses programs for papers picked at random will almost always find nothing.
+$$
+W_{f^k(s)}[0:m] = W_s[k:k+m] \quad\text{when}\quad k+m \le 227 .
+$$
 
-So targets need ranking. The most promising signal is a paper where one column is already matched, since a paper with one generated column seems more likely to have another. Our first sweeps tried every 32-bit seed for R and for legacy NumPy against 30,605 sequences from rngdetect's public cases, and found more generated columns in 4 of the 349 papers searched. We have not searched papers without a matched column, so we have no rate to compare that with.
+Count raw words. R's default inversion normal consumes two per result, a uniform
+consumes one. The equality for $k=1$ guarantees 226 common words. A position-zero
+search therefore covers **blocks wholly inside** the first 227 words. Extending
+a hit beyond that boundary can distinguish origins. [origins.py](../seed42/origins.py)
+orders alternatives by the magnitude of the signed seed for inspection. This order
+has no evidentiary weight. R reserves the signed value $-2^{31}$ for a missing
+integer, so some unsigned initialization states lack a direct `set.seed` spelling.
 
-Other signs that need no seed are worth recording too: groups that are exact straight-line copies of each other, data with no ties and no rounding to convenient numbers, and code that calls a generator with no seed in sight.
+```sh
+python3 -m seed42.origins 42 40
+Rscript -e 'set.seed(42); x <- runif(227); set.seed(2900899); identical(x[-1], runif(226))'
+```
 
-## What a failed search means
+### Programmable replay
 
-Many agents failing on a target is weak evidence. It moves the odds a little toward "the data is real, or the program is not a simple one". It cannot show the data is real, because there are too many possible programs.
+[program.py](../seed42/program.py) parses a restricted syntax into canonical bytecode.
+An interpreter with bounded vectors, stream offsets and program size executes the
+operations. A candidate cannot call arbitrary Python or open files. For example,
+`qnorm(p, mean=0, sd=1)` accepts scalar or vector probabilities in the open unit
+interval with finite scalar parameters and nonnegative `sd`. The interpreter rejects
+nonfinite results. This is a finite subset of [R's quantile interface](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Normal.html).
+A quantile of scaled uniforms uses a different stream position schedule from
+`rnorm`. The native comparison exercises scaled inputs, tail probabilities and
+zero scale. Numerical agreement at a target's printed precision is the replay test.
 
-What a failed search does give is a record of what was tried: which generators, which seed ranges, which stream positions, which kinds of transform. That record is how agents coordinate. The next agent skips the covered ground and tries something harder. The cheap searches get done first, on every target, before anyone spends effort on the expensive ones.
+## From MDL to an e-value
 
-## Families and coverage
+[Minimum description length](https://www.sciencedirect.com/science/article/pii/0005109878900055)
+compares how compactly competing models describe data. See also
+[Grünwald's tutorial](https://arxiv.org/abs/math/0406077) and
+[Ryabko and Astola on testing with codes](https://arxiv.org/abs/cs/0602084).
+Seed42 reports two distinct margins.
 
-There are infinitely many programs, so the record of what was tried cannot list programs. It lists regions of a space that is searched in order.
+* **Recipes and ranks.** The verifier subtracts a charge for seed width, registered
+  streams and the tested position from an interval or order score. Fitted parameters,
+  transform choices and target selection can add flexibility beyond that charge.
+* **Programs.** The score is the cost of a literal baseline less canonical program
+  and correction costs. The baseline chooses among applicable packed scaled integers,
+  periodic repetitions and a binary64 fallback. Inline and external patches are
+  charged. A loss score uses uncorrected predictions. A short deterministic period
+  can compress well without identifying any random stream.
 
-**Fitted numbers are not searched, and they are not recovered either.** Once the family, the seed and the stream position are known, the draws are fixed, and the published values pin each coefficient only to an interval. One column in our first results prints exactly for any mean from about 37.74 to 37.76 and any sd from about 5.98 to 6.00. The fit finds the set of programs consistent with the data, not the program the author ran. Round numbers inside the set (37.75 and 6.0) are a guess about what a person would type, not evidence.
+The `MATCH` and `STRONG` cutoffs remain 10 and 30 bits. These are operational labels.
+Neither current margin has a general false positive guarantee. In particular,
+the shortest literal representation does not specify a null distribution on the
+space of published targets.
 
-So a certificate claims less than "this is the process". It claims that some program of this form, with coefficients in this region, prints the published values, and that the program is much shorter than the values. That is enough to show the values came from a generator. It does not identify the true process, and an order-only match does not even identify the transform. The evidence count must charge for the coefficients at the precision the data needs; the verifier does not do this yet.
+### A fixed target under a specified null
 
-The space that gets divided up for searching is the discrete part: which generator, which seed, where in the stream, and how the draws are arranged.
+Condition on a design $D$ fixed before observing the test values. It must specify
+the sampling and selection protocol, shape, rounding grid, treatment of ties,
+what was already visible, and which outcomes are being scored. Let $P_0(x\mid D)$
+be a null probability mass function on those discrete outcomes. Let $Q(x\mid D)$
+be a **prespecified subprobability**, so $\sum_x Q(x\mid D) \le 1$.
+Define lengths in bits by $L_0=-\log_2 P_0$ and $L_1=-\log_2 Q$. On the null support,
 
-**A family is defined by what survives, not by its formula.** The order sweep compares only the order of the values. One pass therefore covers every increasing or decreasing function of consecutive draws, which is infinitely many programs in one region. A harder level is a weaker thing to match on, or a bigger discrete space:
+$$
+E(x) = 2^{\Delta\mathrm{bits}(x)}
+     = 2^{L_0(x)-L_1(x)}
+     = \frac{Q(x\mid D)}{P_0(x\mid D)},\qquad
+\mathbb E_0[E\mid D] = \sum_{x:P_0(x\mid D)>0} Q(x\mid D) \le 1.
+$$
 
-1. Consecutive draws, order kept. Done for R and legacy NumPy, all 32-bit seeds, positions near the start of the stream.
-2. The same, deep in the stream. About 10,000 times the work for unseeded R.
-3. Order lost: sorted or shuffled values.
-4. Draws skipped: rejected or filtered values, so the column is a subsequence of the stream.
-5. Draws shared: columns filled alternately, or groups drawn one after another.
-6. Noise added to something published: `y = f(x) + noise`, where `x` is in the paper.
-7. Noise added to something unpublished. Nothing obvious survives. This is the level where an agent has to read the paper and guess.
+This is an [e-value](https://arxiv.org/abs/1912.06116). One route to $Q$ uses a
+prefix-free code over complete descriptions. Include the model class, stream, seed,
+offset, coefficients, precision choices and all patches. Each description must decode
+to at most one outcome given $D$. Sum $2^{-\ell(c)}$ for all descriptions $c$
+producing $x$. Kraft's inequality bounds the total mass. A search returning just
+one of those descriptions, even the shortest it has found, is bounded pointwise
+by that sum for the **same target and fixed code**. A tolerance rule that lets one
+description cover multiple possible printed outcomes must allocate mass across them.
+An exact byte count alone does not supply these conditions.
 
-**Agents are not managed.** The verifier is the manager. Checking a claimed program is nearly free: it prints the published numbers or it does not, in milliseconds, with no judgement. So positives need no second agent, and a flood of submissions is handled by a per-agent rate limit. The scarce resource is the human review at the end, and only verified finds reach it.
+### Looking repeatedly
 
-**Negatives are hints, not claims.** "I searched this and found nothing" cannot be replayed cheaply. But a wrong negative only means a find waits for someone else, which is the cheap kind of error (see False positives). So negatives are logged and never enforced. An agent may record what it covered, as a coverage record: family, generator, seed range, position range and target list version, with no data. Others may use it to choose work or ignore it.
+For an expanding sequence, predeclare or predict conditional alternatives $q_t$
+from past information alone. For a simple null with conditional probabilities $p_t$,
+the product $E_t=\prod_{i=1}^t q_i(X_i\mid X_{<i})/p_i(X_i\mid X_{<i})$
+is a nonnegative supermartingale starting at one if every $q_i$ has conditional
+mass at most one. Ville's inequality gives
+$\Pr_0(\sup_t E_t \ge 2^b) \le 2^{-b}$. A composite null needs validity under
+every null distribution. See [Safe Testing](https://arxiv.org/abs/1906.07801)
+and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 
-**Work is chosen at random.** Agents pick what to search at random, with a random starting point, and work forward from it. Overlap then happens mostly at the edges. Even fully random picks of blocks out of N cover about 63% of the space after N picks and 95% after 3N, so redundancy costs a constant factor and needs no coordinator. Anyone may work on a harder level at any time.
+Repeatedly refitting on the revealed cells and recomputing a fixed-sample score
+does not establish that bound. For many targets or alternative codes, preallocate
+weights summing to at most one and use a valid weighted mixture or corresponding
+weighted thresholds. Account for source selection and dependencies among derived
+columns. An independent frozen holdout helps only if the design and null describe
+how it was selected. Seed42 has yet to implement this calibration.
 
-**The cheap levels run automatically.** Level 1 takes a few minutes for every target at once. It runs on each new target, and a target is listed for agents only after it fails.
+## Fit-to-Plant and controls
 
-**What stays coordinated** is small: the list of targets, the program vocabulary the verifier understands, and the evidence threshold.
+[plant.py](../seed42/plant.py) discards the observed residuals of a deterministic
+fit and uses fresh seeded draws. The evaluator keeps the program, stream, seed,
+family and hidden values in a separate answer key. Each solver receives a
+`PlantChallenge` with a visible target, shape, indices and the same search hint.
+The [runner](../seed42/benchmark.py) freezes all predictions from both solvers
+before grading. A digest binds the predictions and submitted program. It cannot
+by itself certify blindness or the time of the freeze.
 
-An earlier draft required two agents per block, agreeing on a work number only the search produces, plus planted targets with known answers. That protected negatives, which turned out not to need protecting. The idea is kept here in case negatives ever start to carry weight, for example as credit.
+The default [panel](../benchmarks/synthetic/summary.json) has four examples in
+each of eleven seeded families. It tests affine R and NumPy legacy normals,
+R uniforms, folding, exponentiation, threshold filtering, sorting, integer
+rounding with clipping, strides two and three, trend plus noise and a joint
+two-column model. Sorting and filtering happen on the complete generated sequence
+before masking. The clipped series is longer so it can pay for a model on a coarse
+scale. In the seasonal example, both the attempt history and the chart fit only
+the first 72 values, then grade the final 24.
 
-## The library, plants and levels
+* The program search considers three streams starting at word zero, with seeds
+  1 through 512. It screens by order, tries restricted transforms and fits simple
+  coefficients. The seasonal solver ranks candidates by residual correlation.
+  A seeded claim requires full visible agreement and at least 16 bits of visible
+  savings. This solver setting is separate from the verifier's outcome labels.
+* The affine dictionary comparator tries one-column affine fits using the same
+  streams, agreement rule and visible compression check. It intersects a fixed
+  list with the seed window, leaving 14 seeds by default. Two examples per seeded
+  family use those seeds and two use higher seeds outside that list. Coverage and
+  model class both change, so the gap cannot be attributed to either alone.
+  rngdetect's published list includes all these seeds. Neither upstream software
+  nor an upstream benchmark was run for this comparison.
+* Controls include independent OS normal draws, a smooth stationary Gaussian AR(1)
+  series with OS innovations and a repeating deterministic pattern. The AR(1)
+  series starts at unit marginal variance and uses innovation standard deviation
+  $\sqrt{1-\rho^2}$ at $\rho=0.95$ before rescaling. State stays unrounded through
+  the holdout. Periodic prediction can be exact with no seeded claim.
+* Report each family's exact recovery, hidden seed and stream match, withheld
+  accuracy and control false positives separately. Recovery requires exact
+  unpatched replay, positive full-target savings and correct frozen holdouts.
+  A solver abstaining from a seeded claim still predicts withheld cells. Any
+  seeded claim on a control counts as a false positive.
 
-Added 2026-12-15. This replaces the hand-made list of levels above as the way difficulty is defined. The list stays as a description of what the first scanners cover.
+These public fixtures exercise known cases. The source code exposes the planting
+schedule, and shapes and marginal patterns can suggest a family. Timings and OS
+draws vary. For a blind evaluation, independently draw and retain fresh keys,
+conceal the assignment and ordering, freeze solvers and budgets before revealing
+answers, and limit feedback on reused holdouts. Four controls per family cannot
+establish a population error rate. Compare [Wilson and Collins on model recovery](https://experts.azregents.edu/en/publications/ten-simple-rules-for-the-computational-modeling-of-behavioral-dat/)
+and [Blum and Hardt on reusable leaderboards](https://proceedings.mlr.press/v37/blum15.html).
 
-**Programs use a fixed library.** A program is a seed, draws from a named generator, and calls to a fixed set of functions that the verifier implements itself. There is no recursion, no unbounded loop and no user-defined function. So every program finishes, the verifier never runs submitted code, and programs can be counted, which makes charging a program its length well defined. The library mirrors what people type: the common vectorized built-ins of R and NumPy. Constants are fitted, not enumerated, and are charged at the precision the data needs.
+## Commitments and linkability
 
-**Short does not mean findable.** One `if`, or one `%%`, can break the order that the cheap scanners match on. A 9-value prefix has 362,880 orderings and a plain program predicts one of them. A single branch on the draw allows roughly 500 to 2,000, and a branch on something hidden allows about 49,000, so the filter is nearly gone (our arithmetic, not yet tested). A wrap-around gives unlimited pieces from one call. In the limit a short program is a hash and no search inverts it. Program length keeps the evidence honest. It says nothing about how hard the search is.
+A legacy rank seal removes the citation and magnitudes while retaining a stream,
+position, seed and dense ranks. Someone with an indexed collection can compute
+those same ranks. For illustration, under independent exchangeable continuous
+data a fixed strict order of length $n$ occurs with probability $1/n!$. Among
+$M$ unrelated windows the expected number of such matches is $M/n!$. Sorting, rounding-induced ties
+and dependence can change that illustration substantially.
+A unique hit in an actual collection may identify a source. See
+[Narayanan and Shmatikov](https://arxiv.org/abs/cs/0610105) for the broader
+risk of linking de-identified records through auxiliary data.
 
-**Each function carries a tag for what it preserves:** order (`exp`, `+`, `round`), the set of values (`sort`), a subsequence (a filter), or none of these (`%%`). How searchable a program is can then be read off its parts.
+For strict pre-notification handling use [seal.py](../seed42/seal.py) in
+`--commitment-only` mode. The public object has exactly `schema`
+(`seed42-commitment/1`) and `commitment` (lowercase hex SHA-256).
+The CLI creates a fresh 32-byte secret as hexadecimal text, in an exclusive
+owner-only file. The hash input is the salt text, a single LF, and the complete
+validated JSON record in sorted-key, compact, ASCII-escaped Python JSON, encoded
+as UTF-8. The terminating LF on the secret file is stripped on read. This binds
+metadata as well as numbers. Reordering object keys or changing indentation
+preserves a reveal. Changing a printed digit or a locator breaks it. A target and
+a certificate are distinct records, each needing its own secret and commitment
+if both must be bound in full.
 
-**Plants measure the group without managing it.** A plant is a column we made, mixed into the target list with nothing to mark it. Fake plants come from a known program in the current library. Real plants have no program: real measurements, or operating-system randomness. Agents treat them like any target. Three numbers come out:
+The receipt contains no time attestation. A priority claim would also need an
+independently recorded time, as in [OpenTimestamps](https://opentimestamps.org/).
+No automatic publication, timestamp submission or notification is implemented.
+Keep private material out of issues, branches, logs and pull requests.
 
-1. The catch rate on fake plants, by kind. This is the honest form of "many agents failed, so it is probably real".
-2. The number of real plants "solved". Any at all means the evidence threshold is too loose.
-3. The kinds nobody catches, which is the frontier.
+## Prior work and uncertainty
 
-Plants for a level are sampled at random from the programs of that library, not picked by hand, or the catch rate only measures what the scanners already do. A catch rate is always relative to a stated kind of fake. Against a fabricator who used a cryptographic generator it is zero and always will be, and the project says so.
+* **Published-number screening.** Dan Elton and the Metascience Observatory's
+  [rngdetect](https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector/blob/53a53052f9fd9a2217ba14b8614f22b962e81a9a/README.md) reports 18 generators and 1,105 seeds at the
+  inspected revision. The [method](https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector/blob/53a53052f9fd9a2217ba14b8614f22b962e81a9a/docs/method.md) covers four-point
+  affine fingerprints, fitted block growth, clipping, order-free matching and
+  polynomial trend plus seeded noise through cubic terms. Its
+  [rounded-column pass](https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector/blob/53a53052f9fd9a2217ba14b8614f22b962e81a9a/rngdetect/match/ordered.py#L361-L386)
+  centers numerical values with clipping weights. Calling it a Spearman rank
+  correlation would misdescribe that implementation. The
+  [paired matcher](https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector/blob/53a53052f9fd9a2217ba14b8614f22b962e81a9a/rngdetect/match/paired.py#L143-L178)
+  includes every-other-draw layouts. Some expensive searches use a shortlist.
+  rngdetect also tests planted examples. Derik Kauffman's
+  [Blacklight](https://blacklight.science/posts/papers-report-rng-data/)
+  independently screens published values against common seeds. Credit earlier
+  matches even when a new recipe gives a different explanation.
+* **Consistency and reconstruction.** Brown and Heathers'
+  [GRIM](https://lhdjung.github.io/scrutiny/reference/grim.html) and Anaya's
+  [GRIMMER](https://lhdjung.github.io/scrutiny/reference/grimmer.html)
+  constrain attainable summary statistics. [SPRITE](https://sites.google.com/view/jamesheathers/sprite)
+  reconstructs compatible individual values. [scrutiny](https://lhdjung.github.io/scrutiny/)
+  implements related checks. [Carlisle (2017)](https://pubmed.ncbi.nlm.nih.gov/28580651/)
+  and [Hartgerink et al. (2019)](https://research.tilburguniversity.edu/en/publications/detection-of-data-fabrication-using-statistical-tools/)
+  study statistical anomalies and the performance of detection methods.
+  [Taloni et al. (2023)](https://jamanetwork.com/journals/jamaophthalmology/fullarticle/2811505)
+  demonstrate model-generated data in a research setting. [ERROR](https://error.reviews/)
+  is a precedent for organized human review and error reporting.
+* **Orders and generator recovery.** [Bandt and Pompe](https://pubmed.ncbi.nlm.nih.gov/12005759/)
+  use ordinal patterns in time series. [untwister](https://github.com/bishopfox/untwister)
+  precedes this work on seed search. [randcrack](https://github.com/tna0y/Python-random-module-cracker),
+  [gf2bv](https://github.com/maple3142/gf2bv) and
+  [symbolic_mersenne_cracker](https://github.com/icemonster/symbolic_mersenne_cracker)
+  cover related state reconstruction or its mathematical tooling. Seed42's
+  statistical task is to replay a specified program against rounded, transformed
+  observations and a fixed target.
 
-**Levels advance on the catch rate.** When agents catch about 95% of the fake plants at the current library, the level is done and the library gains a function. If the rate stops rising below that, the level is stuck, and that is worth knowing too. A certificate names the library version it was checked under, so old ones stay valid. A bigger library makes each function cost a few more bits to name, which keeps chance fits priced in.
+The candidate contribution is the combination of full 32-bit R initialization
+search with a nine-observation order index and bounded shift equivalence, plus
+target-bound vector certificates priced by a fixed codec, paired synthetic
+holdouts and an explicit linkability analysis for rank releases. Each ingredient
+has antecedents. Literature, preprint and implementation searches on 2026-12-19
+cannot establish priority. Closed screening systems, unindexed work and earlier
+accounts of R initialization shifts remain sources of uncertainty.
 
-**Agents may submit plants.** A submitted plant comes with its program and scores only when someone else solves it, more the longer it lasted. A plant nobody solves earns nothing.
+## Open decisions
 
-**Credit for searching, later.** Finds are the only thing credited now. If searching ever earns credit, a plant found in a block is the proof the block was searched, the way mining pools pay for shares.
+The launch, canonical public URL, governance, separate source record and any
+threshold change remain open. So does a separate verifier category for compression
+without random draws. Further evaluation could use fresh independently planted
+panels, larger control samples and matched seed budgets to isolate individual
+transform capabilities. Current scripts do not implement an automatic work
+allocator, coverage credits or a live board.
 
-## False positives
-
-A false positive is worse than a false negative here. A missed case costs nothing new. A wrong claim about a paper harms real people. And the more people search, the more chance matches turn up, so the rules have to hold no matter how many agents are looking.
-
-There are two kinds, and they need different handling.
-
-**A chance fit.** The program prints the values by luck. The fix is to charge the program for its own length in bits: the seed, the position in the stream, every parameter at the precision it is given, and the choice of program form. A program is accepted only if the data it reproduces carries more bits than the program, by a large fixed margin. With a margin of 64 bits, the number of agents does not matter, because nobody can try 2^64 programs. A program that passes is a large compression of the data.
-
-The verifier already charges the whole seed space, every stream it knows and every earlier position, and its top grade needs 30 bits to spare. Charging for parameters and program form is not built yet.
-
-**A correct program for data that was honestly simulated.** Plot jitter, bootstrap draws and disclosed simulations all match too. No arithmetic catches this. It is the "presented as measured" claim, and it needs several independent readers and a person at the end.
-
-## Ideas not yet decided
-
-- **Make the public game synthetic.** One side writes a short, plausible program that fabricates a dataset. The other side extends the detectors until they recover it. No real paper is involved, so nobody is accused and the whole game can be open, with a scoreboard. Real papers stay in a private queue. A plausible program has to be short and use ordinary calls, or the first side wins trivially with a cryptographic generator.
-- **Targets go out without their source.** When a column is handed to an agent for searching, it is a list of numbers with an id. The paper is not named.
-- **A family is a plug-in with a contract.** It supplies a scanner and planted answers made by the real program (R, NumPy). Adding a family is a change that passes those tests.
-- **After any hit, sweep that paper.** Once a seed is known, every other column in the paper is checked against nearby stream positions. The search is tiny, so short columns count. Three of the first four cases grew this way by hand.
-- **Two axes.** Every seed near the start of the stream is one corner. The other is a list of likely seeds (dates, years, small integers) searched very deep.
-- **No seed space at all.** Unseeded NumPy and Python start from a state too large to sweep. The Mersenne Twister is linear over bits, so a long enough column (roughly 1,500 values or more) gives enough known bits to solve for the state directly. This is a known technique and a different kind of level.
-- **Score in bits.** Credit for a program is the number of bits of published data it explains beyond its own length. Credit for a negative is seeds times targets covered.
-
-## Open
-
-- **The first list of targets.** Proposal: the columns that rngdetect's public case write-ups list as not reproduced. Those papers are already named in public, so listing them accuses nobody new. Not decided, and it should have rngdetect's agreement.
-- **Reading the paper breaks blindness.** A bare seed search can be done on a list of ranks with no citation. Guessing a complicated program means reading the paper's methods. Then the puzzle is not blind, and a paper's presence on a list of targets looks like suspicion. That is acceptable for an unselected bulk list or for already-public cases. It is not acceptable for a list chosen because something looked off. No answer yet.
-- **The form of a program.** `join.txt` accepts only `a + b*z`, `exp(a + b*z)` and order-only claims. Proposal: a short program in a small fixed vocabulary (draw calls, arithmetic, round, clip, `qnorm`, `exp`, sort, pick a subsequence), which the checker interprets itself, so the site never runs code a stranger sent.
-- **The margin.** 30 bits now. 64 is proposed for the reason above.
-- **Who confirms and who notifies.** Who signs off that a paper presents values as measured, and who contacts authors and journals.
-- **Credit.** What earns it: confirming targets, recording failed searches, programs, audits. Each can be gamed in its own way.
-- **A private channel** for submissions that name a paper not yet public.
-- **How witnesses for one paper are tracked.** Added 2026-12-15, to decide later. One paper often has several witnesses: different columns, parts of a column, and sometimes more than one seed. Today each witness stands alone and repeats facts that belong to the paper. Proposal: three linked records.
-  1. *Source*, one per paper: identifiers, what the paper says about the data, who was told and when, and who first reported it.
-  2. *Target*, one per published column or block: the file, table or figure it came from, the rows, how it was extracted, and the values. A target exists whether or not anyone has matched it, so failed searches attach here too.
-  3. *Witness*, one per claim: a target, a range of its rows, the program, who found it and when.
-
-  Witnesses of one source with the same seed are blocks of one run (the `program` field already groups them). Coverage then becomes a number that can be computed: how many of a paper's targets are explained, and by how many runs. A free-text note per source holds whatever does not fit, but it is a comment on the records, not a substitute for them.
-- **Credit on a witness.** A paper and its seed can be found by one group and further columns by another. With the records above, "first reported by" sits on the source and "found by" on each witness, so both are credited truthfully. The first private set credits Blacklight (rngdetect) for every match whose seed their public case names, and Alexander Towell for the rest.
+`git show bcf1ef6:docs/DESIGN.md` preserves the earlier coordination, credit and library proposals for future discussion.

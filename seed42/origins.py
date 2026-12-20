@@ -9,10 +9,10 @@ once through that recurrence shifts the early stream by exactly one 32-bit word:
     set.seed(2900899); runif(226)   ==   set.seed(42); runif(227)[-1]      (2900899 = 69069*42 + 1)
 
 Two consequences for a search:
-- Sweeping every seed at position 0 already covers every starting position inside the first
-  227 words. No separate offset search is needed there.
-- A seed found that way is one of a family. The seed a person typed is the member that looks
-  typed: small, round, a year. This module lists the family, most plausible first.
+- Sweeping every seed at position 0 covers blocks lying wholly within the first
+  227 words. A block crossing that boundary needs a separate check.
+- A seed found that way can have equivalent origins. Sorting by absolute signed
+  value is a display convention and cannot determine the historical seed.
 """
 
 from __future__ import annotations
@@ -34,16 +34,18 @@ def step(seed: int, steps: int) -> int:
 
 
 def as_set_seed(seed: int) -> int:
-    """The signed value to pass to set.seed()."""
+    """Signed representation. R reserves -2**31 for NA_integer_."""
     return seed - 2**32 if seed >= 2**31 else seed
 
 
 def equivalent_origins(seed: int, words: int, skip_words: int = 0) -> list[tuple[int, int]]:
-    """Every (seed, skip_words) whose block of `words` raw words equals the given one.
+    """Return (seed, skip_words) pairs guaranteed equivalent by the initial shift.
 
-    Only blocks inside the first 227 words have such a family; others return just themselves.
-    Sorted by |seed as typed|, so a typed-looking seed comes first.
+    Outside the first 227 words this returns only the supplied origin. Accidental
+    or longer overlaps are possible. Sort by absolute signed seed.
     """
+    if words < 1 or skip_words < 0:
+        raise ValueError("block length must be positive and offset nonnegative")
     if skip_words + words > FIRST_BLOCK_WORDS:
         return [(seed & MASK32, skip_words)]
     family = [
@@ -53,16 +55,24 @@ def equivalent_origins(seed: int, words: int, skip_words: int = 0) -> list[tuple
     return sorted(family, key=lambda origin: abs(as_set_seed(origin[0])))
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
     if len(argv) not in (2, 3):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
-    seed, words = int(argv[0]), int(argv[1])
-    skip_words = int(argv[2]) if len(argv) == 3 else 0
-    family = equivalent_origins(seed, words, skip_words)
+    try:
+        seed, words = int(argv[0]), int(argv[1])
+        skip_words = int(argv[2]) if len(argv) == 3 else 0
+        family = equivalent_origins(seed, words, skip_words)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     print(f"{len(family)} equivalent origins; smallest seeds first:")
     for origin_seed, position in family[:10]:
-        print(f"  set.seed({as_set_seed(origin_seed)}) then skip {position} words")
+        signed = as_set_seed(origin_seed)
+        label = f"set.seed({signed})" if signed != -(2**31) else "R internal seed 2147483648 (reserved)"
+        print(f"  {label} then skip {position} words")
     return 0
 
 

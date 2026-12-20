@@ -1,6 +1,6 @@
 {
   "schema": "seed42-patterns/1",
-  "about": "Ways generated numbers end up in a paper, written as the code that makes them. For each: what stays fixed about the draws (the invariant to search on), which claim proves it here, and whether existing screens already cover it. 'covered_by_rngdetect' is read from that project's docs/method.md and docs/generators.md at commit 3210266 (2026-12-13); check the current docs before relying on it. 'shape' is the normalised program shape (seed42/shapes.py); several recipes can share one shape, and null means no claim kind can express it yet. Counts are never stored here: run python3 -m seed42.shapes witnesses/.",
+  "about": "Recipes, search invariants and supported claim kinds. The rngdetect comparisons refer to docs/method.md, docs/generators.md and the matchers at 53a5305 (checked 2026-12-19). Recheck the active version before relying on coverage. Shapes are normalized by seed42/shapes.py. After replay, count synthetic inputs with python3 -m seed42.shapes witnesses/synthetic certificates/synthetic.",
   "patterns": [
     {
       "id": "one-group-normal",
@@ -15,7 +15,7 @@
         "transform": "affine"
       },
       "covered_by_rngdetect": "yes, for seeds in its list",
-      "open_part": "Seeds outside the list, and unseeded R sessions: sweep all 2^32 with tools/rseed_scan."
+      "open_part": "Sweep R's 32-bit initial states with tools/rseed_scan. Check shifted origins and verify the full series numerically."
     },
     {
       "id": "groups-back-to-back",
@@ -43,7 +43,7 @@
         "claim": "recipe",
         "transform": "exp_affine"
       },
-      "covered_by_rngdetect": "no (documented limit: 'exp(normal) on a linear axis')",
+      "covered_by_rngdetect": "the documented affine pass assumes a linear relation on the observed scale",
       "open_part": "Search by rank order, then fit a and b on the log scale."
     },
     {
@@ -57,7 +57,7 @@
         "claim": "rank",
         "transform": null
       },
-      "covered_by_rngdetect": "no",
+      "covered_by_rngdetect": "overlap on affine maps and rounded columns. The coarse scan uses numerical correlation. Arbitrary monotone maps need separate checking.",
       "open_part": "A rank claim needs about 24 untied values to be strong against the whole seed space. Use it to find the seed, then look for the exact transform."
     },
     {
@@ -75,18 +75,32 @@
       "open_part": "Note that R's own rexp, rgamma and rbinom do not use inversion and consume a varying number of words; they need their own streams."
     },
     {
+      "id": "normal-quantile-of-uniforms",
+      "recipe": {
+        "r": "qnorm(runif(n, 0.2, 0.8), mean=-1.25, sd=2.5)"
+      },
+      "shape": "uniform>qnorm",
+      "invariant": "For positive scale, ordering follows the uniform draws. Scaling the probability interval changes the numerical quantiles.",
+      "prove_with": {
+        "claim": "program",
+        "transform": "qnorm"
+      },
+      "covered_by_rngdetect": "related affine and correlation scans. No general normal quantile fit is documented in the cited revision.",
+      "open_part": "Use qnorm(0.2 + 0.6 * r_runif(seed, n), -1.25, 2.5). Check the complete values under the target's rounding rule."
+    },
+    {
       "id": "trend-plus-noise",
       "recipe": {
         "numpy": "y = 2*x + 1 + np.random.normal(0, 0.5, n)"
       },
-      "shape": null,
-      "invariant": "After removing a low-degree polynomial in x, the residuals are an affine image of the draws.",
+      "shape": "normal>trend",
+      "invariant": "After removing a low-degree polynomial or harmonic trend in x, the residuals are an affine image of the draws.",
       "prove_with": {
-        "claim": "none yet",
-        "transform": null
+        "claim": "program",
+        "transform": "trend"
       },
-      "covered_by_rngdetect": "yes for polynomial trends up to cubic; smooth non-polynomial trends are misses",
-      "open_part": "No claim kind here yet. A regression witness would carry the covariate and the coefficients."
+      "covered_by_rngdetect": "yes for polynomial trends through cubic. General harmonic trends need separate checking.",
+      "open_part": "Expressible via seed42-program/1 (arange, sin, cos + seeded noise); automated whole-seed-space search over general covariates remains open."
     },
     {
       "id": "mixture-with-planted-outliers",
@@ -121,42 +135,42 @@
       "recipe": {
         "r": "x <- rnorm(2 * n, m, s); x <- x[x > lower][1:n]"
       },
-      "shape": null,
+      "shape": "normal>filter",
       "invariant": "Published values are a subsequence of the stream: gaps appear where draws were discarded.",
       "prove_with": {
-        "claim": "none yet",
-        "transform": null
+        "claim": "program",
+        "transform": "filter"
       },
-      "covered_by_rngdetect": "partly (clipped values are set aside and re-admitted; a reported case skipped draws below a threshold)",
-      "open_part": "A subsequence witness would list the stream positions used. Runs between gaps can be proved now as separate recipe witnesses."
+      "covered_by_rngdetect": "partial overlap on clipping. Rejection changes the alignment of later draws.",
+      "open_part": "Expressible via seed42-program/1 (filter_gt, filter_lt, filter_between) and scanned by tools/rseed_filter; large-scale benchmark sweeps are still open."
     },
     {
       "id": "rounded-to-a-coarse-scale",
       "recipe": {
         "r": "pmin(pmax(round(rnorm(n, 4, 1.5)), 1), 7)  # a 1-7 rating"
       },
-      "shape": "normal>affine",
+      "shape": "normal>affine>clip",
       "invariant": "Each value pins its draw to a wide interval, so each carries one or two bits. Long columns are still decisive.",
       "prove_with": {
-        "claim": "recipe",
-        "transform": "affine"
+        "claim": "program",
+        "transform": "clip"
       },
-      "covered_by_rngdetect": "partly (coarse columns get a correlation scan over 32 shortlist seeds unless --deep)",
-      "open_part": "Needs about 100 or more values. Clipping to the scale ends is not modelled here yet."
+      "covered_by_rngdetect": "partial. The correlation scan uses centered numerical values and masks clip bounds.",
+      "open_part": "The synthetic panel uses integer rounding and clipping. tools/rseed_int covers unclipped integer draws. Required length depends on the grid, clipping and search space."
     },
     {
       "id": "sorted-or-shuffled-before-publication",
       "recipe": {
         "r": "sort(rnorm(n, m, s))  # or sample(x)"
       },
-      "shape": null,
+      "shape": "normal>sort",
       "invariant": "The set of values is an affine image of a stream window; the order is gone.",
       "prove_with": {
-        "claim": "none yet",
-        "transform": null
+        "claim": "program",
+        "transform": "sort"
       },
       "covered_by_rngdetect": "yes (order-free matching, shortlist seeds unless --deep)",
-      "open_part": "An order-free witness would compare sorted values with a sorted window."
+      "open_part": "Sorted streams are expressible via seed42-program/1 (sort()) and scanned by tools/rseed_sorted; arbitrary permutations without sorting still need an explicit index permutation."
     },
     {
       "id": "fresh-session-defaults",
@@ -172,7 +186,7 @@
         "transform": "affine"
       },
       "covered_by_rngdetect": "yes for MATLAB and Stata defaults; no for unseeded R",
-      "open_part": "Unseeded R: tools/rseed_scan recovers the session's seed in under a minute. Unseeded NumPy and Python draw their seed from the operating system and cannot be searched."
+      "open_part": "A position-zero R sweep covers blocks wholly within the first 227 words. Multiple starting states may fit, and later blocks need a deeper search."
     }
   ]
 }

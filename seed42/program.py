@@ -40,7 +40,7 @@ MAX_STATEMENTS = 128
 MAX_VARIABLES = 64
 MAX_VECTOR_LEN = 65_536
 MAX_LITERAL_LEN = 65_536
-MAX_SKIP_WORDS = 100_000
+MAX_SKIP_WORDS = 250_000
 MAX_PATCHES = 4_096
 MAX_OPS = 2_000
 MAX_STACK_DEPTH = 128
@@ -100,6 +100,7 @@ _OP_MEAN = 0x43
 _OP_STD = 0x44
 _OP_STANDARDIZE = 0x45
 _OP_ORTHOGONALIZE = 0x46
+_OP_QNORM = 0x47
 
 _OP_R_RNORM = 0x50
 _OP_R_RUNIF = 0x51
@@ -138,6 +139,7 @@ _BUILTINS = frozenset(
         "sin",
         "cos",
         "sqrt",
+        "qnorm",
         "round",
         "floor",
         "ceil",
@@ -905,6 +907,9 @@ class _Compiler:
             "sin": (_OP_SIN, ("x",), {}),
             "cos": (_OP_COS, ("x",), {}),
             "sqrt": (_OP_SQRT, ("x",), {}),
+            "qnorm": (
+                _OP_QNORM, ("p", "mean", "sd"), {"mean": ast.Constant(0), "sd": ast.Constant(1)}
+            ),
             "round": (_OP_ROUND, ("x", "ndigits"), {"ndigits": ast.Constant(0)}),
             "floor": (_OP_FLOOR, ("x",), {}),
             "ceil": (_OP_CEIL, ("x",), {}),
@@ -1041,6 +1046,9 @@ def _decode_and_validate(data: bytes) -> tuple[str, int]:
         elif op == _OP_CLIP:
             x, lo, hi = pop_args(3)
             push(f"clip({x}, {lo}, {hi})")
+        elif op == _OP_QNORM:
+            p, mean, sd = pop_args(3)
+            push(f"qnorm({p}, {mean}, {sd})")
         elif op == _OP_SORT:
             v, rev = pop_args(2)
             push(f"sort({v}, {rev})")
@@ -1283,6 +1291,13 @@ def _safe_sqrt(x: float) -> float:
     return math.sqrt(x)
 
 
+def _qnorm(p: float, mean: float, sd: float) -> float:
+    """R's lower-tail normal quantile on the finite-output domain."""
+    if not 0.0 < p < 1.0:
+        raise ProgramError("qnorm requires 0 < p < 1")
+    return mean + sd * _STD_NORMAL.inv_cdf(p)
+
+
 def _safe_fmean(vec: tuple[float, ...], name: str) -> float:
     try:
         mu = float(statistics.fmean(vec))
@@ -1409,6 +1424,13 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
         elif op == _OP_SQRT:
             (a,) = pop_args(1)
             push(_apply_unary(a, _safe_sqrt))
+        elif op == _OP_QNORM:
+            p, mean_raw, sd_raw = pop_args(3)
+            mean = _as_float(mean_raw, "mean")
+            sd = _as_float(sd_raw, "sd")
+            if sd < 0:
+                raise ProgramError("qnorm requires sd >= 0")
+            push(_apply_unary(p, lambda x: _qnorm(x, mean, sd)))
         elif op == _OP_ROUND:
             a, nd_raw = pop_args(2)
             nd = _as_int(nd_raw, "ndigits", lo=-MAX_ROUND_DIGITS, hi=MAX_ROUND_DIGITS)

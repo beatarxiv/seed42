@@ -83,6 +83,7 @@ class ControlKind(str, Enum):
 
     OS_RANDOM_NORMAL = "os_random_normal"
     OS_RANDOM_UNIFORM = "os_random_uniform"
+    AR1 = "ar1"
     REPEATING = "repeating"
 
 
@@ -108,9 +109,9 @@ class SearchBudgetHint:
             raise PlantError(f"budget_hint: seed_range lo ({lo}) > hi ({hi})")
         if lo < -(2**31) or hi >= 2**32:
             raise PlantError("budget_hint: seed_range must fit in 32 bits")
-        if isinstance(self.max_skip_words, bool) or self.max_skip_words < 0:
-            raise PlantError("budget_hint: max_skip_words must be >= 0")
-        if self.max_evals is not None and (isinstance(self.max_evals, bool) or self.max_evals < 1):
+        if type(self.max_skip_words) is not int or self.max_skip_words < 0:
+            raise PlantError("budget_hint: max_skip_words must be a nonnegative integer")
+        if self.max_evals is not None and (type(self.max_evals) is not int or self.max_evals < 1):
             raise PlantError("budget_hint: max_evals must be a positive integer or None")
 
     def to_dict(self) -> dict[str, Any]:
@@ -751,6 +752,7 @@ def make_control_plant(
     derived_indices: Sequence[int] = (),
     loc: float = 100.0,
     scale: float = 15.0,
+    rho: float = 0.95,
     pattern: Sequence[float] = (12.34, 56.78),
     budget_hint: SearchBudgetHint | None = None,
     grammar_version: str = DEFAULT_GRAMMAR_VERSION,
@@ -761,6 +763,9 @@ def make_control_plant(
 
     - ``ControlKind.OS_RANDOM_NORMAL`` / ``OS_RANDOM_UNIFORM``: draws cryptographic OS
       entropy via ``secrets`` (no PRNG seed exists).
+    - ``ControlKind.AR1``: stationary Gaussian AR(1) with lag-one correlation
+      ``rho``, marginal standard deviation ``scale``, and fresh OS innovations.
+      Tests may inject standard normal variates using ``entropy_fn``.
     - ``ControlKind.REPEATING``: pure deterministic repetition of ``pattern`` (compresses
       well via ``repeat(literal(...), k)`` without any PRNG).
     """
@@ -775,6 +780,18 @@ def make_control_plant(
         raw_values = [loc + scale * draw_fn() for _ in range(total_len)]
         program_source = None
         default_family = "control_os_random"
+    elif kind is ControlKind.AR1:
+        if isinstance(rho, bool) or not -1.0 < rho < 1.0:
+            raise PlantError("AR(1) requires a stationary lag-one correlation")
+        draw_fn = entropy_fn or _os_random_normal
+        innovation_sd = math.sqrt(1.0 - rho * rho)
+        state = draw_fn()
+        raw_values = [loc + scale * state]
+        for _ in range(1, total_len):
+            state = rho * state + innovation_sd * draw_fn()
+            raw_values.append(loc + scale * state)
+        program_source = None
+        default_family = "control_ar1"
     elif kind is ControlKind.REPEATING:
         if not pattern:
             raise PlantError("REPEATING control requires a non-empty pattern")

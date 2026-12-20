@@ -162,6 +162,10 @@ def test_sandbox_rejects_unsafe_or_disallowed_syntax(source: str) -> None:
         "log(0)",
         "log(-2)",
         "sqrt(-1)",
+        "qnorm([0.25, 0])",
+        "qnorm(1)",
+        "qnorm(0.5, sd=-1)",
+        "qnorm(0.9, sd=1.7e308)",
         "1e308 * 10",
         "repeat(arange(1000), 1000)",
         "arange(0, 1000000, 1)",
@@ -216,6 +220,7 @@ def test_forged_bytecode_and_nested_baseline_repeat_rejected() -> None:
     [
         "exp(1.2 + 0.4 * r_rnorm(1987654321, 20))",
         "r_runif(7, 15, skip=3) * 10 - 5",
+        "qnorm(0.2 + 0.6 * r_runif(11, 15), sd=2, mean=-0.5) + qnorm(0.5)",
         "np_normal(42, 12, 2) + np_uniform(42, 12)",
         "t = arange(24)\n320 + 0.15 * t + 2.5 * sin(2 * pi * t / 12) + 0.6 * cos(4 * pi * t / 12)",
         "z = r_rnorm(99, 60)\nsort(abs(clip(z, -2.5, 2.5)), True)[0:20:2]",
@@ -505,7 +510,7 @@ def test_program_certificate_patches_shape_and_digest_binding() -> None:
     assert v_unpatched.failure_reason is FailureReason.VALUE_MISMATCH
     assert v_unpatched.mismatches == (5,)
 
-    # With 1 external patch -> EXACT_VALUES, patch_bits > 0, still saves bits over baseline.
+    # With 1 external patch -> PATCHED (distinct from unpatched EXACT_VALUES), patch_bits > 0, still saves bits.
     patched_cert = parse_certificate(
         {
             "schema": "seed42-certificate/1",
@@ -519,9 +524,28 @@ def test_program_certificate_patches_shape_and_digest_binding() -> None:
         }
     )
     v_patched = verify_certificate(patched_cert, TargetStore([perturbed_target]))
-    assert v_patched.replay_kind is ReplayKind.EXACT_VALUES
+    assert v_patched.replay_kind is ReplayKind.PATCHED
     assert v_patched.mdl is not None and v_patched.mdl.patch_bits > 0.0
     assert v_patched.mdl.bits_saved > 0.0
+
+    # Inline patch() in DSL source must also be classified as PATCHED, never EXACT_VALUES.
+    lines = base_cert["claim"]["source"].splitlines()
+    inline_source = "\n".join([*lines[:-1], f"patch({lines[-1]}, {{5: 399.99}})"])
+    inline_patched_cert = parse_certificate(
+        {
+            "schema": "seed42-certificate/1",
+            "id": "cert-inline-patched",
+            "target": {
+                "id": perturbed_target.id,
+                "version": perturbed_target.version,
+                "digest": perturbed_target.digest,
+            },
+            "claim": {**base_cert["claim"], "source": inline_source},
+        }
+    )
+    v_inline = verify_certificate(inline_patched_cert, TargetStore([perturbed_target]))
+    assert v_inline.replay_kind is ReplayKind.PATCHED
+    assert v_inline.mdl is not None and v_inline.mdl.patch_bits > 0.0
 
     # Against the original store, the perturbed target's digest is rejected.
     v_digest = verify_certificate(patched_cert, store)
@@ -572,3 +596,10 @@ def test_cli_verifies_program_certificates(capsys: pytest.CaptureFixture[str]) -
     assert "cert-synthetic-correlated-2col-joint" in out
     assert "mdl " in out
     assert ReplayKind.EXACT_VALUES.value in out
+
+
+def test_skip_words_aligned_with_deep_scanner_limit() -> None:
+    out = run_program("r_rnorm(1, 3, 250000)")
+    assert len(out.values) == 3
+    with pytest.raises(ProgramError):
+        run_program("r_rnorm(1, 3, 250001)")

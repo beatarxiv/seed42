@@ -1,6 +1,6 @@
 {
   "schema": "seed42-fit-to-plant-showcase/1",
-  "description": "Synthetic 96-point seasonal series (non-seeded residuals) compared against its Fit-to-Plant noisy seeded plant (72 visible, 24 withheld). All fits use only indices 0..71; withheld predictions on 72..95 are frozen via SHA-256 before grading.",
+  "description": "Synthetic 96-point seasonal series compared with a noisy seeded plant. All fits use only the first 72 values. Predictions for the last 24 values are frozen with SHA-256 before grading.",
   "withheld_start": 72,
   "withheld_indices": [
     72,
@@ -1255,7 +1255,7 @@
       }
     ],
     "holdout": {
-      "freeze_digest": "ac21d3b4b0db9839a70cc6d05bd76fe0eb9a2a2528733e27db2444164c6c8d39",
+      "freeze_digest": "94985ba741eef9449beaf2db8ad4515d89803d576d3c0ae38d205d6bf64d216e",
       "target_id": "synthetic-seasonal-series",
       "target_version": 1,
       "target_digest": "09e5a0385deadd9712055edca05aa7f08506b04d292289248b38a0698a43e4b3",
@@ -2714,7 +2714,7 @@
       }
     ],
     "holdout": {
-      "freeze_digest": "1adaf892b6543af3626b923c8abec3660df6bb05417e7dd1300673281f24fcd2",
+      "freeze_digest": "de937d7a3305d5c66a21d084af07ce1b25b7cbdb97d8fd181d3d9f300276b5f5",
       "target_id": "synthetic-seasonal-plant",
       "target_version": 1,
       "target_digest": "14f27de72449e085acb479a5d4650ec2199778f6ffeb02e73ea8d04706742b61",

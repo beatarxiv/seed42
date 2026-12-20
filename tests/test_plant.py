@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,7 @@ from seed42.benchmark import (
     BENCHMARK_SUMMARY_SCHEMA,
     FIT_TO_PLANT_SHOWCASE_SCHEMA,
     BaselineSolver,
+    build_synthetic_panel,
     build_fit_to_plant_showcase,
     build_synthetic_seasonal_source,
     evaluate_submission,
@@ -30,6 +32,7 @@ from seed42.plant import (
     make_control_plant,
     make_plant_from_fit,
     make_target,
+    parse_budget_hint,
     parse_plant_challenge,
     round_series,
     round_value,
@@ -120,6 +123,35 @@ def test_os_random_control_has_no_seed_and_no_challenge_leakage(tmp_path: Path) 
     assert c_loaded == challenge
     assert k_loaded == key
     assert k_loaded.challenge_digest == c_loaded.challenge_digest
+
+
+def test_ar1_is_stationary_and_uses_unrounded_state_across_holdout() -> None:
+    draws = iter((1.0, 0.0, 1.0, -1.0, 0.004))
+    challenge, key = make_control_plant(
+        plant_id="smooth", kind=ControlKind.AR1, total_shape=(5,),
+        withheld_indices=(3, 4), loc=0, scale=1, rho=0.8, entropy_fn=draws.__next__,
+    )
+    assert key.control_kind is ControlKind.AR1
+    assert key.hidden_seed is key.stream is key.program_source is None
+    assert [v.number for v in challenge.visible_target.values] == [1.0, 0.8, 1.24]
+    assert [v.number for v in key.withheld_values] == [0.39, 0.32]
+    with pytest.raises(PlantError):
+        make_control_plant(plant_id="nonstationary", kind=ControlKind.AR1, rho=1.0)
+
+
+def test_budget_limits_candidate_pairs_and_rejects_noninteger_counts() -> None:
+    hint = SearchBudgetHint(seed_range=(1, 3), max_evals=1)
+    for field, value in (("max_evals", 1.5), ("max_skip_words", "1")):
+        with pytest.raises(PlantError):
+            parse_budget_hint({**hint.to_dict(), field: value})
+    source, fit = build_synthetic_seasonal_source(target_id="budget", n=96)
+    for limit in (1, 2):
+        challenge, _ = make_plant_from_fit(
+            source, fit, stream="r_mt:rnorm", hidden_seed=2, noise_scale=0.51,
+            withheld_indices=tuple(range(72, 96)), plant_id="budget-test",
+            centered=True, budget_hint=replace(hint, max_evals=limit),
+        )
+        assert BaselineSolver().solve(challenge).claimed_seeded is (limit == 2)
 
 
 def test_repeating_control_replays_without_prng() -> None:
@@ -331,7 +363,9 @@ def test_make_plant_from_fit_preserves_printed_precision_and_solver_abstains_out
 
 def test_benchmark_multi_family_recovery_and_zero_false_positives() -> None:
     t0 = time.perf_counter()
+    entropy = random.Random(731)
     report = run_benchmark(
+        os_entropy_fn=lambda: entropy.gauss(0, 1),
         seed_window=(1, 256),
         instances_per_family=2,
         include_attempt_progress=True,
@@ -340,25 +374,14 @@ def test_benchmark_multi_family_recovery_and_zero_false_positives() -> None:
     assert elapsed < 5.0
 
     by_family = report.by_family()
-    expected_families = [
-        "plain_normal",
-        "folded_normal",
-        "lognormal",
-        "trend_plus_seeded_noise",
-        "correlated_joint_2col",
-        "control_os_random",
-        "control_repeating",
-    ]
-    assert list(by_family.keys()) == expected_families
-
-    # Every seeded family reports high exact recovery + exact withheld prediction
-    for fam in (
-        "plain_normal",
-        "folded_normal",
-        "lognormal",
-        "trend_plus_seeded_noise",
-        "correlated_joint_2col",
-    ):
+    seeded = {
+        "plain_normal", "folded_normal", "lognormal", "numpy_normal", "r_uniform",
+        "filtered_normal", "sorted_normal", "clipped_integer", "strided_normal",
+        "trend_plus_seeded_noise", "correlated_joint_2col",
+    }
+    controls = {"control_os_random", "control_ar1", "control_repeating"}
+    assert set(by_family) == seeded | controls
+    for fam in seeded:
         fm = by_family[fam]
         assert fm.is_control is False
         assert fm.recovered_exact == fm.instances
@@ -376,22 +399,30 @@ def test_benchmark_multi_family_recovery_and_zero_false_positives() -> None:
     assert trend_fm.withheld_total_cells == 48
     assert trend_fm.withheld_exact_cells == 48
 
-    # Negative controls: strictly 0 false positives
-    os_ctrl = by_family["control_os_random"]
-    assert os_ctrl.is_control is True
-    assert os_ctrl.false_positives == 0
-    assert os_ctrl.false_positive_rate == 0.0
-
-    rep_ctrl = by_family["control_repeating"]
-    assert rep_ctrl.is_control is True
-    assert rep_ctrl.false_positives == 0
-    assert rep_ctrl.false_positive_rate == 0.0
-    assert rep_ctrl.withheld_exact_rate == 1.0
+    comparison = report.comparison
+    assert [(x.plant_id, x.family, x.n_withheld) for x in comparison.instances] == [
+        (x.plant_id, x.family, x.n_withheld) for x in report.instances
+    ]
+    affine = {f.family: f for f in comparison.families}
+    # Each affine family includes one dictionary seed and one outside it.
+    for fam in seeded:
+        expected = 1 if fam in {"plain_normal", "numpy_normal", "r_uniform"} else 0
+        assert affine[fam].recovered_exact == expected
+        assert affine[fam].seed_recovered == expected
+    for fam in controls:
+        for fm in (by_family[fam], affine[fam]):
+            assert fm.is_control and fm.false_positives == 0
+            assert fm.false_positive_rate == 0.0
+    assert by_family["control_repeating"].withheld_exact_rate == 1.0
 
     # Verify serialized summary has no pooled recovery shortcut hiding family rates
     raw = report.to_dict()
     assert raw["schema"] == BENCHMARK_SUMMARY_SCHEMA
-    assert len(raw["families"]) == 7
+    for block, results in ((raw, report.instances), (raw["comparison"], comparison.instances)):
+        for row, result in zip(block["instances"], results, strict=True):
+            assert result.holdout is not None
+            assert row["freeze_digest"] == result.holdout.freeze_digest
+    assert len(raw["families"]) == len(seeded | controls)
     assert "attempt_progress" in raw
     ap = raw["attempt_progress"]
     assert ap["schema"] == ATTEMPT_HISTORY_SCHEMA
@@ -400,6 +431,17 @@ def test_benchmark_multi_family_recovery_and_zero_false_positives() -> None:
     assert ap["noisy_plant"]["best_mdl"]["bits_saved"] > 0.0
     assert ap["noisy_plant_holdout"]["overall"]["exact"] == 24
     assert ap["noisy_plant_holdout"]["overall"]["total"] == 24
+
+
+def test_panel_shares_stream_hints_and_exercises_larger_seeds() -> None:
+    panel = build_synthetic_panel(instances_per_family=2, os_entropy_fn=lambda: 0.0)
+    hints = {challenge.budget_hint for challenge, _ in panel}
+    assert len(hints) == 1
+    hint = hints.pop()
+    assert set(hint.allowed_streams) == {key.stream for _, key in panel if not key.is_control}
+    assert {key.stream for _, key in panel if key.hidden_seed and key.hidden_seed > 256} == {
+        "r_mt:rnorm", "r_mt:runif", "numpy_legacy:standard_normal",
+    }
 
 
 def test_tampered_frozen_prediction_is_rejected_during_grading() -> None:
@@ -425,6 +467,9 @@ def test_tampered_frozen_prediction_is_rejected_during_grading() -> None:
     tampered_sub = replace(sub, frozen_prediction=tampered_frozen)
     with pytest.raises(FreezeIntegrityError):
         evaluate_submission(challenge, key, tampered_sub)
+    # Even a valid freeze must not grade a different post-reveal program.
+    with pytest.raises(FreezeIntegrityError):
+        evaluate_submission(challenge, key, replace(sub, program_source=None))
 
 
 def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
@@ -442,7 +487,9 @@ def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
     assert summary["showcase_file"] == "fit_to_plant_showcase.json"
     assert history["schema"] == ATTEMPT_HISTORY_SCHEMA
     assert showcase["schema"] == FIT_TO_PLANT_SHOWCASE_SCHEMA
-    assert len(summary["families"]) == 7
+    assert len(summary["families"]) == len(summary["comparison"]["families"]) == 14
+    assert summary["attempt_progress"] == history
+    assert history["noisy_plant_holdout"] == showcase["noisy_plant"]["holdout"]
 
     by_fam = {f["family"]: f for f in summary["families"]}
     assert by_fam["control_os_random"]["false_positives"] == 0
@@ -511,7 +558,10 @@ def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
         assert tgt["rounding"] == "half_even"
         assert tgt["precision"] == {"kind": "fixed_decimals", "decimals": 2}
         assert [s["stage"] for s in block["stages"]] == expected_stages
-        for st in block["stages"]:
+        for attempt, st in zip(history[series_key]["attempts"], block["stages"], strict=True):
+            # The two views must describe the same visible-only fits.
+            assert attempt["rmse"] == pytest.approx(st["rmse"], abs=1e-6)
+            assert attempt["exact_before_patches"] == st["exact_total"]
             assert expected_stage_keys.issubset(st.keys())
             assert len(st["predicted_values"]) == 96
             assert len(st["residuals"]) == 96

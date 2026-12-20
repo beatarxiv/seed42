@@ -43,6 +43,22 @@ def test_r_streams_are_bit_exact(seed: int, stream: str, call: str) -> None:
 
 
 @needs_r
+def test_qnorm_agrees_with_native_r() -> None:
+    from seed42.program import run_program
+
+    expected = r_values(
+        "set.seed(71); c(qnorm(runif(40, 0.2, 0.8), -1.25, 2.5), "
+        "qnorm(c(1e-10, 0.5, 1 - 1e-10)), qnorm(0.7, 4, 0))"
+    )
+    actual = run_program(
+        "s = r_stream(71)\n"
+        "concat(qnorm(0.2 + (0.8 - 0.2) * s.runif(40), -1.25, 2.5), "
+        "qnorm(concat(1e-10, 0.5, 1 - 1e-10)), qnorm(0.7, 4, 0))"
+    )
+    assert list(actual.values) == expected
+
+
+@needs_r
 def test_r_block_after_an_odd_number_of_words() -> None:
     expected = r_values("set.seed(42); invisible(runif(3)); rnorm(10)")
     assert draws("r_mt:rnorm", 42, 10, skip_words=3) == expected
@@ -286,6 +302,8 @@ def test_scanner_rejects_bad_arguments(scanner: Path, tmp_path: Path) -> None:
 
 
 def test_pattern_catalogue_refers_only_to_things_that_exist() -> None:
+    from seed42.certificate import ProgramClaimKind
+    from seed42.shapes import PROGRAM_TRANSFORMS
     from seed42.transforms import TRANSFORMS
     from seed42.witness import ClaimKind
 
@@ -298,6 +316,9 @@ def test_pattern_catalogue_refers_only_to_things_that_exist() -> None:
         prove = pattern["prove_with"]
         if prove["claim"] == "none yet":
             assert prove["transform"] is None
+            continue
+        if prove["claim"] == ProgramClaimKind.PROGRAM.value:
+            assert prove["transform"] in PROGRAM_TRANSFORMS, pattern["id"]
             continue
         kind = ClaimKind(prove["claim"])
         assert (prove["transform"] in TRANSFORMS) == (kind is ClaimKind.RECIPE), pattern["id"]
@@ -335,13 +356,22 @@ def test_shape_text_round_trips_and_rejects_non_canonical_text() -> None:
 
 def test_tally_counts_programs_not_witnesses(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     from seed42 import shapes
+    from seed42.certificate import load_certificate
 
     counts = shapes.tally(load_witness(p) for p in SYNTHETIC)
     assert counts == {"normal>exp_affine+": 1, "normal>affine": 1, "normal>monotone": 1}
+    cert_paths = sorted((ROOT / "certificates" / "synthetic").glob("*.json"))
+    cert_counts = shapes.tally(load_certificate(p) for p in cert_paths)
+    assert cert_counts == {
+        "normal>exp_affine": 2,
+        "normal>monotone": 1,
+        "normal>trend": 1,
+        "normal>joint+": 1,
+    }
     (tmp_path / "broken.json").write_text("{}")
-    assert shapes.main([str(ROOT / "witnesses"), str(tmp_path / "broken.json")]) == 0
+    assert shapes.main([str(ROOT / "witnesses" / "synthetic"), str(ROOT / "certificates" / "synthetic"), str(tmp_path / "broken.json")]) == 0
     captured = capsys.readouterr()
-    assert "normal>exp_affine+" in captured.out and "skipped" in captured.err
+    assert "normal>exp_affine+" in captured.out and "normal>trend" in captured.out and "skipped" in captured.err
     assert shapes.main([]) == 2
 
 
@@ -499,6 +529,52 @@ def _raw_target() -> dict:
 
 def _raw_cert(name: str = "synthetic-r-lognormal-seed-outside-dictionary") -> dict:
     return json.loads((SYNTHETIC_CERTS / f"{name}.json").read_text())
+
+
+@pytest.mark.parametrize("record", [_published, _raw_target, _raw_cert])
+def test_commitment_only_binds_full_record_without_identifiers(record) -> None:
+    from seed42.seal import COMMITMENT_SCHEMA, CommitmentError, check_reveal, commitment, seal_commitment
+
+    full = record()
+    salt = "synthetic test secret"
+    public = seal_commitment(full, salt)
+    assert public == {"schema": COMMITMENT_SCHEMA, "commitment": commitment(full, salt)}
+    check_reveal(public, dict(reversed(full.items())), salt)
+    changed = copy.deepcopy(full)
+    if "source" in changed:
+        changed["source"]["locator"] += " changed"
+    else:
+        changed["program"] = "different"
+    with pytest.raises(CommitmentError):
+        check_reveal(public, changed, salt)
+    with pytest.raises(CommitmentError):
+        check_reveal(public, full, salt + "x")
+    with pytest.raises(CommitmentError):
+        check_reveal(dict(public, seed=0), full, salt)
+    with pytest.raises(CommitmentError):
+        seal_commitment({"schema": full["schema"]}, salt)
+
+
+def test_commitment_cli_keeps_salt_private_and_refuses_overwrite(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from seed42 import seal
+
+    target = next(SYNTHETIC_TARGETS.glob("*.json"))
+    salt_path, public = tmp_path / "secret", tmp_path / "public.json"
+    args = ["--salt-file", str(salt_path), str(target)]
+    assert seal.main(["--commitment-only", *args]) == 0
+    captured = capsys.readouterr()
+    secret = salt_path.read_bytes()
+    assert salt_path.stat().st_mode & 0o077 == 0
+    assert len(bytes.fromhex(secret.decode())) == 32
+    assert secret.decode().strip() not in captured.out + captured.err
+    public.write_text(captured.out)
+    assert seal.main(["--commitment-only", *args]) == 1
+    assert salt_path.read_bytes() == secret
+    assert seal.main(["--check-reveal", str(public), *args]) == 0
+    salt_path.write_text("different")
+    assert seal.main(["--check-reveal", str(public), *args]) == 1
 
 
 def test_target_bound_certificate_passes_and_distinguishes_replay_kind() -> None:

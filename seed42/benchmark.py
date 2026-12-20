@@ -1,7 +1,7 @@
 """Synthetic multi-family Fit-to-Plant benchmark suite and honest baseline solver.
 
 Generates an unlabeled multi-family panel covering distinct seeded families plus negative
-controls (OS-random and pure deterministic repetition), runs a baseline solver that sees
+controls (OS-random, smooth AR(1) and repetition), runs two solvers that see
 ONLY ``PlantChallenge`` (never ``PlantKey``), freezes all withheld predictions before
 reveal via ``seed42.score.freeze_prediction``, grades them via ``grade_holdout``, and
 reports honest per-family metrics without hiding weak families behind a pooled average.
@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import time
 from dataclasses import dataclass
+from enum import Enum
+from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterator, Sequence
 
 from .attempts import AttemptLog
-from .generators import draws
-from .program import encode_program, parse_program, run_program
+from .generators import STREAMS, draws
+from .program import MAX_VECTOR_LEN, ProgramError, encode_program, parse_program, run_program
 from .plant import (
     ControlKind,
     PlantChallenge,
@@ -33,6 +36,7 @@ from .plant import (
 )
 from .score import (
     EvaluationScore,
+    FreezeIntegrityError,
     FrozenPrediction,
     HoldoutReport,
     compute_baseline_bits,
@@ -48,6 +52,17 @@ from .witness import SourceKind
 BENCHMARK_SUMMARY_SCHEMA = "seed42-benchmark-summary/1"
 ATTEMPT_HISTORY_SCHEMA = "seed42-synthetic-attempt-history/1"
 FIT_TO_PLANT_SHOWCASE_SCHEMA = "seed42-fit-to-plant-showcase/1"
+DEFAULT_SEED_WINDOW = (1, 512)
+PANEL_STREAMS = ("r_mt:rnorm", "numpy_legacy:standard_normal", "r_mt:runif")
+# A deliberately small, fixed comparator. This is not rngdetect's seed list.
+AFFINE_DICTIONARY = (
+    *range(1, 11), 42, 100, 123, 321, 1000, 1234, 12345, *range(2020, 2027),
+)
+
+
+class SearchMethod(str, Enum):
+    PROGRAM = "seed42-baseline/2"
+    DICTIONARY_AFFINE = "dictionary-affine/1"
 
 _STREAM_TO_DSL_FN: dict[str, str] = {
     "r_mt:rnorm": "r_rnorm",
@@ -116,6 +131,7 @@ class InstanceResult:
             "total_shape": list(self.total_shape),
             "n_visible": self.n_visible,
             "n_withheld": self.n_withheld,
+            "freeze_digest": self.holdout.freeze_digest if self.holdout is not None else None,
             "claimed_seeded": self.claimed_seeded,
             "recovered_exact": self.recovered_exact,
             "seed_recovered": self.seed_recovered,
@@ -186,6 +202,27 @@ class FamilyMetrics:
 
 
 @dataclass(frozen=True)
+class AffineComparison:
+    """Small seed dictionary and one-column affine fits on the same challenges."""
+
+    seeds: tuple[int, ...]
+    families: tuple[FamilyMetrics, ...]
+    instances: tuple[InstanceResult, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "solver_id": SearchMethod.DICTIONARY_AFFINE.value,
+            "note": (
+                "Local rngdetect-inspired comparison. Only direct single-column affine "
+                "fits on the listed seeds within the search window. No upstream software run."
+            ),
+            "seeds": list(self.seeds),
+            "families": [f.to_dict() for f in self.families],
+            "instances": [inst.to_dict() for inst in self.instances],
+        }
+
+
+@dataclass(frozen=True)
 class BenchmarkReport:
     """Full per-family benchmark report (intentionally omits pooled recovery across families)."""
 
@@ -193,6 +230,7 @@ class BenchmarkReport:
     families: tuple[FamilyMetrics, ...]
     instances: tuple[InstanceResult, ...]
     elapsed_seconds: float
+    comparison: AffineComparison
     attempt_progress: dict[str, Any] | None = None
 
     def by_family(self) -> dict[str, FamilyMetrics]:
@@ -210,6 +248,9 @@ class BenchmarkReport:
                 "Metrics are reported per family without pooling across heterogeneous families."
             ),
             "seed_window": [self.seed_window[0], self.seed_window[1]],
+            "allowed_streams": list(PANEL_STREAMS),
+            "solver_id": SearchMethod.PROGRAM.value,
+            "comparison": self.comparison.to_dict(),
             "total_instances": len(self.instances),
             "seeded_instances": seeded_count,
             "control_instances": control_count,
@@ -298,7 +339,7 @@ def _fmt_num(x: float) -> str:
 
 
 def _matches_all_visible(preds: Sequence[float], target: Target) -> bool:
-    return all(
+    return len(preds) == len(target.values) and all(
         matches_target_value(p, v, target.rounding)
         for p, v in zip(preds, target.values)
     )
@@ -369,27 +410,60 @@ def _eval_program_values(program_source: str) -> tuple[float, ...]:
 # --- Honest Baseline Solver (sees ONLY PlantChallenge) -----------------------------------
 
 
+@dataclass(frozen=True)
+class _Candidate:
+    source: str
+    stream: str
+    seed: int
+
+
+def _compatible_order(xs: Sequence[float], anchors: Sequence[int]) -> bool:
+    """A monotone fit must preserve or reverse every strict comparison, even after rounding."""
+    if len(anchors) < 2:
+        return False
+    prev = xs[anchors[0]]
+    increasing = prev < xs[anchors[-1]]
+    for i in anchors[1:]:
+        x = xs[i]
+        if (x <= prev if increasing else x >= prev):
+            return False
+        prev = x
+    return True
+
+
 class BaselineSolver:
     """Unlabeled baseline solver that receives ONLY ``PlantChallenge`` and freezes holdout predictions."""
 
     def __init__(
         self,
         *,
-        solver_id: str = "seed42-baseline/1",
+        method: SearchMethod = SearchMethod.PROGRAM,
+        solver_id: str | None = None,
         min_bits_saved: float = 16.0,
     ) -> None:
-        self.solver_id = solver_id
+        self.method = method
+        self.solver_id = solver_id or method.value
         self.min_bits_saved = min_bits_saved
-        self._draw_cache: dict[tuple[str, int, int], list[float]] = {}
+        self._draw_cache: dict[tuple[str, int], list[float]] = {}
+
+    def _candidates(self, hint: SearchBudgetHint) -> Iterator[tuple[str, int]]:
+        """Cap the distinct (stream, seed) pairs considered across all model shapes."""
+        lo, hi = hint.seed_range
+        seeds: Sequence[int] = range(lo, hi + 1)
+        if self.method is SearchMethod.DICTIONARY_AFFINE:
+            seeds = tuple(seed for seed in AFFINE_DICTIONARY if lo <= seed <= hi)
+        pairs = ((stream, seed) for stream in hint.allowed_streams for seed in seeds)
+        if hint.max_evals is None or hint.max_evals >= len(seeds) * len(hint.allowed_streams):
+            return pairs
+        return islice(pairs, hint.max_evals)
 
     def _draws(self, stream: str, seed: int, n: int) -> list[float]:
-        key = (stream, seed, n)
+        key = (stream, seed)
         cached = self._draw_cache.get(key)
-        if cached is not None:
-            return cached
-        vals = draws(stream, seed, n)
-        self._draw_cache[key] = vals
-        return vals
+        if cached is None or len(cached) < n:
+            cached = draws(stream, seed, n)
+            self._draw_cache[key] = cached
+        return cached if len(cached) == n else cached[:n]
 
     def _check_repeating(self, challenge: PlantChallenge) -> tuple[str, list[float]] | None:
         vis_vals = challenge.visible_target.values
@@ -468,7 +542,7 @@ class BaselineSolver:
 
     def _solve_2col(
         self, challenge: PlantChallenge
-    ) -> tuple[str, str, int, list[float]] | None:
+    ) -> _Candidate | None:
         rows, cols = challenge.total_shape
         vis_set = set(challenge.visible_indices)
         vis_map = {
@@ -512,119 +586,134 @@ class BaselineSolver:
             values=y_vis_vals,
         )
 
-        lo, hi = challenge.budget_hint.seed_range
-        for stream in challenge.budget_hint.allowed_streams:
+        for stream, seed in self._candidates(challenge.budget_hint):
             ctor, method = _STREAM_TO_STATEFUL_CTOR[stream]
-            for seed in range(lo, hi + 1):
-                z_all = self._draws(stream, seed, 2 * n)
-                z1 = z_all[:n]
-                z1_vis = [z1[i] for i in vis_pairs]
-                if _pearson_abs(x_nums, z1_vis) < 0.98:
-                    continue
-                fit_x = _ols_simple(z1_vis, x_nums)
-                if fit_x is None:
-                    continue
-                matched_x = self._try_affine_match(z1_vis, x_target, fit_x[0], fit_x[1])
-                if matched_x is None:
-                    continue
-                ax, bx = matched_x
-                x_full = [ax + bx * z for z in z1]
-                x_hat_vis = [x_full[i] for i in vis_pairs]
-                z2 = z_all[n : 2 * n]
-                z2_vis = [z2[i] for i in vis_pairs]
-                beta_y = _ols_multi([[1.0] * len(vis_pairs), x_hat_vis, z2_vis], y_nums)
-                if beta_y is None:
-                    continue
+            z_all = self._draws(stream, seed, 2 * n)
+            z1 = z_all[:n]
+            z1_vis = [z1[i] for i in vis_pairs]
+            if _pearson_abs(x_nums, z1_vis) < 0.98:
+                continue
+            fit_x = _ols_simple(z1_vis, x_nums)
+            if fit_x is None:
+                continue
+            matched_x = self._try_affine_match(z1_vis, x_target, fit_x[0], fit_x[1])
+            if matched_x is None:
+                continue
+            ax, bx = matched_x
+            x_full = [ax + bx * z for z in z1]
+            x_hat_vis = [x_full[i] for i in vis_pairs]
+            z2 = z_all[n : 2 * n]
+            z2_vis = [z2[i] for i in vis_pairs]
+            beta_y = _ols_multi([[1.0] * len(vis_pairs), x_hat_vis, z2_vis], y_nums)
+            if beta_y is None:
+                continue
 
-                matched_y: tuple[float, float, float] | None = None
-                for dec in (1, 2, 3, 4, 6, None):
-                    c0, c1, sig = (
-                        (beta_y[0], beta_y[1], beta_y[2])
-                        if dec is None
-                        else (round(beta_y[0], dec), round(beta_y[1], dec), round(beta_y[2], dec))
-                    )
-                    y_pred_vis = [c0 + c1 * xh + sig * zv for xh, zv in zip(x_hat_vis, z2_vis)]
-                    if _matches_all_visible(y_pred_vis, y_target):
-                        matched_y = (c0, c1, sig)
-                        break
-                if matched_y is None:
-                    continue
-                c0, c1, sig = matched_y
-                y_full = [c0 + c1 * xh + sig * zv for xh, zv in zip(x_full, z2)]
-                if layout == "row_major_2xN":
-                    full_preds = x_full + y_full
-                    src = (
-                        f"s = {ctor}({seed})\n"
-                        f"x = {_fmt_num(ax)} + {_fmt_num(bx)} * s.{method}({n})\n"
-                        f"y = {_fmt_num(c0)} + {_fmt_num(c1)} * x + {_fmt_num(sig)} * s.{method}({n})\n"
-                        f"rows(x, y)"
-                    )
-                else:
-                    full_preds = []
-                    for xv, yv in zip(x_full, y_full):
-                        full_preds.append(xv)
-                        full_preds.append(yv)
-                    src = (
-                        f"s = {ctor}({seed})\n"
-                        f"x = {_fmt_num(ax)} + {_fmt_num(bx)} * s.{method}({n})\n"
-                        f"y = {_fmt_num(c0)} + {_fmt_num(c1)} * x + {_fmt_num(sig)} * s.{method}({n})\n"
-                        f"columns(x, y)"
-                    )
-                return src, stream, seed, full_preds
+            matched_y: tuple[float, float, float] | None = None
+            for dec in (1, 2, 3, 4, 6, None):
+                c0, c1, sig = (
+                    (beta_y[0], beta_y[1], beta_y[2])
+                    if dec is None
+                    else (round(beta_y[0], dec), round(beta_y[1], dec), round(beta_y[2], dec))
+                )
+                y_pred_vis = [c0 + c1 * xh + sig * zv for xh, zv in zip(x_hat_vis, z2_vis)]
+                if _matches_all_visible(y_pred_vis, y_target):
+                    matched_y = (c0, c1, sig)
+                    break
+            if matched_y is None:
+                continue
+            c0, c1, sig = matched_y
+            combine = "rows" if layout == "row_major_2xN" else "columns"
+            src = (
+                f"s = {ctor}({seed})\n"
+                f"x = {_fmt_num(ax)} + {_fmt_num(bx)} * s.{method}({n})\n"
+                f"y = {_fmt_num(c0)} + {_fmt_num(c1)} * x + {_fmt_num(sig)} * s.{method}({n})\n"
+                f"{combine}(x, y)"
+            )
+            return _Candidate(src, stream, seed)
         return None
 
-    def _solve_1d_direct(
-        self, challenge: PlantChallenge
-    ) -> tuple[str, str, int, list[float]] | None:
-        n = challenge.total_length
-        vis_idx = challenge.visible_indices
-        y_target = challenge.visible_target
-        y_vis = [v.number for v in y_target.values]
-        all_pos = all(y > 0.0 for y in y_vis)
-        ly_vis = [math.log(y) for y in y_vis] if all_pos else []
+    def _solve_clipped(
+        self, xs: Sequence[float], ys: Sequence[float], expression: str
+    ) -> str | None:
+        """Fit on interior points and test both inferred saturation bounds on visible data."""
+        lo, hi = min(ys), max(ys)
+        interior = [(x, y) for x, y in zip(xs, ys) if lo < y < hi]
+        if len(interior) < 3:
+            return None
+        fit = _ols_simple(*zip(*interior))
+        if fit is None:
+            return None
+        # Prefer small integer coefficients when the data are coarse.
+        for a, b in [(round(fit[0]), round(fit[1])), *self._candidate_pairs(*fit)]:
+            if all(min(hi, max(lo, round(a + b * x))) == y for x, y in zip(xs, ys)):
+                affine = f"{_fmt_num(a)} + {_fmt_num(b)} * {expression}"
+                return f"clip(round({affine}), {int(lo)}, {int(hi)})"
+        return None
 
-        lo, hi = challenge.budget_hint.seed_range
-        for stream in challenge.budget_hint.allowed_streams:
-            fn = _STREAM_TO_DSL_FN[stream]
-            for seed in range(lo, hi + 1):
-                z_full = self._draws(stream, seed, n)
-                z_vis = [z_full[i] for i in vis_idx]
+    def _views(
+        self, stream: str, seed: int, n: int, *, monotone: bool
+    ) -> Iterator[tuple[list[float], str]]:
+        """Candidate draw sequences. Sorting and filtering precede the holdout mask."""
+        fn = _STREAM_TO_DSL_FN[stream]
+        expr = f"{fn}({seed}, {n})"
+        extended = self.method is SearchMethod.PROGRAM
+        normal = STREAMS[stream].family == "normal"
+        size = min(MAX_VECTOR_LEN, (6 if normal else 3) * n) if extended else n
+        raw = self._draws(stream, seed, size)
+        direct = raw[:n]
+        yield direct, expr
+        if not extended:
+            return
+        if monotone:
+            yield sorted(direct), f"sort({expr})"
+        if normal:
+            yield [abs(x) for x in direct], f"abs({expr})"
+            positive = list(islice((x for x in raw if x > 0), n))
+            if len(positive) == n:
+                yield positive, f"filter_gt({fn}({seed}, {size}), 0, {n})"
+        for step in (2, 3):
+            if step * n <= size:
+                yield raw[:step * n:step], f"{fn}({seed}, {step * n})[::{step}]"
 
-                # 1) Plain affine: a + b * z
-                if _pearson_abs(y_vis, z_vis) > 0.98:
-                    fit = _ols_simple(z_vis, y_vis)
-                    if fit is not None:
-                        matched = self._try_affine_match(z_vis, y_target, fit[0], fit[1])
-                        if matched is not None:
-                            a, b = matched
-                            src = f"{_fmt_num(a)} + {_fmt_num(b)} * {fn}({seed}, {n})"
-                            return src, stream, seed, [a + b * z for z in z_full]
-
-                # 2) Folded normal: a + b * abs(z)
-                az_vis = [abs(z) for z in z_vis]
-                if _pearson_abs(y_vis, az_vis) > 0.98:
-                    fit = _ols_simple(az_vis, y_vis)
-                    if fit is not None:
-                        matched = self._try_affine_match(az_vis, y_target, fit[0], fit[1])
-                        if matched is not None:
-                            a, b = matched
-                            src = f"{_fmt_num(a)} + {_fmt_num(b)} * abs({fn}({seed}, {n}))"
-                            return src, stream, seed, [a + b * abs(z) for z in z_full]
-
-                # 3) Lognormal: exp(a + b * z)
-                if all_pos and _pearson_abs(ly_vis, z_vis) > 0.98:
-                    fit = _ols_simple(z_vis, ly_vis)
-                    if fit is not None:
-                        matched = self._try_lognormal_match(z_vis, y_target, fit[0], fit[1])
-                        if matched is not None:
-                            a, b = matched
-                            src = f"exp({_fmt_num(a)} + {_fmt_num(b)} * {fn}({seed}, {n}))"
-                            return src, stream, seed, [math.exp(a + b * z) for z in z_full]
+    def _solve_1d_direct(self, challenge: PlantChallenge) -> _Candidate | None:
+        target = challenge.visible_target
+        ys = [v.number for v in target.values]
+        # One representative per distinct displayed value avoids ordering ties.
+        positions = {y: i for i, y in enumerate(ys)}
+        anchors = [positions[y] for y in sorted(positions)]
+        monotone = ys == sorted(ys) or ys == sorted(ys, reverse=True)
+        extended = self.method is SearchMethod.PROGRAM
+        coarse = extended and all(y.is_integer() for y in ys)
+        logs = [math.log(y) for y in ys] if extended and min(ys) > 0 else []
+        for stream, seed in self._candidates(challenge.budget_hint):
+            views = self._views(stream, seed, challenge.total_length, monotone=monotone)
+            for i, (full, expr) in enumerate(views):
+                xs = [full[j] for j in challenge.visible_indices]
+                if not _compatible_order(xs, anchors):
+                    continue
+                # Only the direct view gets additional nonlinear families.
+                if i == 0 and coarse:
+                    clipped = self._solve_clipped(xs, ys, expr)
+                    if clipped is not None:
+                        return _Candidate(clipped, stream, seed)
+                if _pearson_abs(ys, xs) > 0.98:
+                    fit = _ols_simple(xs, ys)
+                    matched = None if fit is None else self._try_affine_match(xs, target, *fit)
+                    if matched is not None:
+                        a, b = matched
+                        return _Candidate(f"{_fmt_num(a)} + {_fmt_num(b)} * {expr}", stream, seed)
+                if i == 0 and logs and _pearson_abs(logs, xs) > 0.98:
+                    fit = _ols_simple(xs, logs)
+                    matched = None if fit is None else self._try_lognormal_match(xs, target, *fit)
+                    if matched is not None:
+                        a, b = matched
+                        src = f"exp({_fmt_num(a)} + {_fmt_num(b)} * {expr})"
+                        return _Candidate(src, stream, seed)
         return None
 
     def _solve_1d_seasonal(
         self, challenge: PlantChallenge
-    ) -> tuple[str, str, int, list[float]] | None:
+    ) -> _Candidate | None:
         n = challenge.total_length
         vis_idx = challenge.visible_indices
         if len(vis_idx) < 24:
@@ -645,28 +734,20 @@ class BaselineSolver:
         if max(abs(r) for r in res_vis) < 1e-9:
             return None
 
-        # Rank candidate seeds by |corr(residuals, z_vis)| (testing centered & uncentered)
-        lo, hi = challenge.budget_hint.seed_range
-        scored: list[tuple[float, str, int, bool]] = []
-        for stream in challenge.budget_hint.allowed_streams:
-            for seed in range(lo, hi + 1):
-                z_full = self._draws(stream, seed, n)
-                z_mean = math.fsum(z_full) / n
-                zc_vis = [z_full[i] - z_mean for i in vis_idx]
-                corr_c = _pearson_abs(res_vis, zc_vis)
-                scored.append((corr_c, stream, seed, True))
-                z_vis = [z_full[i] for i in vis_idx]
-                corr_u = _pearson_abs(res_vis, z_vis)
-                if corr_u > corr_c + 1e-4:
-                    scored.append((corr_u, stream, seed, False))
+        # Pearson correlation is invariant under centering.
+        scored: list[tuple[float, str, int]] = []
+        for stream, seed in self._candidates(challenge.budget_hint):
+            z_full = self._draws(stream, seed, n)
+            corr = _pearson_abs(res_vis, [z_full[i] for i in vis_idx])
+            scored.append((corr, stream, seed))
 
         scored.sort(key=lambda item: item[0], reverse=True)
-        for corr_val, stream, seed, centered in scored[:12]:
+        for corr_val, stream, seed in scored[:12]:
             if corr_val < 0.75:
                 break
             z_full = self._draws(stream, seed, n)
             z_mean = math.fsum(z_full) / n
-            noise_full = [z - z_mean for z in z_full] if centered else list(z_full)
+            noise_full = [z - z_mean for z in z_full]
             noise_vis = [noise_full[i] for i in vis_idx]
 
             # Try both reduced (sin-only if cos terms tiny) and full 6-term seasonal basis
@@ -732,19 +813,9 @@ class BaselineSolver:
                         stream=stream,
                         seed=seed,
                         noise_scale=b[6],
-                        centered=centered,
+                        centered=True,
                     )
-                    full_preds = [
-                        b[0]
-                        + b[1] * trend[i]
-                        + b[2] * s1[i]
-                        + b[3] * c1[i]
-                        + b[4] * s2[i]
-                        + b[5] * c2[i]
-                        + b[6] * noise_full[i]
-                        for i in range(n)
-                    ]
-                    return src, stream, seed, full_preds
+                    return _Candidate(src, stream, seed)
         return None
 
     def _fallback_predictions(self, challenge: PlantChallenge) -> list[float]:
@@ -762,40 +833,39 @@ class BaselineSolver:
         guessed_seed: int | None = None
         full_preds: list[float] | None = None
 
-        # 1) Check non-seeded periodic repetition first (prevents false positives on repeating controls)
-        rep = self._check_repeating(challenge)
+        extended = self.method is SearchMethod.PROGRAM
+        rep = self._check_repeating(challenge) if extended else None
         if rep is not None:
             program_source, full_preds = rep
-            claimed_seeded = False
         else:
-            # 2) Search seeded families purely from visible_target & shape
-            found: tuple[str, str, int, list[float]] | None = None
-            if len(challenge.total_shape) == 2:
+            found: _Candidate | None = None
+            if extended and len(challenge.total_shape) == 2:
                 found = self._solve_2col(challenge)
             elif len(challenge.total_shape) == 1:
                 found = self._solve_1d_direct(challenge)
-                if found is None:
+                if found is None and extended:
                     found = self._solve_1d_seasonal(challenge)
 
             if found is not None:
-                cand_src, cand_stream, cand_seed, cand_preds = found
-                # Verify MDL compression on visible target (reject uncompressing coincidences)
+                # Evaluate the serialized program afresh. Its output is the sole
+                # source of predictions, including cells withheld from the fit.
                 try:
-                    # Check program parses & executes cleanly and beats visible baseline
-                    eval_vals = _eval_program_values(cand_src)
-                    vis_preds = [eval_vals[i] for i in challenge.visible_indices]
-                    if _matches_all_visible(vis_preds, challenge.visible_target):
-                        prog = parse_program(cand_src)
-                        prog_bits = float(len(encode_program(prog)) * 8)
-                        vis_baseline = compute_baseline_bits(challenge.visible_target)
-                        if vis_baseline - prog_bits >= self.min_bits_saved:
-                            claimed_seeded = True
-                            program_source = cand_src
-                            guessed_stream = cand_stream
-                            guessed_seed = cand_seed
-                            full_preds = list(eval_vals)
-                except Exception:
-                    claimed_seeded = False
+                    prog = parse_program(found.source)
+                    vals = run_program(prog).values
+                    program_bits = len(encode_program(prog)) * 8
+                except ProgramError:
+                    vals = ()
+                    program_bits = 0
+                if len(vals) == challenge.total_length:
+                    visible = [vals[i] for i in challenge.visible_indices]
+                    target = challenge.visible_target
+                    bits_saved = compute_baseline_bits(target) - program_bits
+                    if bits_saved >= self.min_bits_saved and _matches_all_visible(visible, target):
+                        claimed_seeded = True
+                        program_source = found.source
+                        guessed_stream = found.stream
+                        guessed_seed = found.seed
+                        full_preds = list(vals)
 
         if full_preds is None:
             full_preds = self._fallback_predictions(challenge)
@@ -877,92 +947,99 @@ def build_synthetic_seasonal_source(
     return target, fit_program
 
 
+class _VectorFamily(str, Enum):
+    PLAIN = "plain_normal"
+    FOLDED = "folded_normal"
+    LOGNORMAL = "lognormal"
+    NUMPY = "numpy_normal"
+    UNIFORM = "r_uniform"
+    FILTERED = "filtered_normal"
+    SORTED = "sorted_normal"
+    CLIPPED = "clipped_integer"
+    STRIDED = "strided_normal"
+
+    @property
+    def stream(self) -> str:
+        if self is _VectorFamily.NUMPY:
+            return "numpy_legacy:standard_normal"
+        if self is _VectorFamily.UNIFORM:
+            return "r_mt:runif"
+        return "r_mt:rnorm"
+
+    def source(self, i: int, seed: int, n: int) -> str:
+        fn = _STREAM_TO_DSL_FN[self.stream]
+        draw = f"{fn}({seed}, {n})"
+        if self is _VectorFamily.CLIPPED:
+            a, b = ((5, 4), (4, 5), (6, 3), (5, 5))[i % 4]
+            return f"clip(round({a} + {b} * {draw}), 0, 10)"
+        if self is _VectorFamily.LOGNORMAL:
+            a, b = ((1.2, 0.4), (2.0, 0.35), (0.8, 0.5), (1.5, 0.25))[i % 4]
+            return f"exp({a} + {b} * {draw})"
+        a, b = ((100.0, 15.0), (50.0, 8.5), (-12.5, 4.2), (200.0, 25.0))[i % 4]
+        if self is _VectorFamily.FOLDED:
+            draw = f"abs({draw})"
+        elif self is _VectorFamily.FILTERED:
+            draw = f"filter_gt({fn}({seed}, {6 * n}), 0, {n})"
+        elif self is _VectorFamily.SORTED:
+            draw = f"sort({draw})"
+        elif self is _VectorFamily.STRIDED:
+            stride = 2 + i % 2
+            draw = f"{fn}({seed}, {n * stride})[::{stride}]"
+        return f"{a} + {b} * {draw}"
+
+
 def build_synthetic_panel(
     *,
-    seed_window: tuple[int, int] = (1, 256),
+    seed_window: tuple[int, int] = DEFAULT_SEED_WINDOW,
     instances_per_family: int = 4,
     os_entropy_fn: Callable[[], float] | None = None,
 ) -> list[tuple[PlantChallenge, PlantKey]]:
-    """Build the 7-family synthetic benchmark panel (5 seeded families + 2 negative controls)."""
+    """Build unlabeled challenges with common search hints and independently assigned IDs.
+
+    The default window alternates familiar seeds with less common ones above 256.
+    Smaller custom windows wrap the same offsets into the requested range.
+    """
     if instances_per_family < 1:
         raise ValueError("instances_per_family must be >= 1")
     lo, hi = seed_window
-    hint = SearchBudgetHint(allowed_streams=("r_mt:rnorm",), seed_range=seed_window)
+    hint = SearchBudgetHint(allowed_streams=PANEL_STREAMS, seed_range=seed_window)
     precision = Precision(PrecisionKind.FIXED_DECIMALS, 2)
     rounding = RoundingRule.HALF_EVEN
     panel: list[tuple[PlantChallenge, PlantKey]] = []
-    counter = 0
+    # Reproducible, opaque labels independent of the stream/seed draw schedule.
+    labels = random.Random(7319)
 
     def next_id() -> str:
-        nonlocal counter
-        counter += 1
-        return f"plant-{counter:03d}"
+        return f"plant-{labels.getrandbits(64):016x}"
 
-    def pick_seed(offset: int) -> int:
-        span = max(1, hi - lo + 1)
-        return lo + (offset % span)
+    def pick_seed(slot: int, i: int) -> int:
+        common = (42, 123, 1, 7, 10, 100, 5, 3, 9, 2, 4)
+        if i % 2 == 0:
+            seed = common[(slot + i // 2) % len(common)]
+        else:
+            seed = 257 + (19 * slot + 13 * i) % 256
+        return lo + (seed - 1) % (hi - lo + 1)
 
-    # 1. plain_normal
-    plain_params = [(100.0, 15.0), (50.0, 8.5), (-12.5, 4.2), (200.0, 25.0)]
-    for i in range(instances_per_family):
-        a, b = plain_params[i % len(plain_params)]
-        seed = pick_seed(17 + i * 53)
-        pid = next_id()
-        spec = PlantSpec(
-            plant_id=pid,
-            family="plain_normal",
-            total_shape=(24,),
-            precision=precision,
-            rounding=rounding,
-            withheld_indices=(20, 21, 22, 23),
-            budget_hint=hint,
-        )
-        src = f"{a} + {b} * r_rnorm({seed}, 24)"
-        panel.append(
-            make_plant_from_program(spec, src, stream="r_mt:rnorm", hidden_seed=seed)
-        )
+    for slot, family in enumerate(_VectorFamily):
+        integers = family is _VectorFamily.CLIPPED
+        # A coarse scale needs a longer visible sequence to pay for the program.
+        n, visible = (96, 72) if integers else (24, 20)
+        for i in range(instances_per_family):
+            seed = pick_seed(slot, i)
+            spec = PlantSpec(
+                plant_id=next_id(),
+                family=family.value,
+                total_shape=(n,),
+                precision=Precision(PrecisionKind.FIXED_DECIMALS, 0) if integers else precision,
+                rounding=rounding,
+                withheld_indices=tuple(range(visible, n)),
+                budget_hint=hint,
+            )
+            panel.append(make_plant_from_program(
+                spec, family.source(i, seed, n), stream=family.stream, hidden_seed=seed,
+            ))
 
-    # 2. folded_normal
-    folded_params = [(100.0, 15.0), (10.0, 5.0), (25.0, 12.0), (0.5, 2.5)]
-    for i in range(instances_per_family):
-        a, b = folded_params[i % len(folded_params)]
-        seed = pick_seed(29 + i * 57)
-        pid = next_id()
-        spec = PlantSpec(
-            plant_id=pid,
-            family="folded_normal",
-            total_shape=(24,),
-            precision=precision,
-            rounding=rounding,
-            withheld_indices=(20, 21, 22, 23),
-            budget_hint=hint,
-        )
-        src = f"{a} + {b} * abs(r_rnorm({seed}, 24))"
-        panel.append(
-            make_plant_from_program(spec, src, stream="r_mt:rnorm", hidden_seed=seed)
-        )
-
-    # 3. lognormal
-    lognormal_params = [(1.2, 0.4), (2.0, 0.35), (0.8, 0.5), (1.5, 0.25)]
-    for i in range(instances_per_family):
-        a, b = lognormal_params[i % len(lognormal_params)]
-        seed = pick_seed(41 + i * 59)
-        pid = next_id()
-        spec = PlantSpec(
-            plant_id=pid,
-            family="lognormal",
-            total_shape=(24,),
-            precision=precision,
-            rounding=rounding,
-            withheld_indices=(20, 21, 22, 23),
-            budget_hint=hint,
-        )
-        src = f"exp({a} + {b} * r_rnorm({seed}, 24))"
-        panel.append(
-            make_plant_from_program(spec, src, stream="r_mt:rnorm", hidden_seed=seed)
-        )
-
-    # 4. trend_plus_seeded_noise (built via make_plant_from_fit with withheld suffix!)
+    # Plant fresh noise on a deterministic seasonal fit.
     seasonal_params = [
         (340.0, 4.8, 2.85, -0.70, 0.51),
         (210.0, 6.2, 3.40, -0.95, 0.65),
@@ -971,7 +1048,7 @@ def build_synthetic_panel(
     ]
     for i in range(instances_per_family):
         c0, c1, s1, s2, sigma = seasonal_params[i % len(seasonal_params)]
-        seed = pick_seed(53 + i * 61)
+        seed = pick_seed(len(_VectorFamily), i)
         pid = next_id()
         source_target, fit_prog = build_synthetic_seasonal_source(
             target_id=f"synthetic-seasonal-src-{i + 1}",
@@ -996,7 +1073,7 @@ def build_synthetic_panel(
             )
         )
 
-    # 5. correlated_joint_2col (y = f(x) + noise sharing one stream, with withheld suffix!)
+    # correlated_joint_2col (y = f(x) + noise sharing one stream, with withheld suffix!)
     joint_params = [
         (10.0, 3.0, 5.0, 1.5, 2.0),
         (50.0, 8.0, -4.0, 0.8, 3.5),
@@ -1005,7 +1082,7 @@ def build_synthetic_panel(
     ]
     for i in range(instances_per_family):
         ax, bx, c0, c1, sigma = joint_params[i % len(joint_params)]
-        seed = pick_seed(19 + i * 67)
+        seed = pick_seed(len(_VectorFamily) + 1, i)
         pid = next_id()
         n_rows = 24
         # Last 6 rows (12 cells) withheld in row-major (24, 2) layout
@@ -1029,7 +1106,7 @@ def build_synthetic_panel(
             make_plant_from_program(spec, src, stream="r_mt:rnorm", hidden_seed=seed)
         )
 
-    # 6. control_os_random (negative control: cryptographic OS entropy, no PRNG seed)
+    # control_os_random (negative control: cryptographic OS entropy, no PRNG seed)
     for i in range(instances_per_family):
         pid = next_id()
         panel.append(
@@ -1048,7 +1125,24 @@ def build_synthetic_panel(
             )
         )
 
-    # 7. control_repeating (negative control: short repeating pattern, beats literal without PRNG)
+    # Match the length and holdout of the seasonal plants with a smooth null.
+    for i in range(instances_per_family):
+        panel.append(
+            make_control_plant(
+                plant_id=next_id(),
+                kind=ControlKind.AR1,
+                total_shape=(96,),
+                precision=precision,
+                rounding=rounding,
+                withheld_indices=tuple(range(72, 96)),
+                loc=100.0 + 10.0 * i,
+                scale=4.0,
+                budget_hint=hint,
+                entropy_fn=os_entropy_fn,
+            )
+        )
+
+    # control_repeating (negative control: short repeating pattern, beats literal without PRNG)
     patterns = [
         (12.34, 56.78),
         (10.00, 20.50, 30.25),
@@ -1085,6 +1179,11 @@ def evaluate_submission(
     """Grade a frozen solver submission against the private ``PlantKey``."""
     if key.challenge_digest != challenge.challenge_digest:
         raise ValueError("PlantKey does not match PlantChallenge digest")
+    if submission.plant_id != challenge.plant_id:
+        raise FreezeIntegrityError("submission is for a different challenge")
+    predictions = submission.full_predictions
+    if predictions is not None and len(predictions) != challenge.total_length:
+        raise FreezeIntegrityError("prediction count does not match the challenge")
 
     holdout: HoldoutReport | None = None
     if key.withheld_indices:
@@ -1098,6 +1197,13 @@ def evaluate_submission(
             key.withheld_indices,
             key.derived_indices,
         )
+        frozen = submission.frozen_prediction
+        if frozen.program_source != submission.program_source:
+            raise FreezeIntegrityError("submitted program differs from the frozen program")
+        if predictions is not None and any(
+            predictions[i] != value for i, value in zip(frozen.withheld_indices, frozen.predictions)
+        ):
+            raise FreezeIntegrityError("submitted predictions differ from the frozen holdout")
 
     evaluation: EvaluationScore | None = None
     if submission.program_source is not None:
@@ -1149,6 +1255,7 @@ def evaluate_submission(
         and submission.claimed_seeded
         and evaluation is not None
         and evaluation.replay.is_exact
+        and withheld_exact == withheld_total
         and evaluation.mdl.bits_saved > 0.0
     )
     seed_recovered = bool(
@@ -1232,127 +1339,22 @@ def summarize_by_family(results: Sequence[InstanceResult]) -> tuple[FamilyMetric
 def build_seasonal_attempt_progress(
     *,
     hidden_seed: int = 137,
-    seed_window: tuple[int, int] = (1, 256),
+    seed_window: tuple[int, int] = DEFAULT_SEED_WINDOW,
 ) -> dict[str, Any]:
     """Generate attempt-progress histories for a synthetic seasonal target vs its noisy plant."""
-    source_target, fit_program = build_synthetic_seasonal_source(
-        target_id="synthetic-seasonal-series",
-        n=96,
-        c0=340.0,
-        c1=4.8,
-        s1=2.85,
-        s2=-0.70,
-    )
-    challenge, key = make_plant_from_fit(
-        source_target,
-        fit_program,
-        stream="r_mt:rnorm",
-        hidden_seed=hidden_seed,
-        noise_scale=0.51,
-        withheld_indices=tuple(range(72, 96)),
-        plant_id="synthetic-seasonal-plant",
-        centered=True,
-        family="trend_plus_seeded_noise",
-        budget_hint=SearchBudgetHint(allowed_streams=("r_mt:rnorm",), seed_range=seed_window),
-    )
+    return _seasonal_artifacts(hidden_seed, seed_window, 72).history
 
-    def _log_progression(target: Target, *, recovered_source: str | None = None) -> dict[str, Any]:
-        log = AttemptLog(target)
-        n = len(target.values)
-        ys = [v.number for v in target.values]
-        ones, trend, s1, _c1, s2, _c2 = _seasonal_basis(n)
 
-        def _record_stage(stage: str, src: str) -> None:
-            preds = _eval_program_values(src)
-            patches = {
-                i: target.values[i].number
-                for i in range(n)
-                if not matches_target_value(preds[i], target.values[i], target.rounding)
-            }
-            sc = score_program(src, target, patches=patches or None)
-            log.append(
-                sc,
-                stage=stage,
-                solver_id="seed42-baseline/1",
-                program_source=src,
-                predictions=preds,
-            )
-
-        # Stage 1: constant mean
-        mean_y = round(math.fsum(ys) / n, 2)
-        src1 = f"repeat(literal([{mean_y}]), {n})"
-        _record_stage("constant_mean", src1)
-
-        # Stage 2: linear trend
-        b_lin = _ols_multi([ones, trend], ys)
-        assert b_lin is not None
-        src2 = _build_seasonal_dsl(
-            n, c0=round(b_lin[0], 2), c1=round(b_lin[1], 2), s1=0.0, cos1=0.0, s2=0.0, cos2=0.0
-        )
-        _record_stage("linear_trend", src2)
-
-        # Stage 3: trend + 1st harmonic
-        b_h1 = _ols_multi([ones, trend, s1], ys)
-        assert b_h1 is not None
-        src3 = _build_seasonal_dsl(
-            n,
-            c0=round(b_h1[0], 2),
-            c1=round(b_h1[1], 2),
-            s1=round(b_h1[2], 2),
-            cos1=0.0,
-            s2=0.0,
-            cos2=0.0,
-        )
-        _record_stage("trend_plus_1_harmonic", src3)
-
-        # Stage 4: trend + 2 harmonics (deterministic partial fit)
-        b_h2 = _ols_multi([ones, trend, s1, s2], ys)
-        assert b_h2 is not None
-        src4 = _build_seasonal_dsl(
-            n,
-            c0=round(b_h2[0], 2),
-            c1=round(b_h2[1], 2),
-            s1=round(b_h2[2], 2),
-            cos1=0.0,
-            s2=round(b_h2[3], 2),
-            cos2=0.0,
-        )
-        _record_stage("trend_plus_2_harmonics", src4)
-
-        # Stage 5 (only if a seeded program was recovered): exact zero-patch seeded replay
-        if recovered_source is not None:
-            _record_stage("recovered_seeded_noise", recovered_source)
-
-        return log.export_dashboard_json(include_residuals=True)
-
-    solver = BaselineSolver()
-    sub = solver.solve(challenge)
-    holdout = grade_holdout(
-        sub.frozen_prediction,
-        key.full_target,
-        key.withheld_indices,
-        key.derived_indices,
-    ) if sub.frozen_prediction is not None else None
-
-    return {
-        "schema": ATTEMPT_HISTORY_SCHEMA,
-        "description": (
-            "Synthetic seasonal series (non-seeded residuals) compared against its "
-            "Fit-to-Plant noisy seeded plant (72 visible, 24 withheld suffix)."
-        ),
-        "unresolved_source": _log_progression(source_target, recovered_source=None),
-        "noisy_plant": _log_progression(
-            key.full_target,
-            recovered_source=sub.program_source if sub.claimed_seeded else None,
-        ),
-        "noisy_plant_holdout": holdout.to_dict() if holdout is not None else None,
-    }
+@dataclass(frozen=True)
+class _SeasonalArtifacts:
+    history: dict[str, Any]
+    showcase: dict[str, Any]
 
 
 def build_fit_to_plant_showcase(
     *,
     hidden_seed: int = 137,
-    seed_window: tuple[int, int] = (1, 256),
+    seed_window: tuple[int, int] = DEFAULT_SEED_WINDOW,
     withheld_start: int = 72,
 ) -> dict[str, Any]:
     """Build full plotted-series showcase data for unresolved seasonal series vs noisy plant.
@@ -1362,7 +1364,16 @@ def build_fit_to_plant_showcase(
     Final-stage predictions on ``withheld_start..n - 1`` are frozen via SHA-256 and graded
     via ``seed42.score.grade_holdout``.
     """
+    return _seasonal_artifacts(hidden_seed, seed_window, withheld_start).showcase
+
+
+def _seasonal_artifacts(
+    hidden_seed: int, seed_window: tuple[int, int], withheld_start: int
+) -> _SeasonalArtifacts:
+    """Both views come from the same fitted programs and the same holdout freeze."""
     n = 96
+    if not 4 <= withheld_start < n:
+        raise ValueError("seasonal fits require at least four visible points and one withheld")
     vis_indices = tuple(range(withheld_start))
     withheld_indices = tuple(range(withheld_start, n))
     source_target, fit_program = build_synthetic_seasonal_source(
@@ -1394,7 +1405,7 @@ def build_fit_to_plant_showcase(
         is_seeded_plant: bool,
         recovered_source: str | None,
         frozen_override: FrozenPrediction | None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         log = AttemptLog(target)
         ys_vis = [target.values[i].number for i in vis_indices]
         ones, trend, s1, _c1, s2, _c2 = _seasonal_basis(n)
@@ -1448,18 +1459,25 @@ def build_fit_to_plant_showcase(
             )
 
         stages_out: list[dict[str, Any]] = []
-        last_preds: tuple[float, ...] = ()
-        last_src: str = ""
+        last_src = stage_defs[-1][2]
+        last_preds = _eval_program_values(last_src)
+        frozen = frozen_override or freeze_prediction(
+            target_id=target.id,
+            target_version=target.version,
+            withheld_indices=withheld_indices,
+            predictions=[last_preds[i] for i in withheld_indices],
+            solver_id=SearchMethod.PROGRAM.value,
+            program_source=last_src,
+        )
+        holdout = grade_holdout(frozen, target, withheld_indices)
         for idx_stage, (stage_key, label, src) in enumerate(stage_defs, start=1):
             preds = _eval_program_values(src)
-            last_preds = preds
-            last_src = src
             # Honest unpatched replay + true lossless two-part MDL from score_program
             sc = score_program(src, target)
             log.append(
                 sc,
                 stage=stage_key,
-                solver_id="seed42-baseline/1",
+                solver_id=SearchMethod.PROGRAM.value,
                 program_source=src,
                 predictions=preds,
             )
@@ -1499,18 +1517,8 @@ def build_fit_to_plant_showcase(
                 }
             )
 
-        frozen = frozen_override or freeze_prediction(
-            target_id=target.id,
-            target_version=target.version,
-            withheld_indices=withheld_indices,
-            predictions=[last_preds[i] for i in withheld_indices],
-            solver_id="seed42-baseline/1",
-            program_source=last_src,
-        )
-        holdout = grade_holdout(frozen, target, withheld_indices)
-        dash = log.export_dashboard_json(include_residuals=False)
-
-        return {
+        dash = log.export_dashboard_json(include_residuals=True)
+        block = {
             "title": title,
             "subtitle": subtitle,
             "is_seeded_plant": is_seeded_plant,
@@ -1533,10 +1541,11 @@ def build_fit_to_plant_showcase(
             "mdl_frontier": dash["mdl_frontier"],
             "holdout": holdout.to_dict(),
         }
+        return block, dash
 
     solver = BaselineSolver()
     sub = solver.solve(challenge)
-    unresolved_block = _build_series_block(
+    unresolved_block, unresolved_log = _build_series_block(
         source_target,
         title="Unresolved Seasonal Series",
         subtitle="Synthetic trend + 2 harmonics with non-seeded residuals (no PRNG stream).",
@@ -1544,21 +1553,29 @@ def build_fit_to_plant_showcase(
         recovered_source=None,
         frozen_override=None,
     )
-    noisy_block = _build_series_block(
+    noisy_block, noisy_log = _build_series_block(
         key.full_target,
         title="Noisy Seeded Plant",
         subtitle="Same deterministic backbone + fresh hidden-seed R normal noise (centered).",
         is_seeded_plant=True,
         recovered_source=sub.program_source if sub.claimed_seeded else None,
-        frozen_override=sub.frozen_prediction,
+        frozen_override=sub.frozen_prediction if sub.claimed_seeded else None,
     )
-    return {
+    description = (
+        f"Synthetic {n}-point seasonal series compared with a noisy seeded plant. "
+        f"All fits use only the first {withheld_start} values. Predictions for the last "
+        f"{len(withheld_indices)} values are frozen with SHA-256 before grading."
+    )
+    history = {
+        "schema": ATTEMPT_HISTORY_SCHEMA,
+        "description": description,
+        "unresolved_source": unresolved_log,
+        "noisy_plant": noisy_log,
+        "noisy_plant_holdout": noisy_block["holdout"],
+    }
+    showcase = {
         "schema": FIT_TO_PLANT_SHOWCASE_SCHEMA,
-        "description": (
-            "Synthetic 96-point seasonal series (non-seeded residuals) compared against its "
-            "Fit-to-Plant noisy seeded plant (72 visible, 24 withheld). All fits use only "
-            "indices 0..71; withheld predictions on 72..95 are frozen via SHA-256 before grading."
-        ),
+        "description": description,
         "withheld_start": withheld_start,
         "withheld_indices": list(withheld_indices),
         "holdout_comparison": {
@@ -1568,6 +1585,7 @@ def build_fit_to_plant_showcase(
         "unresolved_source": unresolved_block,
         "noisy_plant": noisy_block,
     }
+    return _SeasonalArtifacts(history=history, showcase=showcase)
 
 
 # --- Benchmark runner & artifact writer --------------------------------------------------
@@ -1575,7 +1593,7 @@ def build_fit_to_plant_showcase(
 
 def run_benchmark(
     *,
-    seed_window: tuple[int, int] = (1, 256),
+    seed_window: tuple[int, int] = DEFAULT_SEED_WINDOW,
     instances_per_family: int = 4,
     include_attempt_progress: bool = True,
     os_entropy_fn: Callable[[], float] | None = None,
@@ -1588,11 +1606,21 @@ def run_benchmark(
         os_entropy_fn=os_entropy_fn,
     )
     solver = BaselineSolver()
-    results: list[InstanceResult] = []
-    for challenge, key in panel:
-        submission = solver.solve(challenge)
-        results.append(evaluate_submission(challenge, key, submission))
-
+    affine = BaselineSolver(method=SearchMethod.DICTIONARY_AFFINE)
+    # Freeze both submissions for every challenge before consulting any answer key.
+    paired = [(solver.solve(c), affine.solve(c)) for c, _ in panel]
+    results = tuple(
+        evaluate_submission(c, k, trial) for (c, k), (trial, _) in zip(panel, paired)
+    )
+    comparisons = tuple(
+        evaluate_submission(c, k, trial) for (c, k), (_, trial) in zip(panel, paired)
+    )
+    lo, hi = seed_window
+    comparison = AffineComparison(
+        seeds=tuple(seed for seed in AFFINE_DICTIONARY if lo <= seed <= hi),
+        families=summarize_by_family(comparisons),
+        instances=comparisons,
+    )
     families = summarize_by_family(results)
     attempt_progress = (
         build_seasonal_attempt_progress(seed_window=seed_window)
@@ -1603,7 +1631,8 @@ def run_benchmark(
     return BenchmarkReport(
         seed_window=seed_window,
         families=families,
-        instances=tuple(results),
+        instances=results,
+        comparison=comparison,
         elapsed_seconds=elapsed,
         attempt_progress=attempt_progress,
     )
@@ -1612,7 +1641,7 @@ def run_benchmark(
 def write_synthetic_artifacts(
     output_dir: str | Path = Path("benchmarks/synthetic"),
     *,
-    seed_window: tuple[int, int] = (1, 256),
+    seed_window: tuple[int, int] = DEFAULT_SEED_WINDOW,
     instances_per_family: int = 4,
 ) -> tuple[BenchmarkReport, Path, Path, Path]:
     """Run the synthetic benchmark and emit ``summary.json``, ``attempt_history.json``, and ``fit_to_plant_showcase.json``."""
@@ -1649,11 +1678,11 @@ def main() -> int:
         f"Benchmark completed in {report.elapsed_seconds:.2f}s -> "
         f"{summary_path}, {history_path}, {showcase_path}"
     )
-    for fm in report.families:
+    for fm, baseline in zip(report.families, report.comparison.families):
         if fm.is_control:
             print(
                 f"  {fm.family:<26} control  fp={fm.false_positives}/{fm.instances}  "
-                f"mean_bits_saved={fm.mean_bits_saved:.1f}"
+                f"dictionary_fp={baseline.false_positives}/{baseline.instances}"
             )
         else:
             w_str = (
@@ -1663,7 +1692,7 @@ def main() -> int:
             )
             print(
                 f"  {fm.family:<26} rec={fm.recovered_exact}/{fm.instances}  "
-                f"withheld={w_str}  mean_bits_saved={fm.mean_bits_saved:.1f}"
+                f"withheld={w_str}  dictionary_rec={baseline.recovered_exact}/{baseline.instances}"
             )
     return 0
 

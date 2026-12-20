@@ -13,13 +13,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  protected-paths-guard:
+    name: Guard Protected Paths and Private Boundaries
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out trusted base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch PR head commit
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git fetch --no-tags origin "$HEAD_SHA"
+
+      - name: Enforce protected-paths guard from trusted base
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_OWNER_ID: ${{ github.event.pull_request.head.repo.owner.id }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 scripts/check_pr_guard.py \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --head-repo "$HEAD_REPO" \
+            --base-repo "$BASE_REPO"
+
   verify:
     name: Build, Test, and Public Checks
+    needs: protected-paths-guard
+    if: always() && (github.event_name != 'pull_request' || needs.protected-paths-guard.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -44,6 +82,25 @@ jobs:
 
       - name: Replay target-bound synthetic certificates
         run: python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json
+
+      - name: Tally normalised shapes across synthetic witnesses and certificates
+        run: python3 -m seed42.shapes witnesses/synthetic certificates/synthetic
+
+      - name: Validate synthetic benchmark artifacts
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          expected = {
+              "benchmarks/synthetic/summary.json": "seed42-benchmark-summary/1",
+              "benchmarks/synthetic/attempt_history.json": "seed42-synthetic-attempt-history/1",
+              "benchmarks/synthetic/fit_to_plant_showcase.json": "seed42-fit-to-plant-showcase/1",
+          }
+          for rel, schema in expected.items():
+              doc = json.loads(Path(rel).read_text(encoding="utf-8"))
+              assert doc.get("schema") == schema, f"{rel}: unexpected schema {doc.get('schema')!r}"
+          print("OK: synthetic benchmark artifacts validated.")
+          PY
 
       - name: Build static site
         run: python3 scripts/build_site.py

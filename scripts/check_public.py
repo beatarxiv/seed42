@@ -23,6 +23,7 @@ from typing import Iterable, Sequence
 from urllib.parse import unquote, urlsplit
 
 PUBLIC_SCAN_PATHS: tuple[str, ...] = (
+    "AGENTS.md",
     "LICENSE",
     "seed42",
     "tools",
@@ -30,10 +31,10 @@ PUBLIC_SCAN_PATHS: tuple[str, ...] = (
     "docs",
     "README.md",
     "patterns",
-    "targets/synthetic",
-    "certificates/synthetic",
-    "witnesses/synthetic",
-    "benchmarks/synthetic",
+    "targets",
+    "certificates",
+    "witnesses",
+    "benchmarks",
     "tests",
     ".github",
     "pyproject.toml",
@@ -234,49 +235,40 @@ def _is_text_file(path: Path) -> bool:
     return True
 
 
-def _iter_public_files(root: Path, site_dir: Path | None) -> list[Path]:
+def _iter_public_files(
+    root: Path,
+    site_dir: Path | None,
+    *,
+    excluded_dirs: Sequence[Path] = (),
+) -> list[Path]:
     files: list[Path] = []
     seen: set[Path] = set()
     root_resolved = root.resolve()
+    resolved_excluded = {d.resolve() for d in excluded_dirs if d.exists()}
 
-    def _add_path(target: Path, allow_outside_root: bool = False) -> None:
-        if not target.exists():
+    def _add_path(target: Path, boundary: Path) -> None:
+        if target.name in SKIP_DIR_NAMES or not target.exists():
             return
-        if target.is_symlink() and not allow_outside_root:
-            try:
-                target.resolve().relative_to(root_resolved)
-            except ValueError:
-                return
+        resolved = target.resolve()
+        if not resolved.is_relative_to(boundary):
+            return
+        # Prune the entire subtree before listing any of its entries. Only
+        # load_sealed_tokens should open the legacy private blocklist.
+        if any(resolved.is_relative_to(exc) for exc in resolved_excluded):
+            return
         if target.is_file():
-            resolved = target.resolve()
             if resolved not in seen and _is_text_file(target):
                 seen.add(resolved)
                 files.append(target)
-            return
-        if not target.is_dir():
-            return
-        for entry in sorted(target.rglob("*")):
-            if any(part in SKIP_DIR_NAMES for part in entry.parts):
-                continue
-            if entry.is_symlink() and not allow_outside_root:
-                try:
-                    entry.resolve().relative_to(root_resolved)
-                except ValueError:
-                    continue
-            if entry.is_file():
-                resolved = entry.resolve()
-                if resolved not in seen and _is_text_file(entry):
-                    seen.add(resolved)
-                    files.append(entry)
+        elif not target.is_symlink() and target.is_dir():
+            for entry in sorted(target.iterdir()):
+                _add_path(entry, boundary)
 
     for rel in PUBLIC_SCAN_PATHS:
         if rel == "site" and site_dir is not None:
-            _add_path(site_dir, allow_outside_root=True)
+            _add_path(site_dir, site_dir.resolve())
         else:
-            _add_path(root / rel)
-
-    if site_dir is not None and site_dir.resolve() != (root / "site").resolve():
-        _add_path(site_dir, allow_outside_root=True)
+            _add_path(root / rel, root_resolved)
 
     return files
 
@@ -708,7 +700,8 @@ def check_public_repo(
     sealed_tokens = load_sealed_tokens(resolved_sealed)
     sealed_matcher = _SealedMatcher.from_tokens(sealed_tokens)
 
-    public_files = _iter_public_files(resolved_root, resolved_site)
+    excluded = (resolved_root / "witnesses" / "sealed", resolved_sealed)
+    public_files = _iter_public_files(resolved_root, resolved_site, excluded_dirs=excluded)
     findings: list[Finding] = []
 
     for path in public_files:

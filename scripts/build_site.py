@@ -414,6 +414,8 @@ h3 {
   box-shadow: var(--shadow);
   min-width: 0;
 }
+.benchmark-chart { overflow-x: auto; }
+.benchmark-chart svg { min-width: 650px; max-width: 960px; margin: auto; }
 .chart-card p { margin: 0 0 0.5rem; font-size: 0.84rem; color: var(--mut); }
 .chart-card svg, .svg-box svg { width: 100%; height: auto; display: block; }
 .chart-legend {
@@ -904,6 +906,10 @@ class FamilyRow:
     mean_normalized_mse: float | None
     mean_elapsed_ms: float | None
 
+    @property
+    def count(self) -> int:
+        return self.false_positives if self.is_control else self.recovered_exact
+
 
 @dataclass(frozen=True)
 class FrontierStep:
@@ -942,6 +948,8 @@ class BenchmarkData:
     control_instances: int
     elapsed_seconds: float | None
     families: tuple[FamilyRow, ...]
+    comparison: Mapping[str, FamilyRow]
+    dictionary_seeds: tuple[int, ...]
     attempt_description: str
     attempt_series: tuple[AttemptSeries, ...]
     holdout: HoldoutSummary | None
@@ -958,7 +966,9 @@ def safe_json_for_script(obj: Any) -> str:
 
 def replay_badge(kind: ReplayKind) -> str:
     if kind is ReplayKind.EXACT_VALUES:
-        return '<span class="badge b-exact" title="Every pinned value reproduced numerically">exact_values</span>'
+        return '<span class="badge b-exact" title="Every pinned value reproduced numerically without patches">exact_values</span>'
+    if kind is ReplayKind.PATCHED:
+        return '<span class="badge b-order" title="Every pinned value reproduced numerically using explicit patches">patched</span>'
     if kind is ReplayKind.ORDER_ONLY:
         return '<span class="badge b-order" title="Relative order only; numeric values were NOT replayed">order_only</span>'
     return '<span class="badge b-none" title="Replay or target binding failed">none</span>'
@@ -1303,13 +1313,7 @@ def _parse_attempt_summary(label: str, raw: Mapping[str, Any]) -> AttemptSeries 
     )
 
 
-def parse_benchmark_summary(path: Path) -> BenchmarkData | None:
-    if not path.is_file():
-        return None
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        return None
-
+def _parse_families(raw: Mapping[str, Any]) -> tuple[FamilyRow, ...]:
     families: list[FamilyRow] = []
     for item in raw.get("families", ()):
         if not isinstance(item, dict):
@@ -1339,6 +1343,31 @@ def parse_benchmark_summary(path: Path) -> BenchmarkData | None:
             )
         )
 
+    return tuple(families)
+
+
+def parse_benchmark_summary(path: Path) -> BenchmarkData | None:
+    if not path.is_file():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return None
+
+    families = _parse_families(raw)
+    comparison: dict[str, FamilyRow] = {}
+    seeds: tuple[int, ...] = ()
+    if "comparison" in raw:
+        baseline = raw["comparison"]
+        rows = _parse_families(baseline)
+        comparison = {row.family: row for row in rows}
+        if len(rows) != len(families) or len(comparison) != len(families) or any(
+            f.family not in comparison
+            or comparison[f.family].instances != f.instances
+            or comparison[f.family].is_control != f.is_control
+            for f in families
+        ):
+            raise ValueError("benchmark comparison does not match the evaluated panel")
+        seeds = tuple(int(seed) for seed in baseline["seeds"])
     attempt_series: list[AttemptSeries] = []
     attempt_description = ""
     holdout: HoldoutSummary | None = None
@@ -1376,7 +1405,9 @@ def parse_benchmark_summary(path: Path) -> BenchmarkData | None:
         seeded_instances=int(raw.get("seeded_instances", sum(f.instances for f in families if not f.is_control))),
         control_instances=int(raw.get("control_instances", sum(f.instances for f in families if f.is_control))),
         elapsed_seconds=_opt_float(raw, "elapsed_seconds"),
-        families=tuple(families),
+        families=families,
+        comparison=comparison,
+        dictionary_seeds=seeds,
         attempt_description=attempt_description,
         attempt_series=tuple(attempt_series),
         holdout=holdout,
@@ -1702,64 +1733,55 @@ def render_frontier_svg(
     return legend_html, "".join(parts)
 
 
-def render_family_bar_svg(families: Sequence[FamilyRow]) -> str:
-    if not families:
+def render_family_bar_svg(bench: BenchmarkData) -> str:
+    """Pair exact recovery rates for plants and false positive rates for controls."""
+    if not bench.families:
         return ""
-    width = 700
-    row_h = 32
-    pad_top = 18
-    pad_bottom = 26
-    pad_left = 195
-    pad_right = 135
-    plot_w = width - pad_left - pad_right
-    height = pad_top + row_h * len(families) + pad_bottom
-
+    width, left, plot, row_h, top = 760, 204, 396, 36, 26
+    bottom = top + row_h * len(bench.families)
     parts = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Per-family exact recovery and control false positives">',
+        f'<svg viewBox="0 0 {width} {bottom + 24}" role="img" '
+        'aria-label="Exact recoveries on seeded examples and false positives on controls. '
+        'Program search appears first, followed by the affine dictionary.">',
     ]
     for pct in (0, 25, 50, 75, 100):
-        x = pad_left + plot_w * (pct / 100.0)
+        x = left + plot * pct / 100
         parts.append(
-            f'<line x1="{x:.1f}" y1="{pad_top - 4}" x2="{x:.1f}" y2="{height - pad_bottom}" '
-            'stroke="var(--line)" stroke-width="1" />'
+            f'<line x1="{x}" y1="{top - 4}" x2="{x}" y2="{bottom}" stroke="var(--line)" />'
+            f'<text x="{x}" y="{bottom + 16}" text-anchor="middle" '
+            f'fill="var(--mut)" font-size="11">{pct}%</text>'
         )
+    labels = ("Program", "Dictionary") if bench.comparison else ("Program",)
+    for j, label in enumerate(labels):
+        color = "var(--acc)" if j == 0 else "var(--info)"
         parts.append(
-            f'<text x="{x:.1f}" y="{height - 8}" text-anchor="middle" fill="var(--mut)" '
-            f'font-size="11">{pct}%</text>'
+            f'<text x="{left + plot + 42 + 76 * j}" y="14" text-anchor="middle" '
+            f'fill="{color}" font-size="12" font-weight="600">{label}</text>'
         )
 
-    for idx, fam in enumerate(families):
-        y = pad_top + idx * row_h
-        cy = y + row_h / 2.0
-        if fam.is_control:
-            bar_color = "var(--err)" if fam.false_positives > 0 else "var(--mut)"
-            fp_rate = (fam.false_positives / fam.instances) if fam.instances > 0 else 0.0
-            bar_w = max(4.0, plot_w * min(1.0, fp_rate)) if fam.false_positives > 0 else 4.0
-            right_text = f"{fam.false_positives}/{fam.instances} FP (control)"
-            tooltip = f"{fam.family} (control): {fam.false_positives}/{fam.instances} false positives"
-        else:
-            rate = max(0.0, min(1.0, fam.recovery_rate))
-            bar_color = "var(--acc)" if rate >= 0.8 else ("var(--warn)" if rate > 0 else "var(--err)")
-            bar_w = max(4.0, plot_w * rate) if rate > 0 else 4.0
-            right_text = f"{fam.recovered_exact}/{fam.instances} ({rate * 100:.0f}%)"
-            tooltip = (
-                f"{fam.family}: {fam.recovered_exact}/{fam.instances} exact ({rate * 100:.1f}%), "
-                f"withheld {fam.withheld_exact_cells}/{fam.withheld_total_cells}"
-            )
-
+    for idx, fam in enumerate(bench.families):
+        y = top + idx * row_h
         parts.append(
-            f'<text x="{pad_left - 10}" y="{cy + 4:.1f}" text-anchor="end" fill="var(--fg)" '
+            f'<text x="{left - 10}" y="{y + 22}" text-anchor="end" fill="var(--fg)" '
             f'font-size="11.5" font-family="ui-monospace, monospace">{esc(fam.family)}</text>'
         )
-        parts.append(
-            f'<rect x="{pad_left}" y="{y + 6}" width="{bar_w:.1f}" height="{row_h - 12}" '
-            f'rx="4" fill="{bar_color}"><title>{esc(tooltip)}</title></rect>'
-        )
-        parts.append(
-            f'<text x="{pad_left + plot_w + 10}" y="{cy + 4:.1f}" text-anchor="start" '
-            f'fill="var(--mut)" font-size="11">{esc(right_text)}</text>'
-        )
-
+        rows = (fam, bench.comparison[fam.family]) if bench.comparison else (fam,)
+        for j, row in enumerate(rows):
+            count = row.count
+            rate = count / row.instances if row.instances else 0.0
+            color = "var(--acc)" if j == 0 else "var(--info)"
+            if fam.is_control and count > 0:
+                color = "var(--err)"
+            measure = "false positives" if fam.is_control else "recoveries"
+            score = f"{count}/{row.instances}"
+            tooltip = f"{fam.family} · {labels[j]} · {score} {measure}"
+            bar_y = y + (6 + j * 13 if bench.comparison else 12)
+            parts.append(
+                f'<rect x="{left}" y="{bar_y}" width="{rate * plot:.1f}" height="10" '
+                f'rx="3" fill="{color}"><title>{esc(tooltip)}</title></rect>'
+                f'<text x="{left + plot + 42 + 76 * j}" y="{y + 22}" text-anchor="middle" '
+                f'fill="{color}" font-size="12">{score}{" FP" if fam.is_control else ""}</text>'
+            )
     parts.append("</svg>")
     return "".join(parts)
 
@@ -1952,9 +1974,9 @@ def render_origins_section(default_seed: int = 42) -> str:
         "<h2>Why whole-seed search works &middot; R <code>set.seed</code> Shifted-Origin Explorer</h2>"
         '<p class="section-sub">R fills its 624-word Mersenne-Twister table with the linear congruential recurrence '
         "<code>x &larr; (69069 &times; x + 1) mod 2^32</code>. Stepping a seed forward by <em>k</em> shifts R&rsquo;s "
-        "first 227 uniform draws by <em>k</em> words, so a single position-0 sweep over all 2<sup>32</sup> states "
-        "simultaneously covers every starting offset in the first 227 words&mdash;and every match belongs to a family "
-        "of equivalent origins.</p>"
+        "early outputs by <em>k</em> words. A position-zero sweep over all 2<sup>32</sup> states covers "
+        "blocks lying wholly inside the first 227 raw words. A shift of <em>k</em> leaves "
+        "227 &minus; |<em>k</em>| guaranteed common words. The match alone cannot identify the original seed.</p>"
         '<div class="panel">'
         '<div class="origin-controls">'
         '<label for="origin-seed-input" class="demo-bar-label">32-bit R seed:</label>'
@@ -1967,11 +1989,11 @@ def render_origins_section(default_seed: int = 42) -> str:
         "</div>"
         '<div class="wrap"><table><thead><tr>'
         '<th class="num">Shift k</th><th class="num">Signed R set.seed</th>'
-        '<th class="num">Unsigned 32-bit</th><th>Equivalence (words 0&ndash;226)</th>'
+        '<th class="num">Unsigned 32-bit</th><th>Equivalent starts within the shared prefix</th>'
         f'</tr></thead><tbody id="origin-table-body">{"".join(rows_html)}</tbody></table></div>'
         '<div style="margin-top:0.9rem;">'
         '<div class="code-head">'
-        '<span class="sub">Verify directly in native R (prints <code>[1] TRUE</code>)</span>'
+        '<span class="sub">Verify directly in native R for representable seed pairs</span>'
         '<button type="button" class="btn btn-sm" data-copy-target="origin-rscript">Copy Rscript</button>'
         "</div>"
         f'<pre><code id="origin-rscript">{esc(rscript_cmd)}</code></pre>'
@@ -2118,7 +2140,7 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
     if bench is None:
         return (
             '<section id="benchmark">'
-            "<h2>7-Family Benchmark Panel &amp; Negative Controls</h2>"
+            "<h2>Synthetic benchmark and negative controls</h2>"
             '<div class="note-box">No benchmark summary found at <code>benchmarks/synthetic/summary.json</code>. '
             "Run <code>python3 -m seed42.benchmark</code> then rebuild the site.</div></section>"
         )
@@ -2171,40 +2193,56 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
     if bench.elapsed_seconds is not None:
         meta_bits.append(f"{bench.elapsed_seconds:.2f}s runtime")
 
+    dictionary_note = ""
+    if bench.comparison:
+        dictionary_note = (
+            '<p class="section-sub">Both solvers receive the same unlabeled challenges and freeze '
+            'predictions before grading. The local affine comparison tries '
+            f'{len(bench.dictionary_seeds)} dictionary seeds per stream on single columns. '
+            'It borrows an idea from <a href="https://github.com/The-Metascience-Observatory/'
+            'metascience-observatory-rng-detector">rngdetect</a>. These scores measure our '
+            'simplified implementation only. The two searches differ in seed coverage and model '
+            'families. The default panel deliberately alternates familiar seeds with seeds above 256.</p>'
+        )
+
     return (
         '<section id="benchmark">'
-        "<h2>7-Family Benchmark Panel &amp; Negative Controls</h2>"
-        '<p class="section-sub">A single pooled accuracy score can hide a 0% blind spot on an entire transform family. '
-        "Seed42 reports every seeded family and negative control separately; solvers see only the unlabeled "
-        "<code>PlantChallenge</code> and freeze withheld predictions with SHA-256 before grading.</p>"
+        f"<h2>{len(bench.families)} families of synthetic challenges</h2>"
+        '<p class="section-sub">A recovery requires an exact, compressing program and correct '
+        'withheld values. A seeded claim on a negative control counts as a false positive (FP). '
+        'These small samples illustrate behavior on this panel. A larger blind sample '
+        'would be needed to estimate error rates.</p>'
+        f"{dictionary_note}"
         '<div class="control-banner">'
-        f"<strong>{ctrl_fp}/{ctrl_tot} false positives</strong> on OS-random &amp; repeating negative controls &middot; "
-        f"<strong>{seeded_rec}/{seeded_tot}</strong> seeded instances recovered exactly &middot; "
-        f"<strong>{withheld_exact}/{withheld_tot}</strong> withheld cells matched exactly &middot; "
-        '<a href="data/summary.json"><code>data/summary.json</code></a>'
+        f"<strong>{ctrl_fp}/{ctrl_tot} false positives</strong> on negative controls &middot; "
+        f"<strong>{seeded_rec}/{seeded_tot}</strong> exact program recoveries &middot; "
+        f"<strong>{withheld_exact}/{withheld_tot}</strong> seeded holdout cells matched &middot; "
+        '<a href="data/summary.json">Download both results</a>'
         "</div>"
+        '<div class="chart-card" style="margin-top:1rem;">'
+        "<h3>Recoveries by family and false positives on controls</h3>"
+        f'<p>{esc(" · ".join(meta_bits))}.</p>'
+        '<div class="benchmark-chart">'
+        f"{render_family_bar_svg(bench)}"
+        "</div></div>"
+        '<details><summary>Program search metrics by family</summary>'
         '<div class="wrap"><table><thead><tr>'
         '<th>Family</th><th>Kind</th><th class="num">N</th><th class="num">Exact Recovery</th>'
         '<th class="num">Seed Match</th><th class="num">Withheld Exact</th>'
         '<th class="num">Control FP</th><th class="num">Mean MDL Saved (b)</th>'
         '<th class="num">Mean Norm MSE</th><th class="num">Mean ms</th>'
-        f"</tr></thead><tbody>{''.join(trs)}</tbody></table></div>"
-        '<div class="chart-card" style="margin-top:1rem;">'
-        "<h3>Per-Family Recovery &amp; Control False Positives</h3>"
-        f'<p>{esc(" · ".join(meta_bits))}.</p>'
-        f"{render_family_bar_svg(bench.families)}"
-        "</div>"
+        f"</tr></thead><tbody>{''.join(trs)}</tbody></table></div></details>"
         '<div class="limits-box" id="limits">'
         "<h3>What Seed42 cannot catch</h3>"
         '<div class="limits-grid">'
         "<div><strong>Cryptographic RNGs (<code>os.urandom</code>, <code>secrets</code>)</strong>"
-        "<p>No small seed space exists to sweep. OS-random negative controls are tested directly to verify zero false positives.</p></div>"
+        "<p>The indexed seed ranges do not describe these sources. OS draws and smooth AR(1) paths with fresh innovations test false positives.</p></div>"
         "<div><strong>Unseeded NumPy or Python on short columns</strong>"
         "<p>Unseeded NumPy and Python seed from OS entropy rather than a 32-bit timer, so whole-seed sweeps cannot recover their state.</p></div>"
         "<div><strong>Arbitrary branching, hashing, or external lookups</strong>"
         "<p>Processes outside the safe <code>seed42-program/1</code> grammar must pay full literal or patch bits and cannot hide complexity.</p></div>"
         "<div><strong>Honest simulations, plot jitter, and resampling</strong>"
-        "<p>Deterministic replay establishes computational origin, never intent. Disclosure and methods are reviewed separately from replay.</p></div>"
+        "<p>A program can reproduce data from a legitimate simulation. Review the methods and disclosures independently.</p></div>"
         "</div>"
         "</div>"
         "</section>"
@@ -2339,9 +2377,11 @@ def render_quickstart_and_ecosystem(
         '<a href="https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector">rngdetect</a> '
         "(Dan Elton, Metascience Observatory) and "
         '<a href="https://blacklight.science/posts/papers-report-rng-data/">Blacklight</a> '
-        "(Derik Kauffman) screened millions of open-access papers against dictionaries of common seeds. "
-        "Seed42 complements those screens with whole-seed-space C/CUDA sweeps, unseeded R session recovery, "
-        "rank-invariant search, SHA-256 target-bound certificates, and safe interpreted vector MDL programs.</p>"
+        "(Derik Kauffman) both screen published numbers for random-generator matches. "
+        "rngdetect already searches affine, polynomial trend, sorted and interleaved layouts "
+        "and correlates rounded columns. Seed42 combines searches over 32-bit initial states "
+        "with rank indexing, target-bound certificates and a vector interpreter that charges "
+        "for the complete encoded program.</p>"
         "</div>"
         "</section>"
     )
@@ -2766,7 +2806,8 @@ CLIENT_JS = r"""
         var u = stepSeed(val, k);
         var s = asSigned32(u);
         var eq = "";
-        if (k === 0) eq = "<code>set.seed(" + s0 + ")</code> skip 0 (reference)";
+        if (s === -SIGN32 || s0 === -SIGN32) eq = "R reserves this signed seed for NA_integer_";
+        else if (k === 0) eq = "<code>set.seed(" + s0 + ")</code> skip 0 (reference)";
         else if (k > 0) eq = "<code>set.seed(" + s0 + ")</code> skip " + k + " &equiv; <code>set.seed(" + s + ")</code> skip 0";
         else eq = "<code>set.seed(" + s + ")</code> skip " + (-k) + " &equiv; <code>set.seed(" + s0 + ")</code> skip 0";
         var tr = document.createElement("tr");
@@ -2778,7 +2819,8 @@ CLIENT_JS = r"""
         originBody.appendChild(tr);
       });
       var s1 = asSigned32(stepSeed(val, 1));
-      originRscript.textContent =
+      originRscript.textContent = s0 === -SIGN32 || s1 === -SIGN32 ?
+        "# R reserves -2147483648 for NA_integer_. Choose a different seed for this check." :
         "Rscript -e 'set.seed(" + s0 + "); a <- runif(227); set.seed(" + s1 + "); identical(a[-1], runif(226))'";
       if (syncUrl) setQueryParams({ seed: String(s0) });
     }
@@ -2828,6 +2870,7 @@ CLIENT_JS = r"""
 
     function badgeHtml(kind) {
       if (kind === "exact_values") return '<span class="badge b-exact">exact_values</span>';
+      if (kind === "patched") return '<span class="badge b-order">patched</span>';
       if (kind === "order_only") return '<span class="badge b-order">order_only</span>';
       return '<span class="badge b-none">none</span>';
     }
@@ -3106,12 +3149,12 @@ def build_llms_txt(
         "",
         "## Agent Protocol & Entry Points",
         "- [join.txt](join.txt): Full contributor protocol, schemas, verification rules, and disclosure policy.",
-        "- [index.html](index.html): Interactive Fit-to-Plant dashboard, live Proof Inspector, and 7-family benchmark.",
+        "- [index.html](index.html): Interactive Fit-to-Plant dashboard, live Proof Inspector, and paired benchmark.",
         "",
         "## Public Synthetic Data Assets",
     ]
     if has_summary:
-        lines.append("- [data/summary.json](data/summary.json): 7-family Fit-to-Plant benchmark summary (seed42-benchmark-summary/1).")
+        lines.append("- [data/summary.json](data/summary.json): Fit-to-Plant results by family for program and affine searches (seed42-benchmark-summary/1).")
     if has_showcase:
         lines.append(
             "- [data/fit_to_plant_showcase.json](data/fit_to_plant_showcase.json): "
@@ -3223,6 +3266,7 @@ def build_html(
     has_showcase: bool,
 ) -> str:
     cert_exact = sum(1 for r in cert_rows if r.verdict.replay_kind is ReplayKind.EXACT_VALUES)
+    cert_patched = sum(1 for r in cert_rows if r.verdict.replay_kind is ReplayKind.PATCHED)
     cert_order = sum(1 for r in cert_rows if r.verdict.replay_kind is ReplayKind.ORDER_ONLY)
     cert_ok = sum(1 for r in cert_rows if r.verdict.ok)
 
@@ -3238,16 +3282,20 @@ def build_html(
         seeded_rec = sum(f.recovered_exact for f in seeded_fams)
         seeded_tot = sum(f.instances for f in seeded_fams)
         bench_kpi_val = f"{ctrl_fp}/{ctrl_tot} FP"
-        bench_kpi_sub = f"controls clean · {seeded_rec}/{seeded_tot} seeded exact"
+        bench_kpi_sub = f"program search · {seeded_rec}/{seeded_tot} seeded exact"
     else:
         bench_kpi_val = "pending"
         bench_kpi_sub = "run seed42.benchmark"
+
+    cert_sub = f"{cert_exact} exact_values &middot; {cert_order} order_only"
+    if cert_patched:
+        cert_sub = f"{cert_exact} exact_values &middot; {cert_patched} patched &middot; {cert_order} order_only"
 
     kpis = (
         '<div class="kpis">'
         '<div class="kpi"><div class="kpi-label">Certificates Verified</div>'
         f'<div class="kpi-val">{cert_ok}/{len(cert_rows)}</div>'
-        f'<div class="kpi-sub">{cert_exact} exact_values &middot; {cert_order} order_only</div></div>'
+        f'<div class="kpi-sub">{cert_sub}</div></div>'
         '<div class="kpi"><div class="kpi-label">Pinned Targets</div>'
         f'<div class="kpi-val">{len(targets)}</div>'
         '<div class="kpi-sub">SHA-256 bound &middot; synthetic</div></div>'
@@ -3295,7 +3343,7 @@ def build_html(
         '<div class="how-num">03 &middot; Benchmark</div>'
         "<h3>Fit-to-Plant benchmarks with controls</h3>"
         "<p>Replaces observed residuals with fresh hidden-seed noise, freezes withheld predictions by SHA-256, "
-        "and reports recovery per family alongside OS-random controls.</p>"
+        "and reports recovery by family alongside OS-random, smooth AR(1) and repeating controls.</p>"
         "</div>"
         "</div>"
     )
@@ -3344,9 +3392,9 @@ def build_html(
     <span class="eyebrow">Public synthetic benchmark &middot; no real papers named</span>
     <h1>seed42 &mdash; too reproducible</h1>
     <p class="lead">
-      Some published numbers aren&rsquo;t measurements &mdash; they are the output of a seeded random-number generator.
-      Seed42 finds short programs that reproduce them down to the last printed digit, verifies them against
-      SHA-256-pinned targets, and turns partial fits into open recovery benchmarks.
+      Can a short program reproduce a column down to the last printed digit?
+      Seed42 checks a proposed program against a fixed target. Fit-to-Plant tests
+      whether a solver can recover the program&rsquo;s predictions on hidden values.
     </p>
     <div class="cta-row">
       <a class="btn btn-primary" href="#showcase">Explore Fit-to-Plant</a>
@@ -3365,10 +3413,10 @@ def build_html(
       <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(PAGES_URL)}join.txt</span>
     </div>
     <div class="epistemic-callout">
-      <strong>Proves origin, never intent.</strong>
-      Simulation studies, plot jitter, bootstrap draws and illustrative figures match seeded streams too.
-      Every dataset on this page is synthetic and replayed live at build time; excess-bit scores are deterministic
-      benchmark statistics rather than calibrated probabilities across adaptive searches.
+      <strong>Replay shows what the program reproduces.</strong>
+      Several programs may fit the same data. Establishing provenance or intent requires independent evidence.
+      This page uses synthetic examples. Bit scores measure compression or search margins and carry no calibrated
+      probability across adaptive searches.
     </div>
     {kpis}
     {how_strip}

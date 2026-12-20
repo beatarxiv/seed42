@@ -66,7 +66,8 @@ class Outcome(str, Enum):
 
 
 class ReplayKind(str, Enum):
-    EXACT_VALUES = "exact_values"  # every value matched numerically under the rounding rule
+    EXACT_VALUES = "exact_values"  # every value matched numerically without patches
+    PATCHED = "patched"  # every value matched numerically using explicit patches
     ORDER_ONLY = "order_only"  # relative order matched (ties and reversal allowed); values not replayed
     NONE = "none"  # replay failed or target binding failed
 
@@ -312,13 +313,18 @@ def _verify_program_claim(target: Target, claim: ProgramClaim, target_label: str
         else Outcome.WEAK
     )
     patch_indices = set(output.patch_indices) | {idx for idx, _ in claim.patches}
+    has_patches = bool(patch_indices)
+    replay_kind = ReplayKind.PATCHED if has_patches else ReplayKind.EXACT_VALUES
     patch_note = (
         f", {len(patch_indices)} patch{'es' if len(patch_indices) != 1 else ''}"
         if patch_indices
         else ""
     )
+    replay_label = (
+        "patched lossless reconstruction" if has_patches else "exact numerical replay"
+    )
     detail = (
-        f"exact numerical replay ({target.rounding.value}): {n}/{n} values on {target_label} "
+        f"{replay_label} ({target.rounding.value}): {n}/{n} values on {target_label} "
         f"(program {mdl.program_bits:.0f}b + patches {mdl.patch_bits:.0f}b vs baseline "
         f"{mdl.baseline_bits:.0f}b; saved {bits_saved:.1f} bits{patch_note})"
     )
@@ -328,7 +334,7 @@ def _verify_program_claim(target: Target, claim: ProgramClaim, target_label: str
         search_bits=mdl.total_bits,
         mismatches=(),
         detail=detail,
-        replay_kind=ReplayKind.EXACT_VALUES,
+        replay_kind=replay_kind,
         failure_reason=None,
         mdl=mdl,
     )
@@ -401,7 +407,9 @@ def _parse_cli_args(argv: list[str]) -> tuple[list[str], list[str]] | None:
     return target_paths, record_paths
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
     parsed = _parse_cli_args(argv)
     if parsed is None:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
