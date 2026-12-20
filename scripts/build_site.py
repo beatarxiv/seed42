@@ -129,7 +129,11 @@ CSS = """
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   }
 }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0e1015;
   --surface: #161a23;
   --surface-2: #1e2330;
@@ -2430,14 +2434,37 @@ CLIENT_JS = r"""
     if (tipEl) tipEl.classList.add("hidden");
   }
 
-  // 1. Theme toggle
+  // 1. Theme toggle (persisted in localStorage)
+  var THEME_KEY = "seed42-theme";
   var themeBtn = document.getElementById("theme-toggle");
+  function isDarkTheme() {
+    var cur = document.documentElement.getAttribute("data-theme");
+    return cur ? cur === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function syncThemeBtn() {
+    if (!themeBtn) return;
+    var dark = isDarkTheme();
+    themeBtn.setAttribute("aria-pressed", String(dark));
+    themeBtn.setAttribute("title", dark ? "Switch to light theme" : "Switch to dark theme");
+  }
   if (themeBtn) {
+    syncThemeBtn();
     themeBtn.addEventListener("click", function () {
-      var root = document.documentElement;
-      var cur = root.getAttribute("data-theme");
-      var dark = cur ? cur === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-      root.setAttribute("data-theme", dark ? "light" : "dark");
+      var next = isDarkTheme() ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch (e) {}
+      syncThemeBtn();
+    });
+    window.addEventListener("storage", function (ev) {
+      if (ev.key !== THEME_KEY) return;
+      if (ev.newValue === "light" || ev.newValue === "dark") {
+        document.documentElement.setAttribute("data-theme", ev.newValue);
+      } else {
+        document.documentElement.removeAttribute("data-theme");
+      }
+      syncThemeBtn();
     });
   }
 
@@ -3191,6 +3218,13 @@ def build_llms_txt(
     return "\n".join(lines)
 
 
+THEME_INIT_JS = (
+    '<script>(function(){try{var t=localStorage.getItem("seed42-theme");'
+    'if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}'
+    "catch(e){}})();</script>"
+)
+
+
 def build_404_html() -> str:
     return f"""<!doctype html>
 <html lang="en">
@@ -3199,6 +3233,7 @@ def build_404_html() -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>404 — seed42</title>
 <link rel="icon" href="{FAVICON_DATA_URI}">
+{THEME_INIT_JS}
 <style>{CSS}</style>
 </head>
 <body>
@@ -3367,6 +3402,7 @@ def build_html(
 <meta name="twitter:description" content="{esc(desc)}">
 <meta name="twitter:image" content="{esc(og_image_url)}">
 <link rel="icon" href="{FAVICON_DATA_URI}">
+{THEME_INIT_JS}
 <style>{CSS}</style>
 </head>
 <body>
