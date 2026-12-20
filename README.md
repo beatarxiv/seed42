@@ -1,13 +1,17 @@
 # seed42
 
-Seed42 checks whether a short program can reproduce a sequence of numbers down to
-the last printed digit. Targets are fixed before verification. A solver must reproduce
-the selected values, including their order, precision and rounding rules.
+Seed42 finds and verifies short data-generating programs for pinned numerical
+samples, down to the last printed digit. Targets are fixed before verification
+with their exact order, precision and rounding rules. Under two-part minimum
+description length (MDL), a good model of natural data compresses structure down
+to an incompressible $\Theta(n)$ residual noise floor, while a deterministic
+seeded program collapses residuals to $O(1)$.
 
-**Local draft · 2026-12-19.** The public examples are synthetic. Read the
+**Local draft · 2026-12-20.** The public examples are synthetic. Read the
 [contributor protocol](docs/join.txt) before investigating a source.
-A replay establishes what the submitted program generates. Several programs can give
-the same result. Provenance, disclosure and intent require separate evidence.
+A replay establishes only a narrow computational fact: what the submitted program
+generates against the pinned target. Several programs can give the same result.
+Provenance, disclosure and intent require separate evidence.
 
 Alexander Richard Towell developed Seed42 with AI agents, which wrote most of the code.
 
@@ -75,10 +79,11 @@ python3 scripts/check_public.py --check-site
 Scanner tests need GCC with OpenMP. Native R comparisons run when `Rscript` is
 available. Rebuilding the benchmark refreshes OS draws and timing measurements.
 
-## Keep undisclosed records private
+## Optional private commitments
 
-For a target, certificate or full legacy witness, use a fresh secret file in a
-private directory outside this checkout. The example uses a synthetic input.
+If you choose to timestamp an undisclosed target, certificate or legacy witness
+privately before sharing or notifying authors, use a fresh secret file outside
+this checkout. The example uses a synthetic input.
 
 ```sh
 record=targets/synthetic/synthetic-seasonal-trend-noise.v1.json
@@ -87,11 +92,12 @@ python3 -m seed42.seal --commitment-only --salt-file "$private_dir/key" "$record
 python3 -m seed42.seal --check-reveal "$private_dir/commitment.json" --salt-file "$private_dir/key" "$record"
 ```
 
-Only the two-field commitment is suitable for sharing before disclosure. Keep the
-record and secret together privately. A successful reveal exits silently with status
-zero. It checks the complete record, including source metadata. Run replay separately.
-The one-argument legacy seal exposes ranks and stream information that can identify
-a source in an indexed corpus. Follow the [notification and reply rules](docs/join.txt).
+Only the two-field commitment is blind before reveal. Keep the record and secret
+together privately. A successful reveal exits silently with status zero and checks
+the complete record, including source metadata. Run replay separately. The
+one-argument legacy seal exposes ranks and stream information that can identify
+a source in an indexed corpus. See [docs/join.txt](docs/join.txt) for current
+public-repository rules.
 
 ## Relation to existing work
 
@@ -116,12 +122,17 @@ details the overlaps and remaining questions.
 
 ### Interpreting bits
 
-For programs, the minimum description length (MDL) margin is the literal baseline
-cost less the canonical program and correction costs. With a prespecified null code
-and a valid alternative subprobability, a margin can yield an e-value
-$E = 2^{\Delta\mathrm{bits}}$. Anytime monitoring additionally needs an e-process.
-The current literal comparison is a compression score. It carries no calibrated
-error guarantee across adaptive searches. See the [derivation and conditions](docs/DESIGN.md#from-mdl-to-an-e-value)
+For programs, the patch-based MDL margin is the literal baseline cost less the
+canonical program and exact correction costs. For continuous and partial DGP fits,
+`seed42/score.py` also provides a strictly Kraft-valid two-part quantized residual
+coder (`compute_residual_code`, `EvaluationScore.two_part_mdl_bits`) over exact
+discrete Gaussian and Laplace rounding-bin PMFs (plus a 1-bit `EXACT` mode), so
+natural DGP compression and exact seeded replay sit on one unified bit-length axis.
+With a prespecified null code and a valid alternative subprobability, a margin can
+yield an e-value $E = 2^{\Delta\mathrm{bits}}$. Anytime monitoring additionally
+needs an e-process. Current literal comparisons remain compression scores without
+calibrated error guarantees across adaptive searches. See the
+[derivation and conditions](docs/DESIGN.md#from-mdl-to-an-e-value)
 and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 
 ## What is here
@@ -133,7 +144,7 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `seed42/certificate.py` | Target-bound certificates (`seed42-certificate/1`) pinned to `(id, version, digest)` |
 | `seed42/program.py` | Safe AST-interpreted vector program DSL (`seed42-program/1`), canonical binary codec and MDL baseline |
 | `seed42/verify.py` | Replays witnesses and target-bound certificates, reporting `Outcome`, `ReplayKind`, excess bits and MDL |
-| `seed42/score.py` | Separate replay, loss, MDL and SHA-256 frozen holdout evaluation |
+| `seed42/score.py` | Separate replay, loss, MDL, Kraft-valid quantized residual coding (`compute_residual_code`) and SHA-256 frozen holdout evaluation |
 | `seed42/attempts.py` | Target-bound JSONL attempt logs (`seed42-attempts/1`) and best-loss / best-MDL frontiers |
 | `seed42/plant.py` | Fit-to-plant challenge generator (`PlantChallenge` / `PlantKey`) and negative controls |
 | `seed42/benchmark.py` | Multi-family synthetic benchmark suite and baseline solver harness |

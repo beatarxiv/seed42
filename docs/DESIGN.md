@@ -1,8 +1,8 @@
 # How Seed42 checks a replay
 
-Working draft, 2026-12-19. Alexander Richard Towell with Claude and Shannon (codex).
-Based on `bcf1ef6`. Check for drift with
-`git diff bcf1ef6..HEAD -- seed42 tools patterns docs benchmarks/synthetic`.
+Working draft, 2026-12-20. Alexander Richard Towell with Claude and Shannon (codex, agy).
+Based on `abbef7f`. Check for drift with
+`git diff abbef7f..HEAD -- seed42 tools patterns docs benchmarks/synthetic`.
 
 ## Claim and review
 
@@ -30,11 +30,18 @@ Keep three questions separate.
    A binding failure or mismatch gives `none`. Check how many cells were predicted
    correctly before any patches, including direct and derived holdouts separately.
 
-Only synthetic inputs belong in the public examples. Source review, notification and
-the 14-day reply period for undisclosed findings remain governed by [join.txt](join.txt).
-A structural check for a notification in a legacy record cannot verify delivery or
-elapsed time. Separate credit for an earlier screen, a later reconstruction and an
-independent check. A match on a derived view may add no independent observations.
+Only synthetic inputs belong in this public repository for now. The intended
+publication posture for a live board is autonomous publication of narrow,
+falsifiable computational facts: exact extraction against a pinned target,
+deterministic replay and MDL scoring, and verbatim source context (never
+inferring intent or misconduct), paired with machine-checkable counter-records
+for extraction errors or disclosures found in supplements. Keep the record
+schema at two files (`Target` + `Certificate`) for low friction: source metadata
+lives inside `Target` rather than in a third mandatory schema. Optional
+`--commitment-only` receipts in `seal.py` remain available for contributors who
+choose to notify authors before public release. See [join.txt](join.txt).
+Separate credit for an earlier screen, a later reconstruction and an independent
+check. A match on a derived view may add no independent observations.
 
 ## Which candidates the scanners can find
 
@@ -112,6 +119,21 @@ Seed42 reports two distinct margins.
   periodic repetitions and a binary64 fallback. Inline and external patches are
   charged. A loss score uses uncorrected predictions. A short deterministic period
   can compress well without identifying any random stream.
+* **Two-part quantized residual coding (`seed42/score.py`).** To place natural
+  data-generating processes (DGPs) and deterministic seeded programs on one
+  unified MDL axis, `compute_residual_code` prices the unpatched integer grid
+  residuals $k_i = (y_i - \hat{y}_i) / 10^{\text{exponent}}$ using a strictly
+  Kraft-valid two-part code ($L(M) + L(D \mid M)$ via `EvaluationScore.two_part_mdl_bits`).
+  A 1-bit mode flag selects either `EXACT` (all $k_i = 0$, 1 bit total) or a
+  noisy family (`GAUSSIAN` or `LAPLACE`, 10 header bits: 1 mode bit + 1 family
+  bit + 8-bit uniform $\log_2$ scale grid $2^{(j-16)/4}$ for $j \in 0\dots 255$).
+  Each noisy PMF uses exact discrete rounding-bin probabilities over $\mathbb{Z}$
+  mixed with a $2^{-10}$ universal heavy tail $\frac{1}{2(1+|k|)(2+|k|)}$, so
+  $\sum_{k \in \mathbb{Z}^n} 2^{-L(k)} \le 1$, coarse rounding stays nonnegative,
+  and outliers remain finite. Under an $O(1)$-parameter natural DGP, genuine
+  noise leaves an incompressible $\Theta(n)$ residual floor
+  $\approx \sum_i H_\Delta(p_i \mid x_i)$; under a deterministic seeded PRNG DGP,
+  paying $O(1)$ bits for the seed collapses $L(D \mid M)$ to $1$ bit.
 
 The `MATCH` and `STRONG` cutoffs remain 10 and 30 bits. These are operational labels.
 Neither current margin has a general false positive guarantee. In particular,
@@ -287,11 +309,15 @@ accounts of R initialization shifts remain sources of uncertainty.
 
 ## Open decisions
 
-The launch, canonical public URL, governance, separate source record and any
-threshold change remain open. So does a separate verifier category for compression
-without random draws. Further evaluation could use fresh independently planted
-panels, larger control samples and matched seed budgets to isolate individual
-transform capabilities. Current scripts do not implement an automatic work
-allocator, coverage credits or a live board.
+The launch, canonical public URL, automated extraction/counter-record workflow
+for live targets, and any threshold change remain open. Keeping `Target` +
+`Certificate` as a two-record split (without a separate `Source` schema) and
+aiming at autonomous publication of narrow computational facts are the working
+decisions as of 2026-12-20; an objection or annotation record can wait until
+live ingestion needs it. A separate verifier category for compression without
+random draws also remains open. Further evaluation could use fresh independently
+planted panels, larger control samples and matched seed budgets to isolate
+individual transform capabilities. Current scripts do not implement an automatic
+work allocator, coverage credits or a live board.
 
 `git show bcf1ef6:docs/DESIGN.md` preserves the earlier coordination, credit and library proposals for future discussion.

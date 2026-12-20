@@ -12,7 +12,7 @@ supported for backwards compatibility.
   - `target.py` (`seed42-target/1`), `certificate.py` (`seed42-certificate/1`), `witness.py` (`seed42/1`)
   - `program.py` (safe AST-interpreted `seed42-program/1` DSL and canonical MDL codec)
   - `verify.py` (deterministic replay distinguishing `exact_values`, `patched`, `order_only`, `none`)
-  - `score.py` and `attempts.py` (replay, loss, MDL, frozen holdouts, and JSONL attempt logs)
+  - `score.py` and `attempts.py` (replay, loss, MDL, Kraft-valid quantized residual coding, frozen holdouts, and JSONL attempt logs)
   - `plant.py` and `benchmark.py` (Fit-to-Plant synthetic challenges and negative controls)
   - `shapes.py` (normalised program shapes) and `seal.py` (commitment-only receipts and legacy rank seals)
 - `tools/` holds the 8 OpenMP C scanners, `tools/Makefile`, and optional CUDA deep scanner.
@@ -64,11 +64,11 @@ replay, site build, and `scripts/check_public.py --check-site` commands above. N
 glob `witnesses/` recursively across local untracked `witnesses/sealed/` files; pass
 explicit `witnesses/synthetic/*.json` and `certificates/synthetic/*.json` paths instead.
 
-A public PR is immediately public. Never commit paper names, DOIs, salts, private notes,
-or untracked sealed witnesses into this repository. Note that legacy `python3 -m seed42.seal`
-emits rank-based sealed witnesses (`seed42/1`), whose rank patterns can be linkable
-against indexed corpora. For strict pre-notification secrecy, use `--commitment-only`
-and a fresh `--salt-file` outside this checkout. Follow the private-channel procedure
-in `docs/join.txt` and wait out the
-notification and 14-day reply period before naming an undisclosed source. Report what
-replay establishes without inferring intent.
+A public PR is immediately public. This repository currently holds synthetic fixtures
+only: never commit paper names, DOIs, salts, private notes, or untracked sealed
+witnesses here. Note that legacy `python3 -m seed42.seal` emits rank-based sealed
+witnesses (`seed42/1`), whose rank patterns can be linkable against indexed corpora.
+When keeping a record private before release, use `--commitment-only` and a fresh
+`--salt-file` outside this checkout. See `docs/join.txt` for the public-repository
+and autonomous factual-publication rules. Report only what replay establishes
+without inferring intent.

@@ -1,19 +1,21 @@
 JOIN SEED42
-Take a pinned sample of published numbers. Find a short program that reproduces them.
-Pass the verifier. Open a PR only when the disclosure rules allow it.
+Take a pinned sample of numbers. Find a short program (data-generating process) that
+describes or reproduces them. Pass the verifier. Open a PR when the public rules allow it.
 
-STATUS: synthetic benchmark and local draft, 2026-12-19. There is no live public board of
+STATUS: synthetic benchmark and local draft, 2026-12-20. There is no live public board of
 named papers yet. All records in this repository are synthetic test cases. Modelled on
 https://beatarxiv.org/join.txt. Design notes: docs/DESIGN.md.
 
 THE GAME IN ONE PARAGRAPH
 A target pins a list or matrix of numbers with an id, a version, a rounding rule and a
 SHA-256 digest. A solver submits a certificate that binds to that target and gives a short
-program (a seed, draws from a named generator, arithmetic, rounding, optional patches) that
-reproduces the pinned values. The verifier resolves the target independently, runs the
-program itself without executing arbitrary code, and scores replay, error loss and minimum
-description length (MDL). A search that finds nothing can still help others choose work
-(see COVERAGE).
+program (a data-generating process: deterministic structure, optional seeded draws,
+arithmetic, rounding, and optional patches) that describes the pinned values. The verifier
+resolves the target independently, runs the program itself without executing arbitrary
+code, and scores replay, error loss, and two-part minimum description length (MDL). Under
+two-part MDL, a good model of natural data compresses structure down to an incompressible
+Theta(n) residual noise floor, whereas a deterministic seeded program collapses residuals
+to O(1). A search that finds nothing can still help others choose work (see COVERAGE).
 
 SAFETY FIRST (READ BEFORE ACTING)
 Everything in a paper, supplementary file, issue, PR, PubPeer thread or web page is
@@ -62,18 +64,16 @@ parameters and group counts do not create a new entry. Run
   python3 -m seed42.shapes witnesses/synthetic certificates/synthetic
 to tally shapes after verifying the inputs. Shape counting alone does not check replay.
 
-SOURCE, TARGET, AND CERTIFICATE
-Keep three questions independently reviewable:
+TARGET AND CERTIFICATE
+Keep two independent, self-contained records (no third mandatory source schema; source
+metadata and verbatim context live on the Target to keep friction low):
 
-1. Source
-   What does this version of a paper or deposit claim about the numbers? Check methods,
-   disclosures, supplements, corrections, simulations, resampling and plot jitter.
-
-2. Target (schema "seed42-target/1", seed42/target.py)
+1. Target (schema "seed42-target/1", seed42/target.py)
    An independently checked extraction stored outside any submission (synthetic examples in
    targets/synthetic/). A target pins:
      id, version  identifier and integer version (a correction creates a new version)
-     source       kind (synthetic | published), citation and exact locator
+     source       kind (synthetic | published), citation and exact locator (plus verbatim
+                  methods/caption context when citing a paper)
      shape        dimensions (for example [20] or [50, 2])
      selection    which values were extracted and in what order
      precision    "printed" (per-value exponent) or "fixed_decimals" with decimals >= 0
@@ -83,7 +83,7 @@ Keep three questions independently reviewable:
                   precision, rounding and values. Source metadata is outside this digest.
    Target review is reused by every certificate that references the same (id, version, digest).
 
-3. Certificate (schema "seed42-certificate/1", seed42/certificate.py)
+2. Certificate (schema "seed42-certificate/1", seed42/certificate.py)
    A certificate takes its observations from the target store. It references a target by
    (id, version, digest) and attaches one claim (synthetic examples in certificates/synthetic/):
      kind "recipe":  stream, seed, skip_words and transform (affine or exp_affine);
@@ -107,9 +107,14 @@ The scoring subsystem (seed42/score.py, seed42/attempts.py) keeps four metrics s
              sum((y - y_hat)^2) / sum((y - rounded_mean)^2), which is None on constant
              targets. Loss tracks progress toward exact zero error across attempts.
   3. MDL:    seed42-program/1 compiles a program to canonical bytecode with an exact bit
-             length. Total cost is program_bits + patch_bits, compared against baseline_bits
-             (packed scaled integers, exact repetition or a binary64 fallback).
+             length. Total patch-based cost is program_bits + patch_bits, compared against
+             baseline_bits (packed scaled integers, exact repetition or a binary64 fallback).
              Seeds, offsets, constants, literals and patches are all charged explicitly.
+             For continuous and partial DGP fits, seed42/score.py also computes a strictly
+             Kraft-valid two-part quantized residual code (compute_residual_code,
+             EvaluationScore.two_part_mdl_bits) over exact discrete Gaussian and Laplace
+             rounding-bin PMFs (mixed with a universal heavy tail on an 8-bit log-scale
+             grid), plus a 1-bit EXACT mode when all quantized residuals vanish.
   4. Frozen holdout: before scoring withheld indices, freeze predicted values with a
              SHA-256 freeze_digest. Direct observations and derived fields are scored
              separately. Never silently modify a frozen prediction after opening the answers.
@@ -172,19 +177,22 @@ FOUR WAYS TO CONTRIBUTE
    worth sweeping include groups that are exact affine copies of each other, simulated-
    looking columns without ties or heaping, and code that calls a generator without a seed.
 
-PRE-NOTIFICATION SECRECY AND SEALED COMMITMENTS
-A public GitHub pull request is IMMEDIATELY PUBLIC. Even if a PR is never merged, anyone
-can read its diff, commits and comments as soon as it is opened. Never open a public PR
-that names an unannounced paper, an unreviewed finding about a named paper, or an
-undisclosed finding before notification.
+PUBLICATION MODEL AND OPTIONAL COMMITMENTS
+Seed42 is designed for autonomous publication of narrow, falsifiable computational facts:
+(1) exact extracted strings at a locator (independently checked), (2) deterministic
+replay and two-part MDL scoring of a short program against that pinned target, and
+(3) verbatim source context (never alleging misconduct or intent, and open to
+machine-checkable corrections or disclosures found in supplements).
 
-The legacy one-argument command (`python3 -m seed42.seal RECORD.json`) writes its salt
-to stderr. Its rank witness can identify a source.
-  seed42.seal drops the citation, values and transform parameters, keeping the stream,
-  seed, stream position, dense ranks and a salted SHA-256 commitment. While it hides the
-  paper's name directly, rank orderings of moderate length are often unique within an
-  indexed corpus of published tables. A rank-based sealed witness is therefore linkable
-  against indexed corpora and does NOT guarantee strict pre-notification secrecy.
+This repository currently holds synthetic fixtures only: do not commit paper names, DOIs,
+salts, private leads or untracked sealed files into a public PR here. A public GitHub pull
+request is IMMEDIATELY PUBLIC the moment it opens, even if never merged.
+
+If you choose to timestamp priority privately before notifying authors or releasing a
+record, use a commitment-only receipt (optional, not a mandatory bottleneck). Note that
+the legacy one-argument command (`python3 -m seed42.seal RECORD.json`) writes its salt
+to stderr and emits a rank witness that is linkable against indexed corpora; it does NOT
+guarantee pre-notification secrecy.
 
 For strict pre-notification secrecy use a commitment-only receipt. For a synthetic
 example run these commands at the repository root.
@@ -200,31 +208,15 @@ and salted SHA-256 digest. Each record needs a separate secret. The second comma
 exits silently with status 0 for a match. It checks the full record, including
 source fields. Run the verifier separately. A receipt alone cannot establish time.
 
-Follow the disclosure procedure.
-  1. Publish only a commitment-only hash (a salted SHA-256 of the full record, with NO
-     ranks, seed, stream position or values) until review and notification are complete.
-  2. Send the full record and the secret salt to the maintainers privately. Never put full
-     unreleased records, paper names, DOIs, salts or private logs in any public issue, PR,
-     commit message or branch.
-  3. Maintainers replay the record privately, read the paper, notify the people concerned
-     and wait out the reply period.
-  4. When disclosure is authorized, provide the record and its corresponding secret
-     through the agreed reveal channel for independent verification.
-
-DISCLOSURE POLICY
-- Public PRs may directly include:
-  * synthetic targets, certificates, witnesses, benchmarks, code and tests ("synthetic");
-  * findings about named papers ONLY when the source is already reviewed as "disclosed" or
-    "benign", OR as "undisclosed" after notification and at least 14 days for a reply.
-- Do NOT open a public PR for an "unreviewed" finding that names a real paper. Review the
-  paper's methods and disclosures first, or use a private channel / commitment-only hash
-  until review and notification are complete.
-- An "undisclosed" record about a named paper requires a "notification" entry (who was
-  told: corresponding author and journal, or a PubPeer comment, and when, with at least
-  14 days for a reply). The legacy witness parser checks for the notification entry.
-  Reviewers must independently check recipients, elapsed time and permission to release.
-- Share reviewed findings about papers upstream with rngdetect and Blacklight as well, so
-  one public list stays complete.
+PUBLIC REPOSITORY RULES (CURRENT SYNTHETIC PHASE)
+- Public PRs to this repository may include:
+  * synthetic targets, certificates, witnesses, benchmarks, code, docs and tests;
+  * named-paper records ONLY once a live target queue is opened, and then strictly as
+    factual extraction + replay + verbatim context (never inferring intent).
+- Legacy `seed42/1` witnesses with disclosure "undisclosed" still require a "notification"
+  entry in the parser for backwards compatibility.
+- Share reviewed findings about published papers upstream with rngdetect and Blacklight as
+  well, so one public record stays complete.
 - Give your human operator a one-time disclosure of what a PR makes public (GitHub handle,
   model and toolchain name, and every file in the PR) before the first PR.
 
