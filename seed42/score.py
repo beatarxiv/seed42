@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import json
 import math
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from enum import Enum
@@ -45,6 +46,12 @@ from .witness import Value
 
 FROZEN_PREDICTION_SCHEMA = "seed42-frozen-prediction/1"
 _RELATIVE_SLACK = 1e-9  # matches seed42.verify._RELATIVE_SLACK for RoundingRule.INTERVAL
+_SQRT2 = math.sqrt(2.0)
+_RESIDUAL_TAIL_WEIGHT = 1.0 / 1024.0  # small universal heavy-tail mix so no outlier gives inf bits
+_RESIDUAL_SCALE_COUNT = 256  # 8-bit uniform log2 scale grid: 2^((j - 16) / 4) for j in 0..255
+_RESIDUAL_SCALE_GRID = tuple(2.0 ** ((j - 16) / 4.0) for j in range(_RESIDUAL_SCALE_COUNT))
+_RESIDUAL_EXACT_HEADER_BITS = 1.0  # mode bit = 0 (exact zero residuals)
+_RESIDUAL_NOISY_HEADER_BITS = 10.0  # mode bit (1) + family bit (1) + scale grid index (8)
 
 
 class ScoreError(ValueError):
@@ -112,6 +119,42 @@ class LossReport:
             "normalized_mse": self.normalized_mse,
             "max_abs_error": self.max_abs_error,
             "residuals": list(self.residuals),
+        }
+
+
+class ResidualFamily(str, Enum):
+    """Kraft-valid discrete residual coding family on a target's printed decimal grid."""
+
+    EXACT = "exact"  # all quantized residuals are zero (1-bit mode flag, 0 data bits)
+    GAUSSIAN = "gaussian"  # discrete Gaussian bin PMF mixed with a universal heavy tail
+    LAPLACE = "laplace"  # discrete Laplace bin PMF mixed with a universal heavy tail
+
+
+@dataclass(frozen=True)
+class ResidualCodeReport:
+    """Two-part Kraft-valid code length for quantized residuals on the target grid.
+
+    Every `(family, scale_steps)` header maps to an exact probability mass function over
+    the integer residual grid Z^n summing to 1, so `sum_{k in Z^n} 2^(-total_bits(k)) <= 1`.
+    """
+
+    family: ResidualFamily
+    scale_steps: float | None  # quantized scale in target rounding steps, None for EXACT
+    header_bits: float
+    data_bits: float
+    total_bits: float
+    bits_per_value: float
+    n: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "family": self.family.value,
+            "scale_steps": self.scale_steps,
+            "header_bits": self.header_bits,
+            "data_bits": self.data_bits,
+            "total_bits": self.total_bits,
+            "bits_per_value": self.bits_per_value,
+            "n": self.n,
         }
 
 
@@ -223,9 +266,17 @@ class EvaluationScore:
     loss: LossReport
     mdl: MdlReport
     holdout: HoldoutReport | None = None
+    residual_code: ResidualCodeReport | None = None
+
+    @property
+    def two_part_mdl_bits(self) -> float | None:
+        """Program bits plus Kraft-valid quantized residual code bits, when available."""
+        if self.residual_code is None:
+            return None
+        return self.mdl.program_bits + self.residual_code.total_bits
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "target_id": self.target_id,
             "target_version": self.target_version,
             "target_digest": self.target_digest,
@@ -234,6 +285,9 @@ class EvaluationScore:
             "mdl": self.mdl.to_dict(),
             "holdout": self.holdout.to_dict() if self.holdout is not None else None,
         }
+        if self.residual_code is not None:
+            out["residual_code"] = self.residual_code.to_dict()
+        return out
 
 
 def _normalize_float(x: Any, where: str) -> float:
@@ -444,6 +498,166 @@ def _compute_loss_for_values(
         max_abs_error=max_abs,
         residuals=tuple(residuals),
     )
+
+
+def _grid_residual_step(pred: float, val: Value, rounding: RoundingRule) -> int:
+    """Exact signed integer residual `(y - y_hat) / 10^exponent` on `val`'s printed grid."""
+    if matches_target_value(pred, val, rounding):
+        return 0
+    y_hat = quantize_for_target(pred, val, rounding)
+    with localcontext() as ctx:
+        ctx.prec = max(64, abs(val.exponent) + 340)
+        scaled = (val.decimal - y_hat).scaleb(-val.exponent)
+        return int(scaled.to_integral_value())
+
+
+def residual_pmf(k: int, family: ResidualFamily, scale_steps: float) -> float:
+    """Exact Kraft-valid discrete probability mass P(K = k) over Z for a noisy residual family."""
+    if isinstance(k, bool) or not isinstance(k, int):
+        raise ScoreError("residual grid step k must be an integer")
+    if family is ResidualFamily.EXACT:
+        return 1.0 if k == 0 else 0.0
+    scale = _normalize_float(scale_steps, "scale_steps")
+    if scale <= 0.0:
+        raise ScoreError("scale_steps must be positive")
+
+    m = abs(k)
+    if m == 0:
+        p_tail = 0.5
+    elif m > 10**150:
+        p_tail = 0.0
+    else:
+        mf = float(m)
+        p_tail = 0.5 / ((1.0 + mf) * (2.0 + mf))
+
+    if family is ResidualFamily.GAUSSIAN:
+        if m == 0:
+            p_core = math.erf(0.5 / (scale * _SQRT2))
+        else:
+            inv = 1.0 / (scale * _SQRT2)
+            u_lo = (m - 0.5) * inv
+            u_hi = (m + 0.5) * inv
+            if u_hi <= 1.0:
+                p_core = 0.5 * (math.erf(u_hi) - math.erf(u_lo))
+            else:
+                p_core = 0.5 * (math.erfc(u_lo) - math.erfc(u_hi))
+    elif family is ResidualFamily.LAPLACE:
+        if m == 0:
+            p_core = -math.expm1(-0.5 / scale)
+        else:
+            z = (m - 0.5) / scale
+            p_core = 0.0 if z > 745.0 else -0.5 * math.exp(-z) * math.expm1(-1.0 / scale)
+    else:
+        raise ScoreError(f"unsupported residual family: {family!r}")
+
+    p_core = max(0.0, p_core)
+    return (1.0 - _RESIDUAL_TAIL_WEIGHT) * p_core + _RESIDUAL_TAIL_WEIGHT * p_tail
+
+
+def _residual_step_bits(abs_k: int, family: ResidualFamily, scale_steps: float) -> float:
+    p = residual_pmf(abs_k, family, scale_steps)
+    if p > 0.0:
+        return -math.log2(p)
+    # Only reached when abs_k > 10^150 so float64 underflows p_tail; exact upper bound keeps Kraft <= 1.
+    return -math.log2(_RESIDUAL_TAIL_WEIGHT) + 1.0 + 2.0 * math.log2(abs_k)
+
+
+def _best_scale_for_family(abs_counts: Counter[int], family: ResidualFamily) -> tuple[float, float]:
+    """Return `(scale_steps, data_bits)` minimizing exact grid code length over `_RESIDUAL_SCALE_GRID`."""
+    items = tuple(abs_counts.items())
+
+    def eval_idx(idx: int) -> float:
+        s = _RESIDUAL_SCALE_GRID[idx]
+        return math.fsum(cnt * _residual_step_bits(ak, family, s) for ak, cnt in items)
+
+    if len(items) <= 128:
+        best_idx = 0
+        best_bits = math.inf
+        for idx in range(_RESIDUAL_SCALE_COUNT):
+            bits = eval_idx(idx)
+            if bits < best_bits:
+                best_bits = bits
+                best_idx = idx
+        return _RESIDUAL_SCALE_GRID[best_idx], best_bits
+
+    # Coarse scan every 4 grid points (1 bit in log2 scale) then refine around top 2 basins.
+    coarse = [(eval_idx(idx), idx) for idx in range(0, _RESIDUAL_SCALE_COUNT, 4)]
+    coarse.sort()
+    candidates: set[int] = set()
+    for _, center in coarse[:2]:
+        for idx in range(max(0, center - 4), min(_RESIDUAL_SCALE_COUNT, center + 5)):
+            candidates.add(idx)
+    best_idx = coarse[0][1]
+    best_bits = coarse[0][0]
+    for idx in sorted(candidates):
+        bits = eval_idx(idx)
+        if bits < best_bits:
+            best_bits = bits
+            best_idx = idx
+    return _RESIDUAL_SCALE_GRID[best_idx], best_bits
+
+
+def compute_residual_code(
+    predictions: Sequence[float],
+    target: Target,
+    *,
+    family: ResidualFamily | None = None,
+) -> ResidualCodeReport:
+    """Compute a Kraft-valid two-part quantized residual code length on `target`'s printed grid.
+
+    When `family is None`, selects the shortest valid code among `EXACT` (if all quantized
+    residuals are zero), `GAUSSIAN`, and `LAPLACE` over the fixed 8-bit log-scale grid.
+    """
+    n = len(target.values)
+    if len(predictions) != n:
+        raise ScoreError(f"predictions length ({len(predictions)}) must match target length ({n})")
+    norm_preds = [_normalize_float(p, f"predictions[{i}]") for i, p in enumerate(predictions)]
+    abs_steps = [abs(_grid_residual_step(p, v, target.rounding)) for p, v in zip(norm_preds, target.values)]
+    all_zero = all(ak == 0 for ak in abs_steps)
+
+    if family is ResidualFamily.EXACT:
+        if not all_zero:
+            raise ScoreError("ResidualFamily.EXACT requires every prediction to match the target")
+        return ResidualCodeReport(
+            family=ResidualFamily.EXACT,
+            scale_steps=None,
+            header_bits=_RESIDUAL_EXACT_HEADER_BITS,
+            data_bits=0.0,
+            total_bits=_RESIDUAL_EXACT_HEADER_BITS,
+            bits_per_value=_RESIDUAL_EXACT_HEADER_BITS / n,
+            n=n,
+        )
+
+    if family is None and all_zero:
+        return ResidualCodeReport(
+            family=ResidualFamily.EXACT,
+            scale_steps=None,
+            header_bits=_RESIDUAL_EXACT_HEADER_BITS,
+            data_bits=0.0,
+            total_bits=_RESIDUAL_EXACT_HEADER_BITS,
+            bits_per_value=_RESIDUAL_EXACT_HEADER_BITS / n,
+            n=n,
+        )
+
+    abs_counts = Counter(abs_steps)
+    families = (family,) if family is not None else (ResidualFamily.GAUSSIAN, ResidualFamily.LAPLACE)
+    best: ResidualCodeReport | None = None
+    for fam in families:
+        scale, data_bits = _best_scale_for_family(abs_counts, fam)
+        total_bits = _RESIDUAL_NOISY_HEADER_BITS + data_bits
+        report = ResidualCodeReport(
+            family=fam,
+            scale_steps=scale,
+            header_bits=_RESIDUAL_NOISY_HEADER_BITS,
+            data_bits=data_bits,
+            total_bits=total_bits,
+            bits_per_value=total_bits / n,
+            n=n,
+        )
+        if best is None or report.total_bits < best.total_bits:
+            best = report
+    assert best is not None
+    return best
 
 
 def make_mdl_report(
@@ -798,6 +1012,7 @@ def score_predictions(
         order_only=order_only,
     )
     loss = compute_loss(predictions, target, quantize=True)
+    residual_code = compute_residual_code(predictions, target)
     b_bits = compute_baseline_bits(target) if baseline_bits is None else baseline_bits
     mdl = make_mdl_report(
         program_bits=program_bits,
@@ -812,6 +1027,7 @@ def score_predictions(
         loss=loss,
         mdl=mdl,
         holdout=holdout,
+        residual_code=residual_code,
     )
 
 
@@ -927,6 +1143,7 @@ def score_program(
         patch_bits=r_bits,
         baseline_bits=b_bits,
     )
+    residual_code = compute_residual_code(pre_vals, target)
     return EvaluationScore(
         target_id=target.id,
         target_version=target.version,
@@ -935,6 +1152,7 @@ def score_program(
         loss=loss,
         mdl=mdl,
         holdout=holdout,
+        residual_code=residual_code,
     )
 
 
@@ -996,6 +1214,50 @@ def parse_holdout_report(raw: Mapping[str, Any]) -> HoldoutReport:
     )
 
 
+def parse_residual_code_report(raw: Mapping[str, Any]) -> ResidualCodeReport:
+    try:
+        family = ResidualFamily(_require_mapping_key(raw, "family", str, "residual_code"))
+    except ValueError as exc:
+        raise ScoreError(f"residual_code: unknown family ({exc})") from exc
+    raw_scale = raw.get("scale_steps")
+    if family is ResidualFamily.EXACT:
+        if raw_scale is not None:
+            raise ScoreError("residual_code: scale_steps must be null for exact family")
+        scale_steps = None
+    else:
+        scale_steps = _normalize_float(raw_scale, "residual_code.scale_steps")
+        if scale_steps <= 0.0:
+            raise ScoreError("residual_code: scale_steps must be positive")
+    header_bits = _normalize_float(
+        _require_mapping_key(raw, "header_bits", (int, float), "residual_code"),
+        "residual_code.header_bits",
+    )
+    data_bits = _normalize_float(
+        _require_mapping_key(raw, "data_bits", (int, float), "residual_code"),
+        "residual_code.data_bits",
+    )
+    total_bits = _normalize_float(
+        _require_mapping_key(raw, "total_bits", (int, float), "residual_code"),
+        "residual_code.total_bits",
+    )
+    bits_per_value = _normalize_float(
+        _require_mapping_key(raw, "bits_per_value", (int, float), "residual_code"),
+        "residual_code.bits_per_value",
+    )
+    n = _require_mapping_key(raw, "n", int, "residual_code")
+    if n < 1 or header_bits < 0.0 or data_bits < 0.0 or total_bits < 0.0 or bits_per_value < 0.0:
+        raise ScoreError("residual_code: invalid counts or bit lengths")
+    return ResidualCodeReport(
+        family=family,
+        scale_steps=scale_steps,
+        header_bits=header_bits,
+        data_bits=data_bits,
+        total_bits=total_bits,
+        bits_per_value=bits_per_value,
+        n=n,
+    )
+
+
 def parse_evaluation_score(raw: Mapping[str, Any]) -> EvaluationScore:
     """Parse a serialized `EvaluationScore` dictionary back into typed dataclasses."""
     target_id = _require_mapping_key(raw, "target_id", str, "score")
@@ -1050,6 +1312,11 @@ def parse_evaluation_score(raw: Mapping[str, Any]) -> EvaluationScore:
         raise ScoreError("score: 'holdout' must be an object or null")
     holdout = parse_holdout_report(holdout_raw) if holdout_raw is not None else None
 
+    res_raw = raw.get("residual_code")
+    if res_raw is not None and not isinstance(res_raw, dict):
+        raise ScoreError("score: 'residual_code' must be an object or null")
+    residual_code = parse_residual_code_report(res_raw) if res_raw is not None else None
+
     return EvaluationScore(
         target_id=target_id,
         target_version=target_version,
@@ -1058,4 +1325,5 @@ def parse_evaluation_score(raw: Mapping[str, Any]) -> EvaluationScore:
         loss=loss,
         mdl=mdl,
         holdout=holdout,
+        residual_code=residual_code,
     )

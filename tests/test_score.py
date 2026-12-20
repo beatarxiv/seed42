@@ -19,15 +19,18 @@ from seed42.program import decode_program, encode_program, parse_program, run_pr
 from seed42.score import (
     FreezeIntegrityError,
     ReplayKind,
+    ResidualFamily,
     ScoreError,
     compute_loss,
     compute_replay,
+    compute_residual_code,
     freeze_prediction,
     grade_holdout,
     load_frozen_prediction,
     make_mdl_report,
     parse_evaluation_score,
     parse_frozen_prediction,
+    residual_pmf,
     save_frozen_prediction,
     score_predictions,
     score_program,
@@ -453,3 +456,60 @@ def test_score_program_charges_lossless_correction_bits_for_unpatched_mismatches
     assert partial_unpatched.replay.patch_indices == ()
     assert patched_explicit.replay.replay_kind is ReplayKind.PATCHED
     assert partial_unpatched.mdl == patched_explicit.mdl
+
+
+@pytest.mark.parametrize("family", [ResidualFamily.GAUSSIAN, ResidualFamily.LAPLACE])
+@pytest.mark.parametrize("scale_steps", [0.125, 1.0, 16.0])
+def test_residual_pmf_is_kraft_valid_across_coarse_and_wide_scales(
+    family: ResidualFamily, scale_steps: float
+) -> None:
+    bound = int(max(200, 40 * scale_steps))
+    total_mass = residual_pmf(0, family, scale_steps) + 2.0 * math.fsum(
+        residual_pmf(k, family, scale_steps) for k in range(1, bound + 1)
+    )
+    assert 0.99 < total_mass <= 1.0 + 1e-12
+    assert residual_pmf(0, family, scale_steps) <= 1.0
+
+
+def test_residual_code_tracks_noise_reduction_exact_cliff_and_outliers() -> None:
+    from seed42.generators import draws
+
+    z = draws("r_mt:rnorm", 42, 40)
+    truth = [round(10.0 + 2.0 * i + 0.05 * zi, 2) for i, zi in enumerate(z)]
+    target = _make_target([f"{v:.2f}" for v in truth], target_id="noisy-series", decimals=2)
+
+    mean_val = sum(truth) / len(truth)
+    coarse_preds = [mean_val] * len(truth)
+    trend_preds = [10.0 + 2.0 * i for i in range(len(truth))]
+
+    rc_mean = compute_residual_code(coarse_preds, target)
+    rc_trend = compute_residual_code(trend_preds, target)
+    rc_exact = compute_residual_code(truth, target)
+
+    assert rc_mean.family in (ResidualFamily.GAUSSIAN, ResidualFamily.LAPLACE)
+    assert rc_trend.family in (ResidualFamily.GAUSSIAN, ResidualFamily.LAPLACE)
+    assert rc_exact.family is ResidualFamily.EXACT
+    assert rc_exact.scale_steps is None and rc_exact.data_bits == 0.0 and rc_exact.total_bits == 1.0
+    # Better structural DGP saves real bits; exact replay collapses to 1-bit header.
+    assert rc_mean.total_bits > rc_trend.total_bits + 100.0
+    assert rc_trend.total_bits > rc_exact.total_bits + 50.0
+    assert rc_trend.data_bits >= 0.0
+
+    # Extreme outlier remains finite via the universal heavy-tail mix.
+    outlier_preds = list(truth)
+    outlier_preds[0] += 1e8
+    rc_outlier = compute_residual_code(outlier_preds, target)
+    assert math.isfinite(rc_outlier.total_bits) and rc_outlier.total_bits > rc_exact.total_bits
+
+    with pytest.raises(ScoreError):
+        compute_residual_code(trend_preds, target, family=ResidualFamily.EXACT)
+
+    # EvaluationScore round-trips residual_code and remains backwards-compatible without it.
+    sc = score_predictions(trend_preds, target, program_bits=64.0)
+    assert sc.residual_code == rc_trend
+    assert sc.two_part_mdl_bits == 64.0 + rc_trend.total_bits
+    raw_dict = sc.to_dict()
+    assert parse_evaluation_score(raw_dict) == sc
+    raw_dict.pop("residual_code")
+    legacy = parse_evaluation_score(raw_dict)
+    assert legacy.residual_code is None and legacy.two_part_mdl_bits is None
