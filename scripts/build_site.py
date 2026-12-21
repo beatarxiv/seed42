@@ -930,6 +930,7 @@ class AttemptSeries:
     baseline_bits: float | None
     loss_frontier: tuple[FrontierStep, ...]
     mdl_frontier: tuple[FrontierStep, ...]
+    two_part_mdl_frontier: tuple[FrontierStep, ...]
     attempts: tuple[dict[str, Any], ...]
 
 
@@ -1301,11 +1302,14 @@ def _parse_frontier(raw_items: Any) -> tuple[FrontierStep, ...]:
 def _parse_attempt_summary(label: str, raw: Mapping[str, Any]) -> AttemptSeries | None:
     loss_frontier = _parse_frontier(raw.get("loss_frontier"))
     mdl_frontier = _parse_frontier(raw.get("mdl_frontier"))
-    if not loss_frontier and not mdl_frontier:
+    two_part_frontier = _parse_frontier(raw.get("two_part_mdl_frontier"))
+    if not loss_frontier and not mdl_frontier and not two_part_frontier:
         return None
     target_info = raw.get("target")
     target_id = str(target_info.get("id", label)) if isinstance(target_info, dict) else label
     raw_attempts = raw.get("attempts")
+    if not isinstance(raw_attempts, list):
+        raw_attempts = raw.get("stages")
     attempts = tuple(a for a in raw_attempts if isinstance(a, dict)) if isinstance(raw_attempts, list) else ()
     return AttemptSeries(
         name=label,
@@ -1313,6 +1317,7 @@ def _parse_attempt_summary(label: str, raw: Mapping[str, Any]) -> AttemptSeries 
         baseline_bits=_opt_float(raw, "baseline_bits"),
         loss_frontier=loss_frontier,
         mdl_frontier=mdl_frontier,
+        two_part_mdl_frontier=two_part_frontier,
         attempts=attempts,
     )
 
@@ -1590,6 +1595,36 @@ def render_showcase_residuals_svg(series: Mapping[str, Any], stage: Mapping[str,
     return "".join(parts)
 
 
+def _stage_points_for_metric(s: AttemptSeries, metric: str) -> tuple[FrontierStep, ...]:
+    if metric == "loss":
+        return s.loss_frontier
+    if metric == "two_part_mdl":
+        if s.attempts and all("two_part_mdl_bits" in a for a in s.attempts):
+            return tuple(
+                FrontierStep(
+                    attempt_index=int(a.get("attempt_index", idx)),
+                    stage=str(a.get("stage", f"attempt-{idx}")),
+                    value=float(a["two_part_mdl_bits"]),
+                    improved=True,
+                )
+                for idx, a in enumerate(s.attempts, start=1)
+            )
+        return s.two_part_mdl_frontier or s.mdl_frontier
+    if metric == "residual_bits":
+        if s.attempts and all("residual_bits" in a for a in s.attempts):
+            return tuple(
+                FrontierStep(
+                    attempt_index=int(a.get("attempt_index", idx)),
+                    stage=str(a.get("stage", f"attempt-{idx}")),
+                    value=float(a["residual_bits"]),
+                    improved=True,
+                )
+                for idx, a in enumerate(s.attempts, start=1)
+            )
+        return ()
+    return s.mdl_frontier
+
+
 def render_frontier_svg(
     series_list: Sequence[AttemptSeries],
     *,
@@ -1597,16 +1632,17 @@ def render_frontier_svg(
     aria_label: str,
     y_unit: str,
 ) -> tuple[str, str]:
+    is_mdl = metric in ("mdl", "two_part_mdl")
     plotted: list[tuple[AttemptSeries, tuple[FrontierStep, ...]]] = []
     all_x: list[int] = []
     all_y: list[float] = []
     for s in series_list:
-        pts = s.loss_frontier if metric == "loss" else s.mdl_frontier
+        pts = _stage_points_for_metric(s, metric)
         if pts:
             plotted.append((s, pts))
             all_x.extend(p.attempt_index for p in pts)
             all_y.extend(p.value for p in pts)
-        if metric == "mdl" and s.baseline_bits is not None:
+        if is_mdl and s.baseline_bits is not None:
             all_y.append(s.baseline_bits)
 
     if not plotted:
@@ -1620,7 +1656,7 @@ def render_frontier_svg(
         else:
             swatch = f'<span class="legend-swatch" style="background:{color}"></span>'
         legend_items.append(f'<span class="legend-item">{swatch}{esc(s.name)}</span>')
-    if metric == "mdl":
+    if is_mdl:
         baselines = sorted({round(s.baseline_bits, 0) for s, _ in plotted if s.baseline_bits is not None})
         if baselines:
             legend_items.append(
@@ -1693,7 +1729,7 @@ def render_frontier_svg(
         f'font-size="10.5" font-weight="600">{esc(y_unit)}</text>'
     )
 
-    if metric == "mdl":
+    if is_mdl:
         seen_baselines: set[float] = set()
         for s, _ in plotted:
             if s.baseline_bits is None:
@@ -1709,7 +1745,7 @@ def render_frontier_svg(
             )
 
     # Draw solid series (noisy plant) first, then dashed series (unresolved) on top with hollow rings
-    # so overlapping segments (stages 1-4 on MDL) remain visibly distinct.
+    # so overlapping segments (stages 1-4) remain visibly distinct.
     draw_order = list(reversed(list(enumerate(plotted))))
     for idx, (s, pts) in draw_order:
         color = SERIES_COLORS[idx % len(SERIES_COLORS)]
@@ -1720,7 +1756,13 @@ def render_frontier_svg(
         )
         for p in pts:
             val_str = f"{p.value:.4f}" if metric == "loss" else f"{p.value:.0f} bits"
-            tip = f"{s.name} · stage {p.attempt_index} ({p.stage}): {val_str}"
+            extra = ""
+            if metric == "two_part_mdl" and 0 <= p.attempt_index - 1 < len(s.attempts):
+                att = s.attempts[p.attempt_index - 1]
+                if "residual_bits" in att and "program_bits" in att:
+                    fam = att.get("residual_family", "")
+                    extra = f" (prog {float(att['program_bits']):.0f}b + res {float(att['residual_bits']):.0f}b {fam})"
+            tip = f"{s.name} · stage {p.attempt_index} ({p.stage}): {val_str}{extra}"
             if idx == 0:
                 parts.append(
                     f'<circle cx="{sx(p.attempt_index):.1f}" cy="{sy(p.value):.1f}" r="4.8" '
@@ -1839,32 +1881,71 @@ def render_showcase_section(
 
     frontier_html = ""
     if frontier_series:
+        has_two_part = any(
+            s.two_part_mdl_frontier or (s.attempts and "two_part_mdl_bits" in s.attempts[0])
+            for s in frontier_series
+        )
         loss_leg, loss_svg = render_frontier_svg(
             frontier_series,
             metric="loss",
             aria_label="Best normalized loss frontier across stages",
             y_unit="Norm MSE",
         )
-        mdl_leg, mdl_svg = render_frontier_svg(
-            frontier_series,
-            metric="mdl",
-            aria_label="Best MDL total bits frontier across stages",
-            y_unit="Bits",
-        )
-        frontier_html = (
-            '<div class="grid-2">'
-            '<div class="chart-card">'
-            "<h3>Loss Frontier (Normalized MSE)</h3>"
-            "<p>Tracks error toward 0.00 across modeling stages. Both series drop below 0.02, but only the seeded plant reaches exact zero.</p>"
-            f"{loss_leg}{loss_svg}"
-            "</div>"
-            '<div class="chart-card">'
-            "<h3>MDL Frontier (Program + Patches vs. Baseline)</h3>"
-            "<p>Exact correction bits keep partial fits above the literal baseline; only exact seeded recovery drops sharply below it.</p>"
-            f"{mdl_leg}{mdl_svg}"
-            "</div>"
-            "</div>"
-        )
+        if has_two_part:
+            res_leg, res_svg = render_frontier_svg(
+                frontier_series,
+                metric="residual_bits",
+                aria_label="Quantized residual code bits across stages",
+                y_unit="Residual bits",
+            )
+            mdl_leg, mdl_svg = render_frontier_svg(
+                frontier_series,
+                metric="two_part_mdl",
+                aria_label="Two-part MDL total bits across stages vs literal baseline",
+                y_unit="Two-part bits",
+            )
+            frontier_html = (
+                '<div class="grid-2">'
+                '<div class="chart-card">'
+                "<h3>Quantized Residual Bits L(D|M)</h3>"
+                "<p>Kraft-valid discrete residual entropy on the printed grid. Both series compress down toward the &Theta;(n) noise floor (~709&ndash;743b), while the seeded plant collapses to 1 bit.</p>"
+                f"{res_leg}{res_svg}"
+                "</div>"
+                '<div class="chart-card">'
+                "<h3>Two-Part MDL: L(M) + L(D|M) vs. Baseline</h3>"
+                "<p>Canonical program bits plus quantized residual bits. At n=96, structural models sit near the baseline; recovering the seed punches +431 bits below it.</p>"
+                f"{mdl_leg}{mdl_svg}"
+                "</div>"
+                "</div>"
+                '<div class="grid-2">'
+                '<div class="chart-card">'
+                "<h3>Loss Frontier (Normalized MSE)</h3>"
+                "<p>Tracks unpatched prediction error toward 0.00 across modeling stages. Both series drop below 0.02, but only the seeded plant reaches exact zero.</p>"
+                f"{loss_leg}{loss_svg}"
+                "</div>"
+                "</div>"
+            )
+        else:
+            mdl_leg, mdl_svg = render_frontier_svg(
+                frontier_series,
+                metric="mdl",
+                aria_label="Best MDL total bits frontier across stages",
+                y_unit="Bits",
+            )
+            frontier_html = (
+                '<div class="grid-2">'
+                '<div class="chart-card">'
+                "<h3>Loss Frontier (Normalized MSE)</h3>"
+                "<p>Tracks error toward 0.00 across modeling stages. Both series drop below 0.02, but only the seeded plant reaches exact zero.</p>"
+                f"{loss_leg}{loss_svg}"
+                "</div>"
+                '<div class="chart-card">'
+                "<h3>MDL Frontier (Program + Patches vs. Baseline)</h3>"
+                "<p>Exact correction bits keep partial fits above the literal baseline; only exact seeded recovery drops sharply below it.</p>"
+                f"{mdl_leg}{mdl_svg}"
+                "</div>"
+                "</div>"
+            )
 
     n_total = len(noisy["indices"])
     n_vis = int(noisy.get("withheld_start", 72))
@@ -1872,8 +1953,21 @@ def render_showcase_section(
     hc = showcase.get("holdout_comparison") or {}
     noisy_held_exact = int((hc.get("noisy_plant") or {}).get("exact", init_stage["exact_withheld"]))
     unres_held_exact = int((hc.get("unresolved_source") or {}).get("exact", unresolved["stages"][-1]["exact_withheld"]))
-    bits_saved = float(init_stage["bits_saved"])
+    has_stage_two_part = "two_part_mdl_bits" in init_stage and "residual_bits" in init_stage
+    mdl_total_display = float(init_stage["two_part_mdl_bits"] if has_stage_two_part else init_stage["total_bits"])
+    bits_saved = float(init_stage["two_part_bits_saved"] if has_stage_two_part else init_stage["bits_saved"])
     saved_cls = "strong" if bits_saved > 0 else "mismatch"
+    if has_stage_two_part:
+        mdl_detail_html = (
+            f'<span class="{saved_cls}">{bits_saved:+.0f} bits saved</span> '
+            f'(prog {float(init_stage["program_bits"]):.0f}b + res {float(init_stage["residual_bits"]):.0f}b '
+            f'{esc(init_stage.get("residual_family", ""))})'
+        )
+    else:
+        mdl_detail_html = (
+            f'<span class="{saved_cls}">{bits_saved:+.0f} bits saved</span> '
+            f'(prog {float(init_stage["program_bits"]):.0f}b + patch {float(init_stage["patch_bits"]):.0f}b)'
+        )
     noisy_target = noisy.get("target") or {}
     noisy_holdout = noisy.get("holdout") or {}
     noisy_digest = str(noisy_target.get("digest", ""))
@@ -1917,10 +2011,9 @@ def render_showcase_section(
         '<div class="kpi"><div class="kpi-label">Normalized MSE</div>'
         f'<div class="kpi-val" id="sc-nmse">{float(init_stage["normalized_mse"]):.4f}</div>'
         f'<div class="kpi-sub" id="sc-rmse">RMSE {float(init_stage["rmse"]):.4f}</div></div>'
-        '<div class="kpi"><div class="kpi-label">MDL vs. Literal Baseline</div>'
-        f'<div class="kpi-val" id="sc-mdl">{float(init_stage["total_bits"]):.0f} / {float(init_stage["baseline_bits"]):.0f} b</div>'
-        f'<div class="kpi-sub" id="sc-saved"><span class="{saved_cls}">{bits_saved:+.0f} bits saved</span> '
-        f'(prog {float(init_stage["program_bits"]):.0f}b + patch {float(init_stage["patch_bits"]):.0f}b)</div></div>'
+        '<div class="kpi"><div class="kpi-label">Two-Part MDL vs. Baseline</div>'
+        f'<div class="kpi-val" id="sc-mdl">{mdl_total_display:.0f} / {float(init_stage["baseline_bits"]):.0f} b</div>'
+        f'<div class="kpi-sub" id="sc-saved">{mdl_detail_html}</div></div>'
         '<div class="kpi"><div class="kpi-label">Frozen Holdout (72&ndash;95)</div>'
         f'<div class="kpi-val" id="sc-holdout">{int(init_stage["exact_withheld"])}/{n_held}</div>'
         f'<div class="kpi-sub" id="sc-holdout-sub">Unseen suffix exact matches</div></div>'
@@ -2707,13 +2800,22 @@ CLIENT_JS = r"""
         st.exact_visible + "/" + nVis + " visible &middot; <code>" + st.replay_kind + "</code>";
       document.getElementById("sc-nmse").textContent = Number(st.normalized_mse).toFixed(4);
       document.getElementById("sc-rmse").textContent = "RMSE " + Number(st.rmse).toFixed(4);
-      document.getElementById("sc-mdl").textContent =
-        Math.round(st.total_bits) + " / " + Math.round(st.baseline_bits) + " b";
-      var saved = Number(st.bits_saved);
+      var hasTwoPart = typeof st.two_part_mdl_bits === "number" && typeof st.residual_bits === "number";
+      var mdlTotal = hasTwoPart ? st.two_part_mdl_bits : st.total_bits;
+      var saved = Number(hasTwoPart ? st.two_part_bits_saved : st.bits_saved);
       var sCls = saved > 0 ? "strong" : "mismatch";
-      document.getElementById("sc-saved").innerHTML =
-        '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
-        "(prog " + Math.round(st.program_bits) + "b + patch " + Math.round(st.patch_bits) + "b)";
+      document.getElementById("sc-mdl").textContent =
+        Math.round(mdlTotal) + " / " + Math.round(st.baseline_bits) + " b";
+      if (hasTwoPart) {
+        var rfam = st.residual_family ? " " + st.residual_family : "";
+        document.getElementById("sc-saved").innerHTML =
+          '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
+          "(prog " + Math.round(st.program_bits) + "b + res " + Math.round(st.residual_bits) + "b" + rfam + ")";
+      } else {
+        document.getElementById("sc-saved").innerHTML =
+          '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
+          "(prog " + Math.round(st.program_bits) + "b + patch " + Math.round(st.patch_bits) + "b)";
+      }
       document.getElementById("sc-holdout").textContent = st.exact_withheld + "/" + nHeld;
       document.getElementById("sc-holdout-sub").textContent =
         st.exact_withheld === nHeld ? "Exact recovery on unseen suffix" : "Unseen suffix exact matches";
@@ -3354,9 +3456,9 @@ def build_html(
     )
 
     desc = (
-        "Some published numbers aren't measurements — they are the output of a seeded random-number "
-        "generator. Seed42 finds short programs that reproduce them down to the last printed digit, "
-        "verifies them against SHA-256-pinned targets, and turns partial fits into open recovery benchmarks."
+        "Seed42 finds and verifies short data-generating programs for pinned numerical samples "
+        "down to the last printed digit. Under two-part MDL, natural data compresses to an "
+        "incompressible residual noise floor while a deterministic seeded program collapses residuals to O(1)."
     )
     og_image_url = f"{PAGES_URL}og-card.png"
 
@@ -3370,9 +3472,9 @@ def build_html(
         "</div>"
         '<div class="how-card">'
         '<div class="how-num">02 &middot; Verify</div>'
-        "<h3>Safe vector DSL + lossless MDL</h3>"
-        "<p>Evaluates <code>seed42-program/1</code> without <code>eval</code> or <code>exec</code> and charges "
-        "canonical bytecode plus exact residual patch bits against a packed literal baseline.</p>"
+        "<h3>Safe vector DSL + two-part MDL</h3>"
+        "<p>Evaluates <code>seed42-program/1</code> without <code>eval</code> or <code>exec</code> and prices "
+        "canonical bytecode plus Kraft-valid quantized residual bits (or exact patches) against a packed literal baseline.</p>"
         "</div>"
         '<div class="how-card">'
         '<div class="how-num">03 &middot; Benchmark</div>'
@@ -3428,9 +3530,10 @@ def build_html(
     <span class="eyebrow">Public synthetic benchmark &middot; no real papers named</span>
     <h1>seed42 &mdash; too reproducible</h1>
     <p class="lead">
-      Can a short program reproduce a column down to the last printed digit?
-      Seed42 checks a proposed program against a fixed target. Fit-to-Plant tests
-      whether a solver can recover the program&rsquo;s predictions on hidden values.
+      Find and verify the shortest data-generating program that reproduces a pinned numerical
+      sample down to the last printed digit. Under two-part MDL, natural data compresses down to
+      a &Theta;(<em>n</em>) residual noise floor, while a deterministic seeded program collapses
+      residuals to <em>O</em>(1).
     </p>
     <div class="cta-row">
       <a class="btn btn-primary" href="#showcase">Explore Fit-to-Plant</a>
@@ -3449,10 +3552,10 @@ def build_html(
       <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(PAGES_URL)}join.txt</span>
     </div>
     <div class="epistemic-callout">
-      <strong>Replay shows what the program reproduces.</strong>
-      Several programs may fit the same data. Establishing provenance or intent requires independent evidence.
-      This page uses synthetic examples. Bit scores measure compression or search margins and carry no calibrated
-      probability across adaptive searches.
+      <strong>Replay establishes only a narrow computational fact:</strong> what the submitted program
+      generates against a pinned target. Several programs may fit the same data. Establishing provenance,
+      disclosure, or intent requires independent evidence. This page uses synthetic examples; bit scores
+      measure two-part compression or search margins and carry no calibrated probability across adaptive searches.
     </div>
     {kpis}
     {how_strip}

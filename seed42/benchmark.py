@@ -1491,6 +1491,9 @@ def _seasonal_artifacts(
                 for i in withheld_indices
                 if matches_target_value(preds[i], target.values[i], target.rounding)
             )
+            res_code = sc.residual_code
+            two_part_bits = sc.two_part_mdl_bits
+            assert res_code is not None and two_part_bits is not None
             stages_out.append(
                 {
                     "attempt_index": idx_stage,
@@ -1513,6 +1516,10 @@ def _seasonal_artifacts(
                     "total_bits": sc.mdl.total_bits,
                     "baseline_bits": sc.mdl.baseline_bits,
                     "bits_saved": sc.mdl.bits_saved,
+                    "residual_family": res_code.family.value,
+                    "residual_bits": round(res_code.total_bits, 2),
+                    "two_part_mdl_bits": round(two_part_bits, 2),
+                    "two_part_bits_saved": round(sc.mdl.baseline_bits - two_part_bits, 2),
                     "replay_kind": sc.replay.replay_kind.value,
                 }
             )
@@ -1539,6 +1546,7 @@ def _seasonal_artifacts(
             "stages": stages_out,
             "loss_frontier": dash["loss_frontier"],
             "mdl_frontier": dash["mdl_frontier"],
+            "two_part_mdl_frontier": dash["two_part_mdl_frontier"],
             "holdout": holdout.to_dict(),
         }
         return block, dash

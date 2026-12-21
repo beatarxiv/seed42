@@ -399,6 +399,31 @@ class AttemptLog:
             )
         return tuple(points)
 
+    def two_part_mdl_frontier(self) -> tuple[FrontierPoint, ...]:
+        """Monotonically non-increasing two-part residual MDL (`program_bits + residual_bits`) curve."""
+        if not self._records:
+            return ()
+        points: list[FrontierPoint] = []
+        best_bits = math.inf
+        best_idx = 1
+        for rec in self._records:
+            two_part = rec.score.two_part_mdl_bits
+            bits = two_part if two_part is not None else rec.score.mdl.total_bits
+            improved = bits < best_bits
+            if improved:
+                best_bits = bits
+                best_idx = rec.attempt_index
+            points.append(
+                FrontierPoint(
+                    attempt_index=rec.attempt_index,
+                    best_attempt_index=best_idx,
+                    stage=rec.stage,
+                    value=best_bits,
+                    improved=improved,
+                )
+            )
+        return tuple(points)
+
     def best_by_loss(self) -> AttemptRecord | None:
         """Return the earliest attempt achieving the minimum loss."""
         if not self._records:
@@ -432,6 +457,13 @@ class AttemptLog:
             "bits_saved": rec.score.mdl.bits_saved,
             "compression_ratio": rec.score.mdl.compression_ratio,
         }
+        if rec.score.residual_code is not None and rec.score.two_part_mdl_bits is not None:
+            out["residual_family"] = rec.score.residual_code.family.value
+            out["residual_bits"] = round(rec.score.residual_code.total_bits, 2)
+            out["two_part_mdl_bits"] = round(rec.score.two_part_mdl_bits, 2)
+            out["two_part_bits_saved"] = round(
+                rec.score.mdl.baseline_bits - rec.score.two_part_mdl_bits, 2
+            )
         if include_residuals:
             out["residuals"] = list(rec.score.loss.residuals)
         if rec.predictions is not None:
@@ -481,6 +513,7 @@ class AttemptLog:
             ),
             "loss_frontier": [pt.to_dict() for pt in self.loss_frontier()],
             "mdl_frontier": [pt.to_dict() for pt in self.mdl_frontier()],
+            "two_part_mdl_frontier": [pt.to_dict() for pt in self.two_part_mdl_frontier()],
             "attempts": [
                 {
                     "attempt_index": r.attempt_index,
@@ -499,6 +532,18 @@ class AttemptLog:
                     "baseline_bits": r.score.mdl.baseline_bits,
                     "bits_saved": r.score.mdl.bits_saved,
                     "compression_ratio": r.score.mdl.compression_ratio,
+                    **(
+                        {
+                            "residual_family": r.score.residual_code.family.value,
+                            "residual_bits": round(r.score.residual_code.total_bits, 2),
+                            "two_part_mdl_bits": round(r.score.two_part_mdl_bits, 2),
+                            "two_part_bits_saved": round(
+                                r.score.mdl.baseline_bits - r.score.two_part_mdl_bits, 2
+                            ),
+                        }
+                        if r.score.residual_code is not None and r.score.two_part_mdl_bits is not None
+                        else {}
+                    ),
                 }
                 for r in self._records
             ],

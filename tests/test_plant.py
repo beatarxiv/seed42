@@ -524,6 +524,10 @@ def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
         "total_bits",
         "baseline_bits",
         "bits_saved",
+        "residual_family",
+        "residual_bits",
+        "two_part_mdl_bits",
+        "two_part_bits_saved",
         "replay_kind",
     }
     for series_key, expected_stages in (
@@ -583,7 +587,15 @@ def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
     assert final_noisy["normalized_mse"] == 0.0
     assert final_noisy["patch_bits"] == 0.0
     assert final_noisy["bits_saved"] > 0.0
+    assert final_noisy["residual_family"] == "exact"
+    assert final_noisy["residual_bits"] == 1.0
+    assert final_noisy["two_part_bits_saved"] > 0.0
     assert final_noisy["replay_kind"] == "exact"
+    # Residual bits shrink from constant mean to 2-harmonic model, then collapse to 1 bit on seed recovery.
+    unres_stages = showcase["unresolved_source"]["stages"]
+    assert unres_stages[0]["residual_bits"] > unres_stages[-1]["residual_bits"] + 200.0
+    assert showcase["noisy_plant"]["stages"][-2]["residual_bits"] > 500.0
+    assert len(showcase["noisy_plant"]["two_part_mdl_frontier"]) == 5
 
     # Freshly generated showcase matches saved artifact deterministically
     fresh = build_fit_to_plant_showcase()

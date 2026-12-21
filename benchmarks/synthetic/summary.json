@@ -3439,6 +3439,10 @@
         "baseline_bits": 1104.0,
         "bits_saved": -3968.0,
         "compression_ratio": 4.594202898550725,
+        "residual_family": "gaussian",
+        "residual_bits": 708.56,
+        "two_part_mdl_bits": 1252.56,
+        "two_part_bits_saved": -148.56,
         "residuals": [
           0.19,
           0.47,
@@ -3654,6 +3658,10 @@
         "baseline_bits": 1104.0,
         "bits_saved": -3552.0,
         "compression_ratio": 4.217391304347826,
+        "residual_family": "gaussian",
+        "residual_bits": 1020.09,
+        "two_part_mdl_bits": 1148.09,
+        "two_part_bits_saved": -44.09,
         "residuals": [
           -3.37,
           -2.16,
@@ -3911,6 +3919,36 @@
           "improved": false
         }
       ],
+      "two_part_mdl_frontier": [
+        {
+          "attempt_index": 1,
+          "best_attempt_index": 1,
+          "stage": "constant_mean",
+          "value": 1148.087165096244,
+          "improved": true
+        },
+        {
+          "attempt_index": 2,
+          "best_attempt_index": 1,
+          "stage": "linear_trend",
+          "value": 1148.087165096244,
+          "improved": false
+        },
+        {
+          "attempt_index": 3,
+          "best_attempt_index": 1,
+          "stage": "trend_plus_1_harmonic",
+          "value": 1148.087165096244,
+          "improved": false
+        },
+        {
+          "attempt_index": 4,
+          "best_attempt_index": 1,
+          "stage": "trend_plus_2_harmonics",
+          "value": 1148.087165096244,
+          "improved": false
+        }
+      ],
       "attempts": [
         {
           "attempt_index": 1,
@@ -3928,7 +3966,11 @@
           "total_bits": 4656.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3552.0,
-          "compression_ratio": 4.217391304347826
+          "compression_ratio": 4.217391304347826,
+          "residual_family": "gaussian",
+          "residual_bits": 1020.09,
+          "two_part_mdl_bits": 1148.09,
+          "two_part_bits_saved": -44.09
         },
         {
           "attempt_index": 2,
@@ -3946,7 +3988,11 @@
           "total_bits": 4848.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3744.0,
-          "compression_ratio": 4.391304347826087
+          "compression_ratio": 4.391304347826087,
+          "residual_family": "gaussian",
+          "residual_bits": 947.24,
+          "two_part_mdl_bits": 1267.24,
+          "two_part_bits_saved": -163.24
         },
         {
           "attempt_index": 3,
@@ -3964,7 +4010,11 @@
           "total_bits": 4944.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3840.0,
-          "compression_ratio": 4.478260869565218
+          "compression_ratio": 4.478260869565218,
+          "residual_family": "gaussian",
+          "residual_bits": 776.67,
+          "two_part_mdl_bits": 1240.67,
+          "two_part_bits_saved": -136.67
         },
         {
           "attempt_index": 4,
@@ -3982,7 +4032,11 @@
           "total_bits": 5072.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3968.0,
-          "compression_ratio": 4.594202898550725
+          "compression_ratio": 4.594202898550725,
+          "residual_family": "gaussian",
+          "residual_bits": 708.56,
+          "two_part_mdl_bits": 1252.56,
+          "two_part_bits_saved": -148.56
         }
       ]
     },
@@ -4121,6 +4175,10 @@
         "baseline_bits": 1104.0,
         "bits_saved": 432.0,
         "compression_ratio": 0.6086956521739131,
+        "residual_family": "exact",
+        "residual_bits": 1.0,
+        "two_part_mdl_bits": 673.0,
+        "two_part_bits_saved": 431.0,
         "residuals": [
           0.0,
           0.0,
@@ -4336,6 +4394,10 @@
         "baseline_bits": 1104.0,
         "bits_saved": 432.0,
         "compression_ratio": 0.6086956521739131,
+        "residual_family": "exact",
+        "residual_bits": 1.0,
+        "two_part_mdl_bits": 673.0,
+        "two_part_bits_saved": 431.0,
         "residuals": [
           0.0,
           0.0,
@@ -4607,6 +4669,43 @@
           "improved": true
         }
       ],
+      "two_part_mdl_frontier": [
+        {
+          "attempt_index": 1,
+          "best_attempt_index": 1,
+          "stage": "constant_mean",
+          "value": 1154.579008418936,
+          "improved": true
+        },
+        {
+          "attempt_index": 2,
+          "best_attempt_index": 1,
+          "stage": "linear_trend",
+          "value": 1154.579008418936,
+          "improved": false
+        },
+        {
+          "attempt_index": 3,
+          "best_attempt_index": 1,
+          "stage": "trend_plus_1_harmonic",
+          "value": 1154.579008418936,
+          "improved": false
+        },
+        {
+          "attempt_index": 4,
+          "best_attempt_index": 1,
+          "stage": "trend_plus_2_harmonics",
+          "value": 1154.579008418936,
+          "improved": false
+        },
+        {
+          "attempt_index": 5,
+          "best_attempt_index": 5,
+          "stage": "recovered_seeded_noise",
+          "value": 673.0,
+          "improved": true
+        }
+      ],
       "attempts": [
         {
           "attempt_index": 1,
@@ -4624,7 +4723,11 @@
           "total_bits": 4672.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3568.0,
-          "compression_ratio": 4.231884057971015
+          "compression_ratio": 4.231884057971015,
+          "residual_family": "gaussian",
+          "residual_bits": 1018.58,
+          "two_part_mdl_bits": 1154.58,
+          "two_part_bits_saved": -50.58
         },
         {
           "attempt_index": 2,
@@ -4642,7 +4745,11 @@
           "total_bits": 4864.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3760.0,
-          "compression_ratio": 4.405797101449275
+          "compression_ratio": 4.405797101449275,
+          "residual_family": "gaussian",
+          "residual_bits": 950.9,
+          "two_part_mdl_bits": 1278.9,
+          "two_part_bits_saved": -174.9
         },
         {
           "attempt_index": 3,
@@ -4660,7 +4767,11 @@
           "total_bits": 4904.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3800.0,
-          "compression_ratio": 4.442028985507246
+          "compression_ratio": 4.442028985507246,
+          "residual_family": "gaussian",
+          "residual_bits": 804.69,
+          "two_part_mdl_bits": 1268.69,
+          "two_part_bits_saved": -164.69
         },
         {
           "attempt_index": 4,
@@ -4678,7 +4789,11 @@
           "total_bits": 5080.0,
           "baseline_bits": 1104.0,
           "bits_saved": -3976.0,
-          "compression_ratio": 4.601449275362318
+          "compression_ratio": 4.601449275362318,
+          "residual_family": "gaussian",
+          "residual_bits": 742.62,
+          "two_part_mdl_bits": 1286.62,
+          "two_part_bits_saved": -182.62
         },
         {
           "attempt_index": 5,
@@ -4696,7 +4811,11 @@
           "total_bits": 672.0,
           "baseline_bits": 1104.0,
           "bits_saved": 432.0,
-          "compression_ratio": 0.6086956521739131
+          "compression_ratio": 0.6086956521739131,
+          "residual_family": "exact",
+          "residual_bits": 1.0,
+          "two_part_mdl_bits": 673.0,
+          "two_part_bits_saved": 431.0
         }
       ]
     },
