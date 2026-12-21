@@ -472,6 +472,23 @@ def test_tampered_frozen_prediction_is_rejected_during_grading() -> None:
         evaluate_submission(challenge, key, replace(sub, program_source=None))
 
 
+def assert_same_artifact(fresh: object, saved: object, path: str = "$") -> None:
+    """Compare JSON artifacts exactly, except floats, whose last bits vary with the CPU's libm."""
+    assert type(fresh) is type(saved), path
+    if isinstance(fresh, dict) and isinstance(saved, dict):
+        assert fresh.keys() == saved.keys(), path
+        for key, value in fresh.items():
+            assert_same_artifact(value, saved[key], f"{path}.{key}")
+    elif isinstance(fresh, list) and isinstance(saved, list):
+        assert len(fresh) == len(saved), path
+        for i, (left, right) in enumerate(zip(fresh, saved)):
+            assert_same_artifact(left, right, f"{path}[{i}]")
+    elif isinstance(fresh, float):
+        assert fresh == pytest.approx(saved, rel=1e-9, abs=1e-9), path
+    else:
+        assert fresh == saved, path
+
+
 def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
     summary_path = ROOT / "benchmarks" / "synthetic" / "summary.json"
     history_path = ROOT / "benchmarks" / "synthetic" / "attempt_history.json"
@@ -599,7 +616,7 @@ def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
 
     # Freshly generated showcase matches saved artifact deterministically
     fresh = build_fit_to_plant_showcase()
-    assert fresh == showcase
+    assert_same_artifact(fresh, showcase)
 
 
 def test_empirical_mauna_loa_blind_search_abstains_while_recovering_seeded_twin() -> None:
@@ -607,7 +624,7 @@ def test_empirical_mauna_loa_blind_search_abstains_while_recovering_seeded_twin(
 
     saved = json.loads(Path("benchmarks/empirical/mauna_loa_showcase.json").read_text(encoding="utf-8"))
     fresh = build_empirical_mauna_loa_showcase()
-    assert fresh == saved
+    assert_same_artifact(fresh, saved)
     assert saved["schema"] == EMPIRICAL_SHOWCASE_SCHEMA
 
     real = saved["real_empirical"]
