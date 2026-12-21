@@ -52,6 +52,8 @@ from .witness import SourceKind
 BENCHMARK_SUMMARY_SCHEMA = "seed42-benchmark-summary/1"
 ATTEMPT_HISTORY_SCHEMA = "seed42-synthetic-attempt-history/1"
 FIT_TO_PLANT_SHOWCASE_SCHEMA = "seed42-fit-to-plant-showcase/1"
+EMPIRICAL_SHOWCASE_SCHEMA = "seed42-empirical-showcase/1"
+MAUNA_LOA_TARGET_RELPATH = Path("targets/empirical/mauna-loa-co2-1959-1997.v1.json")
 DEFAULT_SEED_WINDOW = (1, 512)
 PANEL_STREAMS = ("r_mt:rnorm", "numpy_legacy:standard_normal", "r_mt:runif")
 # A deliberately small, fixed comparator. This is not rngdetect's seed list.
@@ -316,6 +318,61 @@ def _solve_linear_system(a_mat: list[list[float]], b_vec: list[float]) -> list[f
     return [aug[i][k] for i in range(k)]
 
 
+def _wls_multi(
+    columns: Sequence[Sequence[float]],
+    ys: Sequence[float],
+    weights: Sequence[float],
+) -> list[float] | None:
+    k = len(columns)
+    n = len(ys)
+    xtx = [[0.0] * k for _ in range(k)]
+    xty = [0.0] * k
+    for i in range(k):
+        ci = columns[i]
+        xty[i] = math.fsum(weights[t] * ci[t] * ys[t] for t in range(n))
+        for j in range(i, k):
+            cj = columns[j]
+            val = math.fsum(weights[t] * ci[t] * cj[t] for t in range(n))
+            xtx[i][j] = val
+            xtx[j][i] = val
+    return _solve_linear_system(xtx, xty)
+
+
+def _chebyshev_polish(
+    columns: Sequence[Sequence[float]],
+    y_target: Target,
+    beta_init: Sequence[float],
+    *,
+    max_iters: int = 40,
+) -> list[float] | None:
+    """Lawson minimax IRLS polish to move an OLS estimate inside every rounding interval."""
+    k = len(columns)
+    ys = [v.number for v in y_target.values]
+    n = len(ys)
+    w = [1.0] * n
+    b = list(beta_init)
+    for _ in range(max_iters):
+        preds = [sum(b[j] * columns[j][i] for j in range(k)) for i in range(n)]
+        if _matches_all_visible(preds, y_target):
+            return b
+        errs = [abs(ys[i] - preds[i]) for i in range(n)]
+        max_e = max(errs)
+        if max_e <= 0.0:
+            return b
+        for i in range(n):
+            w[i] *= max(1e-4, errs[i] / max_e) ** 1.5
+        s = math.fsum(w)
+        if s <= 0.0 or not math.isfinite(s):
+            return None
+        w = [x / s for x in w]
+        nxt = _wls_multi(columns, ys, w)
+        if nxt is None:
+            return None
+        b = nxt
+    preds = [sum(b[j] * columns[j][i] for j in range(k)) for i in range(n)]
+    return b if _matches_all_visible(preds, y_target) else None
+
+
 def _ols_multi(columns: Sequence[Sequence[float]], ys: Sequence[float]) -> list[float] | None:
     k = len(columns)
     n = len(ys)
@@ -366,12 +423,13 @@ def _build_seasonal_dsl(
     cos1: float,
     s2: float,
     cos2: float,
+    c2_quad: float = 0.0,
     stream: str | None = None,
     seed: int | None = None,
     noise_scale: float = 0.0,
     centered: bool = True,
 ) -> str:
-    """Build a compact ``seed42-program/1`` expression for trend + 2 harmonics (+ optional noise)."""
+    """Build a compact ``seed42-program/1`` expression for trend (+ optional quadratic) + 2 harmonics (+ optional noise)."""
     lines = [
         f"idx = arange({n})",
         f"t = (2 * idx + 1 - {n}) / {n}",
@@ -382,6 +440,8 @@ def _build_seasonal_dsl(
     terms: list[str] = [_fmt_num(c0)]
     if abs(c1) >= 1e-9:
         terms.append(f"{_fmt_num(c1)} * t")
+    if abs(c2_quad) >= 1e-9:
+        terms.append(f"{_fmt_num(c2_quad)} * t * t")
     if abs(s1) >= 1e-9:
         terms.append(f"{_fmt_num(s1)} * sin(u)")
     if abs(cos1) >= 1e-9:
@@ -722,100 +782,115 @@ class BaselineSolver:
         y_vis = [v.number for v in y_target.values]
 
         ones, trend, s1, c1, s2, c2 = _seasonal_basis(n)
-        basis_full = (ones, trend, s1, c1, s2, c2)
-        basis_vis = [[col[i] for i in vis_idx] for col in basis_full]
-        beta_det = _ols_multi(basis_vis, y_vis)
-        if beta_det is None:
-            return None
-        det_vis = [
-            sum(beta_det[k] * basis_vis[k][t] for k in range(6)) for t in range(len(vis_idx))
-        ]
-        res_vis = [y - d for y, d in zip(y_vis, det_vis)]
-        if max(abs(r) for r in res_vis) < 1e-9:
-            return None
-
-        # Pearson correlation is invariant under centering.
-        scored: list[tuple[float, str, int]] = []
-        for stream, seed in self._candidates(challenge.budget_hint):
-            z_full = self._draws(stream, seed, n)
-            corr = _pearson_abs(res_vis, [z_full[i] for i in vis_idx])
-            scored.append((corr, stream, seed))
-
-        scored.sort(key=lambda item: item[0], reverse=True)
-        for corr_val, stream, seed in scored[:12]:
-            if corr_val < 0.75:
-                break
-            z_full = self._draws(stream, seed, n)
-            z_mean = math.fsum(z_full) / n
-            noise_full = [z - z_mean for z in z_full]
-            noise_vis = [noise_full[i] for i in vis_idx]
-
-            # Try both reduced (sin-only if cos terms tiny) and full 6-term seasonal basis
-            full_cols = basis_vis + [noise_vis]
-            beta_full = _ols_multi(full_cols, y_vis)
-            if beta_full is None:
+        quad = [x * x for x in trend]
+        for use_quad in (False, True):
+            basis_full = (
+                (ones, trend, quad, s1, c1, s2, c2)
+                if use_quad
+                else (ones, trend, s1, c1, s2, c2)
+            )
+            k_det = len(basis_full)
+            basis_vis = [[col[i] for i in vis_idx] for col in basis_full]
+            beta_det = _ols_multi(basis_vis, y_vis)
+            if beta_det is None:
+                continue
+            det_vis = [
+                sum(beta_det[k] * basis_vis[k][t] for k in range(k_det))
+                for t in range(len(vis_idx))
+            ]
+            res_vis = [y - d for y, d in zip(y_vis, det_vis)]
+            if max(abs(r) for r in res_vis) < 1e-9:
                 continue
 
-            variants: list[list[float]] = []
-            # Reduced variant dropping near-zero cosine terms for cleaner MDL & lower variance
-            if abs(beta_full[3]) < 0.05 and abs(beta_full[5]) < 0.05:
-                red_cols = [basis_vis[0], basis_vis[1], basis_vis[2], basis_vis[4], noise_vis]
-                beta_red = _ols_multi(red_cols, y_vis)
-                if beta_red is not None:
-                    variants.append(
-                        [beta_red[0], beta_red[1], beta_red[2], 0.0, beta_red[3], 0.0, beta_red[4]]
-                    )
-            variants.append(beta_full)
+            # Pearson correlation is invariant under centering.
+            scored: list[tuple[float, str, int]] = []
+            for stream, seed in self._candidates(challenge.budget_hint):
+                z_full = self._draws(stream, seed, n)
+                corr = _pearson_abs(res_vis, [z_full[i] for i in vis_idx])
+                scored.append((corr, stream, seed))
 
-            for beta in variants:
-                for dec in (2, 3, 4, 6, None):
-                    b = beta if dec is None else [round(v, dec) for v in beta]
-                    pred_vis = [
-                        b[0]
-                        + b[1] * trend[i]
-                        + b[2] * s1[i]
-                        + b[3] * c1[i]
-                        + b[4] * s2[i]
-                        + b[5] * c2[i]
-                        + b[6] * noise_full[i]
-                        for i in vis_idx
-                    ]
-                    if not _matches_all_visible(pred_vis, y_target):
-                        # Intercept midpoint polish
-                        r_diff = [v.number - p for v, p in zip(y_target.values, pred_vis)]
-                        shift = 0.5 * (min(r_diff) + max(r_diff))
-                        b_shifted = list(b)
-                        b_shifted[0] = (
-                            round(b[0] + shift, dec) if dec is not None else b[0] + shift
+            scored.sort(key=lambda item: item[0], reverse=True)
+            for corr_val, stream, seed in scored[:12]:
+                if corr_val < 0.75:
+                    break
+                z_full = self._draws(stream, seed, n)
+                z_mean = math.fsum(z_full) / n
+                noise_full = [z - z_mean for z in z_full]
+                noise_vis = [noise_full[i] for i in vis_idx]
+
+                full_cols = basis_vis + [noise_vis]
+                beta_full = _ols_multi(full_cols, y_vis)
+                if beta_full is None:
+                    continue
+
+                variants: list[list[float]] = []
+                if not use_quad and abs(beta_full[3]) < 0.05 and abs(beta_full[5]) < 0.05:
+                    red_cols = [basis_vis[0], basis_vis[1], basis_vis[2], basis_vis[4], noise_vis]
+                    beta_red = _ols_multi(red_cols, y_vis)
+                    if beta_red is not None:
+                        variants.append(
+                            [beta_red[0], beta_red[1], beta_red[2], 0.0, beta_red[3], 0.0, beta_red[4]]
                         )
+                variants.append(beta_full)
+                # If OLS lands just outside rounding intervals on long series, polish via Lawson IRLS.
+                polished = _chebyshev_polish(full_cols, y_target, beta_full)
+                if polished is not None:
+                    variants.append(polished)
+
+                for beta in variants:
+                    for dec in (2, 3, 4, 6, None):
+                        b = beta if dec is None else [round(v, dec) for v in beta]
                         pred_vis = [
-                            b_shifted[0]
-                            + b_shifted[1] * trend[i]
-                            + b_shifted[2] * s1[i]
-                            + b_shifted[3] * c1[i]
-                            + b_shifted[4] * s2[i]
-                            + b_shifted[5] * c2[i]
-                            + b_shifted[6] * noise_full[i]
+                            sum(b[k] * basis_full[k][i] for k in range(k_det))
+                            + b[k_det] * noise_full[i]
                             for i in vis_idx
                         ]
                         if not _matches_all_visible(pred_vis, y_target):
-                            continue
-                        b = b_shifted
+                            r_diff = [v.number - p for v, p in zip(y_target.values, pred_vis)]
+                            shift = 0.5 * (min(r_diff) + max(r_diff))
+                            b_shifted = list(b)
+                            b_shifted[0] = (
+                                round(b[0] + shift, dec) if dec is not None else b[0] + shift
+                            )
+                            pred_vis = [
+                                sum(b_shifted[k] * basis_full[k][i] for k in range(k_det))
+                                + b_shifted[k_det] * noise_full[i]
+                                for i in vis_idx
+                            ]
+                            if not _matches_all_visible(pred_vis, y_target):
+                                continue
+                            b = b_shifted
 
-                    src = _build_seasonal_dsl(
-                        n,
-                        c0=b[0],
-                        c1=b[1],
-                        s1=b[2],
-                        cos1=b[3],
-                        s2=b[4],
-                        cos2=b[5],
-                        stream=stream,
-                        seed=seed,
-                        noise_scale=b[6],
-                        centered=True,
-                    )
-                    return _Candidate(src, stream, seed)
+                        if use_quad:
+                            src = _build_seasonal_dsl(
+                                n,
+                                c0=b[0],
+                                c1=b[1],
+                                c2_quad=b[2],
+                                s1=b[3],
+                                cos1=b[4],
+                                s2=b[5],
+                                cos2=b[6],
+                                stream=stream,
+                                seed=seed,
+                                noise_scale=b[7],
+                                centered=True,
+                            )
+                        else:
+                            src = _build_seasonal_dsl(
+                                n,
+                                c0=b[0],
+                                c1=b[1],
+                                s1=b[2],
+                                cos1=b[3],
+                                s2=b[4],
+                                cos2=b[5],
+                                stream=stream,
+                                seed=seed,
+                                noise_scale=b[6],
+                                centered=True,
+                            )
+                        return _Candidate(src, stream, seed)
         return None
 
     def _fallback_predictions(self, challenge: PlantChallenge) -> list[float]:
@@ -1594,6 +1669,336 @@ def _seasonal_artifacts(
         "noisy_plant": noisy_block,
     }
     return _SeasonalArtifacts(history=history, showcase=showcase)
+
+
+def build_empirical_mauna_loa_showcase(
+    *,
+    target_path: str | Path | None = None,
+    hidden_seed: int = 271,
+    seed_window: tuple[int, int] = DEFAULT_SEED_WINDOW,
+    withheld_start: int = 396,
+) -> dict[str, Any]:
+    """Run the exact same blind DGP + seed-search procedure on real Mauna Loa CO2 vs. a seeded Fit-to-Plant twin.
+
+    Neither series is labelled for the solver: both are wrapped as identical ``PlantChallenge``
+    instances exposing only ``0..withheld_start - 1`` (1959-01 to 1991-12) while holding out
+    ``withheld_start..467`` (1992-01 to 1997-12).
+    """
+    from .plant import compute_challenge_digest
+    from .target import load_target
+
+    root = Path(__file__).resolve().parent.parent
+    resolved_path = Path(target_path) if target_path is not None else (root / MAUNA_LOA_TARGET_RELPATH)
+    real_target = load_target(resolved_path)
+    n = len(real_target.values)
+    if not 24 <= withheld_start < n:
+        raise ValueError("empirical showcase requires at least 24 visible points and one withheld")
+    vis_indices = tuple(range(withheld_start))
+    withheld_indices = tuple(range(withheld_start, n))
+
+    # Fit the deterministic structural backbone strictly on the visible slice of real Mauna Loa CO2.
+    ones, trend, s1, c1, s2, c2 = _seasonal_basis(n)
+    quad = [x * x for x in trend]
+    vis_y = [real_target.values[i].number for i in vis_indices]
+    b_q2 = _ols_multi(
+        [[col[i] for i in vis_indices] for col in (ones, trend, quad, s1, c1, s2, c2)],
+        vis_y,
+    )
+    assert b_q2 is not None
+    backbone_dsl = _build_seasonal_dsl(
+        n,
+        c0=round(b_q2[0], 4),
+        c1=round(b_q2[1], 4),
+        c2_quad=round(b_q2[2], 4),
+        s1=round(b_q2[3], 4),
+        cos1=round(b_q2[4], 4),
+        s2=round(b_q2[5], 4),
+        cos2=round(b_q2[6], 4),
+    )
+    backbone_preds = _eval_program_values(backbone_dsl)
+    emp_res = [vis_y[i] - backbone_preds[i] for i in range(withheld_start)]
+    emp_sd = round(math.sqrt(math.fsum(r * r for r in emp_res) / len(emp_res)), 2)
+
+    # Wrap real Mauna Loa CO2 as an UNLABELED challenge (solver does not know it is real physical data).
+    real_visible_target = make_target(
+        target_id=f"{real_target.id}.visible",
+        shape=(len(vis_indices),),
+        selection=f"visible slice 0..{withheld_start - 1}",
+        precision=real_target.precision,
+        rounding=real_target.rounding,
+        values=tuple(real_target.values[i] for i in vis_indices),
+    )
+    budget = SearchBudgetHint(allowed_streams=PANEL_STREAMS, seed_range=seed_window)
+    real_challenge = PlantChallenge(
+        plant_id=real_target.id,
+        visible_target=real_visible_target,
+        total_shape=real_target.shape,
+        visible_indices=vis_indices,
+        withheld_indices=withheld_indices,
+        derived_indices=(),
+        grammar_version="seed42-program/1",
+        budget_hint=budget,
+        challenge_digest=compute_challenge_digest(
+            plant_id=real_target.id,
+            visible_target=real_visible_target,
+            total_shape=real_target.shape,
+            visible_indices=vis_indices,
+            withheld_indices=withheld_indices,
+            derived_indices=(),
+            grammar_version="seed42-program/1",
+            budget_hint=budget,
+        ),
+    )
+
+    # Build a Fit-to-Plant seeded twin from the exact same real backbone + fresh hidden-seed noise.
+    plant_challenge, plant_key = make_plant_from_fit(
+        real_target,
+        backbone_dsl,
+        stream="r_mt:rnorm",
+        hidden_seed=hidden_seed,
+        noise_scale=emp_sd,
+        withheld_indices=withheld_indices,
+        plant_id="mauna-loa-fit-to-plant-twin",
+        centered=True,
+        family="trend_plus_seeded_noise",
+        budget_hint=budget,
+    )
+
+    # Run the EXACT SAME blind solver on both unlabeled challenges.
+    solver = BaselineSolver()
+    real_sub = solver.solve(real_challenge)
+    plant_sub = solver.solve(plant_challenge)
+
+    def _build_empirical_block(
+        target: Target,
+        sub: SolverSubmission,
+        *,
+        title: str,
+        subtitle: str,
+        is_seeded_plant: bool,
+    ) -> dict[str, Any]:
+        log = AttemptLog(target)
+        ys_vis = [target.values[i].number for i in vis_indices]
+        ones_v = [ones[i] for i in vis_indices]
+        trend_v = [trend[i] for i in vis_indices]
+        quad_v = [quad[i] for i in vis_indices]
+        s1_v = [s1[i] for i in vis_indices]
+        c1_v = [c1[i] for i in vis_indices]
+        s2_v = [s2[i] for i in vis_indices]
+        c2_v = [c2[i] for i in vis_indices]
+
+        mean_y = round(math.fsum(ys_vis) / len(ys_vis), 2)
+        src1 = f"repeat(literal([{mean_y}]), {n})"
+
+        bl = _ols_multi([ones_v, trend_v], ys_vis)
+        assert bl is not None
+        src2 = _build_seasonal_dsl(
+            n, c0=round(bl[0], 4), c1=round(bl[1], 4), s1=0.0, cos1=0.0, s2=0.0, cos2=0.0
+        )
+
+        bq = _ols_multi([ones_v, trend_v, quad_v], ys_vis)
+        assert bq is not None
+        src3 = _build_seasonal_dsl(
+            n,
+            c0=round(bq[0], 4),
+            c1=round(bq[1], 4),
+            c2_quad=round(bq[2], 4),
+            s1=0.0,
+            cos1=0.0,
+            s2=0.0,
+            cos2=0.0,
+        )
+
+        bq1 = _ols_multi([ones_v, trend_v, quad_v, s1_v, c1_v], ys_vis)
+        assert bq1 is not None
+        src4 = _build_seasonal_dsl(
+            n,
+            c0=round(bq1[0], 4),
+            c1=round(bq1[1], 4),
+            c2_quad=round(bq1[2], 4),
+            s1=round(bq1[3], 4),
+            cos1=round(bq1[4], 4),
+            s2=0.0,
+            cos2=0.0,
+        )
+
+        bq2 = _ols_multi([ones_v, trend_v, quad_v, s1_v, c1_v, s2_v, c2_v], ys_vis)
+        assert bq2 is not None
+        src5 = _build_seasonal_dsl(
+            n,
+            c0=round(bq2[0], 4),
+            c1=round(bq2[1], 4),
+            c2_quad=round(bq2[2], 4),
+            s1=round(bq2[3], 4),
+            cos1=round(bq2[4], 4),
+            s2=round(bq2[5], 4),
+            cos2=round(bq2[6], 4),
+        )
+
+        stage_defs: list[tuple[str, str, str]] = [
+            ("constant_mean", "1. Constant mean", src1),
+            ("linear_trend", "2. Linear trend", src2),
+            ("quadratic_trend", "3. Quadratic trend", src3),
+            ("quad_plus_1_harmonic", "4. Quad + 1st harmonic", src4),
+            ("quad_plus_2_harmonics", "5. Quad + 2 harmonics", src5),
+        ]
+        if sub.claimed_seeded and sub.program_source is not None:
+            stage_defs.append(
+                ("recovered_seeded_noise", "6. Quad + 2 harmonics + seeded noise", sub.program_source)
+            )
+
+        last_src = stage_defs[-1][2]
+        last_preds = _eval_program_values(last_src)
+        frozen = (
+            sub.frozen_prediction
+            if sub.claimed_seeded and sub.frozen_prediction is not None
+            else freeze_prediction(
+                target_id=target.id,
+                target_version=target.version,
+                withheld_indices=withheld_indices,
+                predictions=[last_preds[i] for i in withheld_indices],
+                solver_id=SearchMethod.PROGRAM.value,
+                program_source=last_src,
+            )
+        )
+        holdout = grade_holdout(frozen, target, withheld_indices)
+
+        stages_out: list[dict[str, Any]] = []
+        for idx_stage, (stage_key, label, src) in enumerate(stage_defs, start=1):
+            preds = _eval_program_values(src)
+            sc = score_program(src, target)
+            log.append(
+                sc,
+                stage=stage_key,
+                solver_id=SearchMethod.PROGRAM.value,
+                program_source=src,
+                predictions=preds,
+            )
+            exact_vis = sum(
+                1
+                for i in vis_indices
+                if matches_target_value(preds[i], target.values[i], target.rounding)
+            )
+            exact_wh = sum(
+                1
+                for i in withheld_indices
+                if matches_target_value(preds[i], target.values[i], target.rounding)
+            )
+            res_code = sc.residual_code
+            two_part_bits = sc.two_part_mdl_bits
+            assert res_code is not None and two_part_bits is not None
+            stages_out.append(
+                {
+                    "attempt_index": idx_stage,
+                    "stage": stage_key,
+                    "label": label,
+                    "program_source": src,
+                    "predicted_values": [round(p, 4) for p in preds],
+                    "residuals": [round(r, 4) for r in sc.loss.residuals],
+                    "exact_visible": exact_vis,
+                    "exact_withheld": exact_wh,
+                    "exact_total": exact_vis + exact_wh,
+                    "rmse": round(sc.loss.rmse, 6),
+                    "normalized_mse": (
+                        round(sc.loss.normalized_mse, 6)
+                        if sc.loss.normalized_mse is not None
+                        else None
+                    ),
+                    "program_bits": sc.mdl.program_bits,
+                    "patch_bits": sc.mdl.patch_bits,
+                    "total_bits": sc.mdl.total_bits,
+                    "baseline_bits": sc.mdl.baseline_bits,
+                    "bits_saved": sc.mdl.bits_saved,
+                    "residual_family": res_code.family.value,
+                    "residual_bits": round(res_code.total_bits, 2),
+                    "two_part_mdl_bits": round(two_part_bits, 2),
+                    "two_part_bits_saved": round(sc.mdl.baseline_bits - two_part_bits, 2),
+                    "replay_kind": sc.replay.replay_kind.value,
+                }
+            )
+
+        dash = log.export_dashboard_json(include_residuals=True)
+        return {
+            "title": title,
+            "subtitle": subtitle,
+            "is_seeded_plant": is_seeded_plant,
+            "blind_solver_claimed_seeded": sub.claimed_seeded,
+            "blind_solver_stream": sub.guessed_stream,
+            "blind_solver_seed": sub.guessed_seed,
+            "target": {
+                "id": target.id,
+                "version": target.version,
+                "digest": target.digest,
+                "shape": list(target.shape),
+                "length": n,
+                "rounding": target.rounding.value,
+                "precision": target.precision.to_dict(),
+                "citation": target.source.citation,
+                "locator": target.source.locator,
+            },
+            "indices": list(range(n)),
+            "target_values": [v.number for v in target.values],
+            "withheld_start": withheld_start,
+            "withheld_indices": list(withheld_indices),
+            "baseline_bits": dash["baseline_bits"],
+            "stages": stages_out,
+            "loss_frontier": dash["loss_frontier"],
+            "mdl_frontier": dash["mdl_frontier"],
+            "two_part_mdl_frontier": dash["two_part_mdl_frontier"],
+            "holdout": holdout.to_dict(),
+        }
+
+    real_block = _build_empirical_block(
+        real_target,
+        real_sub,
+        title="Real Mauna Loa CO2 (1959-1997)",
+        subtitle="Keeling & Whorf / NOAA monthly measurements (R datasets::co2). Blind solver given no label.",
+        is_seeded_plant=False,
+    )
+    plant_block = _build_empirical_block(
+        plant_key.full_target,
+        plant_sub,
+        title="Mauna Loa Fit-to-Plant Seeded Twin",
+        subtitle=f"Same blind quad+2-harmonic backbone + fresh hidden-seed R normal noise (sd={emp_sd:.2f} ppm).",
+        is_seeded_plant=True,
+    )
+
+    return {
+        "schema": EMPIRICAL_SHOWCASE_SCHEMA,
+        "description": (
+            "Blind DGP and seed-search comparison on 468 real monthly Mauna Loa CO2 observations "
+            "(1959-1997, R datasets::co2) versus a Fit-to-Plant seeded twin built from its own blind "
+            "quadratic + 2-harmonic fit. Both series expose only 1959-1991 (months 0-395) to the "
+            "unlabeled solver; 1992-1997 (months 396-467, spanning the post-Pinatubo CO2 growth dip) "
+            "are frozen via SHA-256 before grading."
+        ),
+        "withheld_start": withheld_start,
+        "withheld_indices": list(withheld_indices),
+        "empirical_residual_sd": emp_sd,
+        "exhaustive_r_sweep": {
+            "tool": "tools/rseed_scan",
+            "seeds_tested": 4294967296,
+            "prefix_length": 30,
+            "rnorm_hits": 0,
+            "runif_hits": 0,
+            "rnorm_max_consistent_prefix": 13,
+            "runif_max_consistent_prefix": 13,
+            "rnorm_survival": [
+                {"m": 3, "observed": 1431712713, "expected": 1431655765.3},
+                {"m": 6, "observed": 11931878, "expected": 11930464.7},
+                {"m": 9, "observed": 23787, "expected": 23671.6},
+                {"m": 12, "observed": 13, "expected": 17.93},
+                {"m": 13, "observed": 1, "expected": 1.38},
+                {"m": 14, "observed": 0, "expected": 0.099},
+            ],
+        },
+        "holdout_comparison": {
+            "real_empirical": real_block["holdout"]["overall"],
+            "seeded_twin": plant_block["holdout"]["overall"],
+        },
+        "real_empirical": real_block,
+        "seeded_twin": plant_block,
+    }
 
 
 # --- Benchmark runner & artifact writer --------------------------------------------------

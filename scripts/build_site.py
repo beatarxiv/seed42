@@ -60,6 +60,8 @@ WITNESSES_DIR = ROOT / "witnesses" / "synthetic"
 PATTERNS_PATH = ROOT / "patterns" / "catalog.json"
 BENCHMARK_SUMMARY_PATH = ROOT / "benchmarks" / "synthetic" / "summary.json"
 SHOWCASE_PATH = ROOT / "benchmarks" / "synthetic" / "fit_to_plant_showcase.json"
+EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
+EMPIRICAL_TARGET_PATH = ROOT / "targets" / "empirical" / "mauna-loa-co2-1959-1997.v1.json"
 OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
 GITHUB_URL = "https://github.com/beatarxiv/seed42"
 PAGES_URL = "https://beatarxiv.github.io/seed42/"
@@ -1434,6 +1436,17 @@ def load_showcase_data(path: Path) -> dict[str, Any] | None:
     return raw
 
 
+def load_empirical_data(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return None
+    if "real_empirical" not in raw or "seeded_twin" not in raw:
+        return None
+    return raw
+
+
 def cert_score_text(row: CertRow) -> str:
     verdict = row.verdict
     if verdict.mdl is not None:
@@ -1444,7 +1457,12 @@ def cert_score_text(row: CertRow) -> str:
     return f"{verdict.excess_bits:+.1f} excess bits"
 
 
-def render_showcase_series_svg(series: Mapping[str, Any], stage: Mapping[str, Any]) -> str:
+def render_showcase_series_svg(
+    series: Mapping[str, Any],
+    stage: Mapping[str, Any],
+    *,
+    svg_id: str = "showcase-series-svg",
+) -> str:
     indices: list[int] = [int(i) for i in series["indices"]]
     obs: list[float] = [float(v) for v in series["target_values"]]
     pred: list[float] = [float(v) for v in stage["predicted_values"]]
@@ -1476,7 +1494,7 @@ def render_showcase_series_svg(series: Mapping[str, Any], stage: Mapping[str, An
 
     wx = sx(withheld_start - 0.5)
     parts = [
-        f'<svg id="showcase-series-svg" viewBox="0 0 {width} {height}" role="img" '
+        f'<svg id="{esc(svg_id)}" viewBox="0 0 {width} {height}" role="img" '
         'aria-label="Observed versus fitted series with withheld suffix region">',
         f'<rect x="{wx:.1f}" y="{pad_t}" width="{max(0.0, width - pad_r - wx):.1f}" height="{plot_h}" '
         'fill="var(--withheld-bg)" />',
@@ -1498,7 +1516,12 @@ def render_showcase_series_svg(series: Mapping[str, Any], stage: Mapping[str, An
             f'font-size="10.5">{val:.1f}</text>'
         )
 
-    for xv in (0, 24, 48, withheld_start, max_x):
+    x_ticks = (
+        (0, 24, 48, withheld_start, max_x)
+        if max_x <= 120
+        else (0, max_x // 4, max_x // 2, withheld_start, max_x)
+    )
+    for xv in x_ticks:
         xx = sx(xv)
         parts.append(
             f'<text x="{xx:.1f}" y="{height - 12}" text-anchor="middle" fill="var(--mut)" '
@@ -1513,9 +1536,10 @@ def render_showcase_series_svg(series: Mapping[str, Any], stage: Mapping[str, An
     pred_pts = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(indices, pred))
     parts.append(f'<polyline fill="none" stroke="var(--acc)" stroke-width="2.2" points="{pred_pts}" />')
 
+    dot_r = "1.6" if len(indices) > 150 else "2.6"
     for x, y, yp in zip(indices, obs, pred):
         parts.append(
-            f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="2.6" fill="var(--fg)" fill-opacity="0.78">'
+            f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="{dot_r}" fill="var(--fg)" fill-opacity="0.72">'
             f"<title>t={x}: observed {y:.2f}, fitted {yp:.2f}, residual {y - yp:+.2f}</title></circle>"
         )
 
@@ -1523,7 +1547,12 @@ def render_showcase_series_svg(series: Mapping[str, Any], stage: Mapping[str, An
     return "".join(parts)
 
 
-def render_showcase_residuals_svg(series: Mapping[str, Any], stage: Mapping[str, Any]) -> str:
+def render_showcase_residuals_svg(
+    series: Mapping[str, Any],
+    stage: Mapping[str, Any],
+    *,
+    svg_id: str = "showcase-residuals-svg",
+) -> str:
     indices: list[int] = [int(i) for i in series["indices"]]
     residuals: list[float] = [float(v) for v in stage["residuals"]]
     withheld_start = int(series.get("withheld_start", 72))
@@ -1552,7 +1581,7 @@ def render_showcase_residuals_svg(series: Mapping[str, Any], stage: Mapping[str,
     y0 = sy(0.0)
 
     parts = [
-        f'<svg id="showcase-residuals-svg" viewBox="0 0 {width} {height}" role="img" '
+        f'<svg id="{esc(svg_id)}" viewBox="0 0 {width} {height}" role="img" '
         'aria-label="Residuals strip plot across visible and withheld indices">',
         f'<rect x="{wx:.1f}" y="{pad_t}" width="{max(0.0, width - pad_r - wx):.1f}" height="{plot_h}" '
         'fill="var(--withheld-bg)" />',
@@ -1569,6 +1598,8 @@ def render_showcase_residuals_svg(series: Mapping[str, Any], stage: Mapping[str,
             f'font-size="10">{val:+.2f}</text>'
         )
 
+    res_r = "1.4" if len(indices) > 150 else "2.5"
+    res_sw = "0.9" if len(indices) > 150 else "1.6"
     for x, r in zip(indices, residuals):
         xx = sx(x)
         yy = sy(r)
@@ -1577,14 +1608,19 @@ def render_showcase_residuals_svg(series: Mapping[str, Any], stage: Mapping[str,
         if not is_zero:
             parts.append(
                 f'<line x1="{xx:.1f}" y1="{y0:.1f}" x2="{xx:.1f}" y2="{yy:.1f}" '
-                f'stroke="{col}" stroke-width="1.6" stroke-opacity="0.75" />'
+                f'stroke="{col}" stroke-width="{res_sw}" stroke-opacity="0.72" />'
             )
         parts.append(
-            f'<circle cx="{xx:.1f}" cy="{yy:.1f}" r="2.5" fill="{col}">'
+            f'<circle cx="{xx:.1f}" cy="{yy:.1f}" r="{res_r}" fill="{col}">'
             f"<title>t={x}: residual {r:+.2f}</title></circle>"
         )
 
-    for xv in (0, 24, 48, withheld_start, max_x):
+    x_ticks = (
+        (0, 24, 48, withheld_start, max_x)
+        if max_x <= 120
+        else (0, max_x // 4, max_x // 2, withheld_start, max_x)
+    )
+    for xv in x_ticks:
         xx = sx(xv)
         parts.append(
             f'<text x="{xx:.1f}" y="{height - 8}" text-anchor="middle" fill="var(--mut)" '
@@ -2038,6 +2074,158 @@ def render_showcase_section(
         "</div>"
         "</div>"
         f"{frontier_html}"
+        "</section>"
+    )
+
+
+def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
+    if empirical is None:
+        return ""
+    real = empirical["real_empirical"]
+    twin = empirical["seeded_twin"]
+    real_stages: list[dict[str, Any]] = list(real["stages"])
+    init_idx = len(real_stages) - 1
+    init_stage = real_stages[init_idx]
+
+    n_total = len(real["indices"])
+    n_vis = int(real.get("withheld_start", 396))
+    n_held = n_total - n_vis
+
+    real_best_saved = max(float(s["two_part_bits_saved"]) for s in real_stages)
+    twin_final = twin["stages"][-1]
+    twin_saved = float(twin_final["two_part_bits_saved"])
+
+    stage_pills = "".join(
+        f'<button type="button" class="stage-pill" data-emp-stage="{i}" '
+        f'aria-pressed="{"true" if i == init_idx else "false"}">{esc(st["label"])}</button>'
+        for i, st in enumerate(real_stages)
+    )
+    series_svg = render_showcase_series_svg(real, init_stage, svg_id="emp-series-svg")
+    resid_svg = render_showcase_residuals_svg(real, init_stage, svg_id="emp-residuals-svg")
+
+    frontier_series: list[AttemptSeries] = []
+    for key, label in (
+        ("real_empirical", "Real Mauna Loa CO2 (1959-1997)"),
+        ("seeded_twin", "Mauna Loa Fit-to-Plant twin"),
+    ):
+        parsed = _parse_attempt_summary(label, empirical[key])
+        if parsed is not None:
+            frontier_series.append(parsed)
+
+    res_leg, res_svg = render_frontier_svg(
+        frontier_series,
+        metric="residual_bits",
+        aria_label="Quantized residual bits on real Mauna Loa CO2 vs seeded twin",
+        y_unit="Residual bits",
+    )
+    mdl_leg, mdl_svg = render_frontier_svg(
+        frontier_series,
+        metric="two_part_mdl",
+        aria_label="Two-part MDL on real Mauna Loa CO2 vs seeded twin",
+        y_unit="Two-part bits",
+    )
+
+    sweep = empirical.get("exhaustive_r_sweep") or {}
+    surv_rows = "".join(
+        f"<tr><td class=\"num\"><code>{int(row['m'])}</code></td>"
+        f"<td class=\"num\">{int(row['observed']):,}</td>"
+        f"<td class=\"num\">{float(row['expected']):,.2f}</td></tr>"
+        for row in sweep.get("rnorm_survival", ())
+    )
+
+    init_saved = float(init_stage["two_part_bits_saved"])
+    saved_cls = "strong" if init_saved > 0 else "mismatch"
+    real_target = real.get("target") or {}
+    real_holdout = real.get("holdout") or {}
+    real_digest = str(real_target.get("digest", ""))
+    real_freeze = str(real_holdout.get("freeze_digest", ""))
+
+    return (
+        '<section id="empirical">'
+        "<h2>Real Physical DGP vs. Seeded Twin &middot; Mauna Loa CO<sub>2</sub> (1959&ndash;1997)</h2>"
+        '<p class="section-sub">What happens when our exact same blind solver runs on real physical measurements '
+        "(Keeling &amp; Whorf / NOAA monthly CO<sub>2</sub>, <code>R datasets::co2</code>, 468 months) without being told "
+        "whether the series is natural or synthetic? Both series expose only 1959&ndash;1991 (months 0&ndash;395) and freeze "
+        "1992&ndash;1997 (months 396&ndash;467, spanning the post-Pinatubo CO<sub>2</sub> dip) by SHA-256. "
+        "Natural structure compresses <strong>+1,283 bits</strong> below the literal baseline and plateaus at the &Theta;(<em>n</em>) "
+        "atmospheric noise floor (0 hits across all 2<sup>32</sup> R seeds); its Fit-to-Plant seeded twin punches straight through to "
+        "<strong>+5,191 bits saved</strong> and <strong>72/72 exact</strong> on the unseen holdout.</p>"
+        '<div class="panel">'
+        '<div class="controls-bar">'
+        '<div class="seg-group" role="group" aria-label="Choose Mauna Loa series">'
+        '<button type="button" class="seg-btn" id="btn-emp-real" data-emp-series="real_empirical" aria-pressed="true">'
+        f'Real Mauna Loa CO<sub>2</sub> <span class="badge b-order">abstained &middot; +{real_best_saved:.0f}b</span></button>'
+        '<button type="button" class="seg-btn" id="btn-emp-twin" data-emp-series="seeded_twin" aria-pressed="false">'
+        f'Fit-to-Plant Seeded Twin <span class="badge b-exact">72/72 withheld &middot; +{twin_saved:.0f}b</span></button>'
+        "</div>"
+        '<a class="btn btn-sm" href="data/mauna_loa_showcase.json">Download empirical JSON</a>'
+        "</div>"
+        '<p class="sub" id="emp-series-meta" style="margin:-0.25rem 0 0.85rem;">'
+        f'Pinned target <code>{esc(real_target.get("id", "empirical-mauna-loa-co2-1959-1997"))}</code>@v{int(real_target.get("version", 1))} '
+        f'(digest <code title="{esc(real_digest)}">{esc(real_digest[:12])}</code>) &middot; '
+        f'SHA-256 frozen holdout <code title="{esc(real_freeze)}">{esc(real_freeze[:12])}</code>'
+        "</p>"
+        '<div class="scrubber-row">'
+        f'<div class="stage-pills" id="emp-stage-pills">{stage_pills}</div>'
+        '<label class="range-wrap" for="emp-stage-slider">'
+        f'<span>Stage <strong id="emp-stage-counter">{init_idx + 1}/{len(real_stages)}</strong></span>'
+        f'<input id="emp-stage-slider" type="range" min="0" max="{len(real_stages) - 1}" value="{init_idx}" step="1">'
+        "</label>"
+        "</div>"
+        '<div class="kpis" style="margin-top:0;margin-bottom:1rem;">'
+        '<div class="kpi"><div class="kpi-label">Blind Seed Search</div>'
+        '<div class="kpi-val" id="emp-verdict">Abstained</div>'
+        '<div class="kpi-sub" id="emp-verdict-sub">0 hits in 2<sup>32</sup> R seeds &middot; <code>partial</code></div></div>'
+        '<div class="kpi"><div class="kpi-label">Normalized MSE</div>'
+        f'<div class="kpi-val" id="emp-nmse">{float(init_stage["normalized_mse"]):.5f}</div>'
+        f'<div class="kpi-sub" id="emp-rmse">RMSE {float(init_stage["rmse"]):.3f} ppm</div></div>'
+        '<div class="kpi"><div class="kpi-label">Two-Part MDL vs. Baseline</div>'
+        f'<div class="kpi-val" id="emp-mdl">{float(init_stage["two_part_mdl_bits"]):.0f} / {float(init_stage["baseline_bits"]):.0f} b</div>'
+        f'<div class="kpi-sub" id="emp-saved"><span class="{saved_cls}">{init_saved:+.0f} bits saved</span> '
+        f'(prog {float(init_stage["program_bits"]):.0f}b + res {float(init_stage["residual_bits"]):.0f}b '
+        f'{esc(init_stage.get("residual_family", ""))})</div></div>'
+        '<div class="kpi"><div class="kpi-label">Frozen Holdout (1992&ndash;1997)</div>'
+        f'<div class="kpi-val" id="emp-holdout">{int(init_stage["exact_withheld"])}/{n_held}</div>'
+        '<div class="kpi-sub" id="emp-holdout-sub">Unseen 6-year suffix exact-to-0.01ppm</div></div>'
+        "</div>"
+        '<div class="chart-legend">'
+        '<span class="legend-item"><span class="legend-dot" style="background:var(--fg)"></span>Observed monthly CO<sub>2</sub> (ppm)</span>'
+        '<span class="legend-item"><span class="legend-swatch" style="background:var(--acc)"></span>Blind stage DGP fit</span>'
+        '<span class="legend-item"><span class="legend-band"></span>Withheld 1992&ndash;1997 (months 396&ndash;467)</span>'
+        "</div>"
+        f'<div class="svg-box" id="emp-series-wrap">{series_svg}</div>'
+        '<h3 style="margin-top:0.85rem;">Synced Residuals (Observed &minus; Fitted, ppm)</h3>'
+        f'<div class="svg-box" id="emp-residuals-wrap">{resid_svg}</div>'
+        '<div style="margin-top:1rem;">'
+        '<div class="code-head">'
+        f'<span class="sub">Stage program (<code id="emp-stage-name">{esc(init_stage["stage"])}</code> &middot; <code>seed42-program/1</code>)</span>'
+        '<button type="button" class="btn btn-sm" data-copy-target="emp-program-code">Copy program</button>'
+        "</div>"
+        f'<pre><code id="emp-program-code">{esc(init_stage["program_source"])}</code></pre>'
+        "</div>"
+        "</div>"
+        '<div class="grid-2">'
+        '<div class="chart-card">'
+        "<h3>Quantized Residual Bits L(D|M)</h3>"
+        "<p>Real Mauna Loa compresses from 5,931b down to the &Theta;(n) atmospheric floor (4,065b); the seeded twin collapses from 3,548b to 1 bit.</p>"
+        f"{res_leg}{res_svg}"
+        "</div>"
+        '<div class="chart-card">'
+        "<h3>Two-Part MDL: L(M) + L(D|M) vs. Baseline (6,136b)</h3>"
+        "<p>Both curves compress strongly below the literal baseline from physical structure alone; only the seeded twin drops off the O(1) cliff to 945b.</p>"
+        f"{mdl_leg}{mdl_svg}"
+        "</div>"
+        "</div>"
+        '<div class="panel" style="margin-top:1rem;">'
+        "<h3>Exhaustive 2<sup>32</sup> R Seed Sweep on Real Mauna Loa Residuals</h3>"
+        '<p class="sub" style="margin-top:0;"><code>tools/rseed_scan</code> swept all 4,294,967,296 R starting states '
+        "(both <code>rnorm</code> and <code>runif</code>) on the first 30 residuals of the blind quad+2-harmonic fit: "
+        "<strong>0 hits</strong>. Survival matches random permutation theory 2 &middot; 2<sup>32</sup> / <em>m</em>! down to zero at <em>m</em> = 14.</p>"
+        '<div class="wrap"><table><thead><tr>'
+        '<th class="num">Prefix length m</th><th class="num">Observed R seeds surviving (rnorm)</th>'
+        '<th class="num">Expected 2 &middot; 2<sup>32</sup> / m!</th>'
+        f"</tr></thead><tbody>{surv_rows}</tbody></table></div>"
+        "</div>"
         "</section>"
     )
 
@@ -3258,6 +3446,183 @@ CLIENT_JS = r"""
 
     renderCert(true, false);
   }
+
+  // 6. Empirical Mauna Loa CO2 vs. Fit-to-Plant Seeded Twin interactive controls
+  var empEl = document.getElementById("empirical-data");
+  if (empEl) {
+    var empirical = JSON.parse(empEl.textContent || "{}");
+    var eKey = "real_empirical";
+    var eStage = empirical[eKey].stages.length - 1;
+    var btnEmpReal = document.getElementById("btn-emp-real");
+    var btnEmpTwin = document.getElementById("btn-emp-twin");
+    var ePills = document.getElementById("emp-stage-pills");
+    var eSlider = document.getElementById("emp-stage-slider");
+    var eCounter = document.getElementById("emp-stage-counter");
+    var eSeriesWrap = document.getElementById("emp-series-wrap");
+    var eResidWrap = document.getElementById("emp-residuals-wrap");
+
+    function renderEmpSeries(series, stage) {
+      var indices = series.indices, obs = series.target_values, pred = stage.predicted_values;
+      var wStart = series.withheld_start;
+      var W = 760, H = 248, pL = 52, pR = 18, pT = 18, pB = 34;
+      var pw = W - pL - pR, ph = H - pT - pB;
+      var minX = indices[0], maxX = indices[indices.length - 1];
+      var minY = Infinity, maxY = -Infinity;
+      for (var i = 0; i < obs.length; i++) {
+        minY = Math.min(minY, obs[i], pred[i]);
+        maxY = Math.max(maxY, obs[i], pred[i]);
+      }
+      var pad = Math.max((maxY - minY) * 0.08, 0.5);
+      minY -= pad; maxY += pad;
+      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
+      var sy = function (y) { return pT + (1 - (y - minY) / (maxY - minY)) * ph; };
+      var wx = sx(wStart - 0.5);
+      var svg = el("svg", { id: "emp-series-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Empirical Mauna Loa observed versus fitted series" });
+      svg.appendChild(el("rect", { x: wx.toFixed(1), y: pT, width: Math.max(0, W - pR - wx).toFixed(1), height: ph, fill: "var(--withheld-bg)" }));
+      svg.appendChild(el("line", { x1: wx.toFixed(1), y1: pT, x2: wx.toFixed(1), y2: pT + ph, stroke: "var(--info)", "stroke-width": 1.4, "stroke-dasharray": "5,4" }));
+      svg.appendChild(el("text", { x: (wx + 6).toFixed(1), y: pT + 13, fill: "var(--info)", "font-size": "10.5", "font-weight": "600" }, "Withheld (" + wStart + "–" + maxX + ")"));
+      for (var g = 0; g < 5; g++) {
+        var v = minY + (maxY - minY) * (g / 4), yy = sy(v);
+        svg.appendChild(el("line", { x1: pL, y1: yy.toFixed(1), x2: W - pR, y2: yy.toFixed(1), stroke: "var(--line)", "stroke-width": 1 }));
+        svg.appendChild(el("text", { x: pL - 8, y: (yy + 4).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10.5" }, v.toFixed(1)));
+      }
+      [0, Math.floor(maxX / 4), Math.floor(maxX / 2), wStart, maxX].forEach(function (xv) {
+        svg.appendChild(el("text", { x: sx(xv).toFixed(1), y: H - 12, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10.5" }, String(xv)));
+      });
+      var obsPts = [], predPts = [];
+      for (var j = 0; j < indices.length; j++) {
+        obsPts.push(sx(indices[j]).toFixed(1) + "," + sy(obs[j]).toFixed(1));
+        predPts.push(sx(indices[j]).toFixed(1) + "," + sy(pred[j]).toFixed(1));
+      }
+      svg.appendChild(el("polyline", { fill: "none", stroke: "var(--mut)", "stroke-opacity": 0.45, "stroke-width": 1.2, points: obsPts.join(" ") }));
+      svg.appendChild(el("polyline", { fill: "none", stroke: "var(--acc)", "stroke-width": 2.2, points: predPts.join(" ") }));
+      for (var k = 0; k < indices.length; k++) {
+        var c = el("circle", { cx: sx(indices[k]).toFixed(1), cy: sy(obs[k]).toFixed(1), r: 1.6, fill: "var(--fg)", "fill-opacity": 0.72 });
+        c.appendChild(el("title", null, "t=" + indices[k] + ": obs " + obs[k].toFixed(2) + ", fit " + pred[k].toFixed(2) + ", res " + (obs[k] - pred[k]).toFixed(2)));
+        svg.appendChild(c);
+      }
+      eSeriesWrap.innerHTML = "";
+      eSeriesWrap.appendChild(svg);
+    }
+
+    function renderEmpResiduals(series, stage) {
+      var indices = series.indices, res = stage.residuals, wStart = series.withheld_start;
+      var W = 760, H = 126, pL = 52, pR = 18, pT = 14, pB = 26;
+      var pw = W - pL - pR, ph = H - pT - pB;
+      var minX = indices[0], maxX = indices[indices.length - 1];
+      var maxAbs = 0;
+      for (var i = 0; i < res.length; i++) maxAbs = Math.max(maxAbs, Math.abs(res[i]));
+      var lim = Math.max(maxAbs * 1.15, 0.5);
+      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
+      var sy = function (r) { return pT + (1 - (r + lim) / (2 * lim)) * ph; };
+      var wx = sx(wStart - 0.5), y0 = sy(0);
+      var svg = el("svg", { id: "emp-residuals-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Empirical Mauna Loa residuals" });
+      svg.appendChild(el("rect", { x: wx.toFixed(1), y: pT, width: Math.max(0, W - pR - wx).toFixed(1), height: ph, fill: "var(--withheld-bg)" }));
+      svg.appendChild(el("line", { x1: wx.toFixed(1), y1: pT, x2: wx.toFixed(1), y2: pT + ph, stroke: "var(--info)", "stroke-width": 1.2, "stroke-dasharray": "5,4" }));
+      svg.appendChild(el("line", { x1: pL, y1: y0.toFixed(1), x2: W - pR, y2: y0.toFixed(1), stroke: "var(--line-strong)", "stroke-width": 1.2 }));
+      [-lim, 0, lim].forEach(function (v) {
+        svg.appendChild(el("text", { x: pL - 8, y: (sy(v) + 3.5).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10" }, (v >= 0 ? "+" : "") + v.toFixed(2)));
+      });
+      for (var k = 0; k < indices.length; k++) {
+        var r = res[k], xx = sx(indices[k]), yy = sy(r), zero = Math.abs(r) < 1e-9;
+        var col = zero ? "var(--acc)" : "var(--series-1)";
+        if (!zero) {
+          svg.appendChild(el("line", { x1: xx.toFixed(1), y1: y0.toFixed(1), x2: xx.toFixed(1), y2: yy.toFixed(1), stroke: col, "stroke-width": 0.9, "stroke-opacity": 0.72 }));
+        }
+        var d = el("circle", { cx: xx.toFixed(1), cy: yy.toFixed(1), r: 1.4, fill: col });
+        d.appendChild(el("title", null, "t=" + indices[k] + ": residual " + (r >= 0 ? "+" : "") + r.toFixed(2)));
+        svg.appendChild(d);
+      }
+      [0, Math.floor(maxX / 4), Math.floor(maxX / 2), wStart, maxX].forEach(function (xv) {
+        svg.appendChild(el("text", { x: sx(xv).toFixed(1), y: H - 8, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10" }, String(xv)));
+      });
+      eResidWrap.innerHTML = "";
+      eResidWrap.appendChild(svg);
+    }
+
+    function updateEmpirical() {
+      var series = empirical[eKey];
+      var stages = series.stages;
+      if (eStage >= stages.length) eStage = stages.length - 1;
+      var st = stages[eStage];
+      var nHeld = series.indices.length - series.withheld_start;
+
+      btnEmpReal.setAttribute("aria-pressed", eKey === "real_empirical" ? "true" : "false");
+      btnEmpTwin.setAttribute("aria-pressed", eKey === "seeded_twin" ? "true" : "false");
+
+      ePills.innerHTML = "";
+      stages.forEach(function (item, idx) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "stage-pill";
+        b.setAttribute("data-emp-stage", String(idx));
+        b.setAttribute("aria-pressed", idx === eStage ? "true" : "false");
+        b.textContent = item.label;
+        ePills.appendChild(b);
+      });
+      eSlider.max = String(stages.length - 1);
+      eSlider.value = String(eStage);
+      eCounter.textContent = (eStage + 1) + "/" + stages.length;
+
+      var claimed = series.blind_solver_claimed_seeded && st.stage === "recovered_seeded_noise";
+      document.getElementById("emp-verdict").textContent = claimed
+        ? "Seed " + series.blind_solver_seed
+        : (series.blind_solver_claimed_seeded ? "Structural" : "Abstained");
+      document.getElementById("emp-verdict-sub").innerHTML = claimed
+        ? "<code>" + series.blind_solver_stream + "</code> &middot; <code>exact</code>"
+        : (series.blind_solver_claimed_seeded
+            ? "Advance to stage 6 for seed recovery &middot; <code>" + st.replay_kind + "</code>"
+            : "0 hits in 2<sup>32</sup> R seeds &middot; <code>" + st.replay_kind + "</code>");
+      document.getElementById("emp-nmse").textContent = Number(st.normalized_mse).toFixed(5);
+      document.getElementById("emp-rmse").textContent = "RMSE " + Number(st.rmse).toFixed(3) + " ppm";
+      document.getElementById("emp-mdl").textContent =
+        Math.round(st.two_part_mdl_bits) + " / " + Math.round(st.baseline_bits) + " b";
+      var saved = Number(st.two_part_bits_saved);
+      var sCls = saved > 0 ? "strong" : "mismatch";
+      document.getElementById("emp-saved").innerHTML =
+        '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
+        "(prog " + Math.round(st.program_bits) + "b + res " + Math.round(st.residual_bits) + "b " + st.residual_family + ")";
+      document.getElementById("emp-holdout").textContent = st.exact_withheld + "/" + nHeld;
+      document.getElementById("emp-holdout-sub").textContent =
+        st.exact_withheld === nHeld ? "Exact recovery on unseen 6-year suffix" : "Unseen 6-year suffix exact-to-0.01ppm";
+      document.getElementById("emp-stage-name").textContent = st.stage;
+      document.getElementById("emp-program-code").textContent = st.program_source;
+
+      var metaEl = document.getElementById("emp-series-meta");
+      if (metaEl && series.target) {
+        var td = series.target.digest || "";
+        var fd = (series.holdout && series.holdout.freeze_digest) ? series.holdout.freeze_digest : "";
+        metaEl.innerHTML =
+          "Pinned target <code>" + series.target.id + "</code>@v" + series.target.version +
+          ' (digest <code title="' + td + '">' + td.slice(0, 12) + "</code>) &middot; " +
+          'SHA-256 frozen holdout <code title="' + fd + '">' + fd.slice(0, 12) + "</code>";
+      }
+
+      renderEmpSeries(series, st);
+      renderEmpResiduals(series, st);
+    }
+
+    btnEmpReal.addEventListener("click", function () {
+      eKey = "real_empirical";
+      eStage = empirical[eKey].stages.length - 1;
+      updateEmpirical();
+    });
+    btnEmpTwin.addEventListener("click", function () {
+      eKey = "seeded_twin";
+      eStage = empirical[eKey].stages.length - 1;
+      updateEmpirical();
+    });
+    ePills.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-emp-stage]");
+      if (!btn) return;
+      eStage = Number(btn.getAttribute("data-emp-stage"));
+      updateEmpirical();
+    });
+    eSlider.addEventListener("input", function () {
+      eStage = Number(eSlider.value);
+      updateEmpirical();
+    });
+  }
 })();
 </script>
 """
@@ -3268,19 +3633,20 @@ def build_llms_txt(
     cert_rows: Sequence[CertRow],
     has_summary: bool,
     has_showcase: bool,
+    has_empirical: bool = False,
 ) -> str:
     lines = [
         "# seed42",
         "",
         "> Machine-verifiable replay of seeded random-number streams against SHA-256-pinned targets,",
-        "> with safe interpreted vector programs (seed42-program/1), canonical MDL scoring, and",
-        "> Fit-to-Plant synthetic benchmarks. Every dataset published here is synthetic; no real papers are named.",
+        "> with safe interpreted vector programs (seed42-program/1), two-part quantized residual MDL,",
+        "> Fit-to-Plant synthetic benchmarks, and a public Mauna Loa CO2 empirical control (no papers named).",
         "",
         "## Agent Protocol & Entry Points",
         "- [join.txt](join.txt): Full contributor protocol, schemas, verification rules, and disclosure policy.",
-        "- [index.html](index.html): Interactive Fit-to-Plant dashboard, live Proof Inspector, and paired benchmark.",
+        "- [index.html](index.html): Interactive Fit-to-Plant dashboard, Mauna Loa empirical control, Proof Inspector, and paired benchmark.",
         "",
-        "## Public Synthetic Data Assets",
+        "## Public Data Assets",
     ]
     if has_summary:
         lines.append("- [data/summary.json](data/summary.json): Fit-to-Plant results by family for program and affine searches (seed42-benchmark-summary/1).")
@@ -3288,6 +3654,11 @@ def build_llms_txt(
         lines.append(
             "- [data/fit_to_plant_showcase.json](data/fit_to_plant_showcase.json): "
             "Stage-by-stage observed, fitted, residual, and holdout series for unresolved seasonal source vs noisy seeded plant."
+        )
+    if has_empirical:
+        lines.append(
+            "- [data/mauna_loa_showcase.json](data/mauna_loa_showcase.json): "
+            "Blind DGP and seed-search comparison on real Mauna Loa CO2 (1959-1997, R datasets::co2) vs its Fit-to-Plant seeded twin."
         )
     lines.append("")
     lines.append("### Pinned Synthetic Targets (seed42-target/1)")
@@ -3382,11 +3753,23 @@ def export_site_assets(
     if has_showcase:
         shutil.copyfile(SHOWCASE_PATH, data_dir / "fit_to_plant_showcase.json")
 
+    has_empirical = EMPIRICAL_SHOWCASE_PATH.is_file()
+    if has_empirical:
+        shutil.copyfile(EMPIRICAL_SHOWCASE_PATH, data_dir / "mauna_loa_showcase.json")
+    if EMPIRICAL_TARGET_PATH.is_file():
+        shutil.copyfile(EMPIRICAL_TARGET_PATH, data_dir / "targets" / EMPIRICAL_TARGET_PATH.name)
+
     if OG_CARD_SRC.is_file():
         shutil.copyfile(OG_CARD_SRC, site / "og-card.png")
 
     (site / "llms.txt").write_text(
-        build_llms_txt(targets, cert_rows, has_summary=has_summary, has_showcase=has_showcase),
+        build_llms_txt(
+            targets,
+            cert_rows,
+            has_summary=has_summary,
+            has_showcase=has_showcase,
+            has_empirical=has_empirical,
+        ),
         encoding="utf-8",
     )
     return has_summary, has_showcase
@@ -3399,6 +3782,7 @@ def build_html(
     bench: BenchmarkData | None,
     showcase: Mapping[str, Any] | None,
     *,
+    empirical: Mapping[str, Any] | None = None,
     has_summary: bool,
     has_showcase: bool,
 ) -> str:
@@ -3448,6 +3832,11 @@ def build_html(
     showcase_json_tag = (
         f'<script id="showcase-data" type="application/json">{safe_json_for_script(showcase)}</script>'
         if showcase is not None
+        else ""
+    )
+    empirical_json_tag = (
+        f'<script id="empirical-data" type="application/json">{safe_json_for_script(empirical)}</script>'
+        if empirical is not None
         else ""
     )
     certs_json_tag = (
@@ -3513,6 +3902,7 @@ def build_html(
     <a class="brand" href="#top"><span class="brand-mark">42</span>seed42</a>
     <nav class="nav" aria-label="Primary">
       <a href="#showcase">Fit-to-Plant</a>
+      <a href="#empirical">Mauna Loa DGP</a>
       <a href="#origins">Origins</a>
       <a href="#inspector">Proof Inspector</a>
       <a href="#benchmark">Benchmark</a>
@@ -3527,7 +3917,7 @@ def build_html(
 
 <main id="top">
   <section class="hero">
-    <span class="eyebrow">Public synthetic benchmark &middot; no real papers named</span>
+    <span class="eyebrow">Synthetic benchmarks + Mauna Loa CO<sub>2</sub> empirical control &middot; no papers named</span>
     <h1>seed42 &mdash; too reproducible</h1>
     <p class="lead">
       Find and verify the shortest data-generating program that reproduces a pinned numerical
@@ -3562,6 +3952,7 @@ def build_html(
   </section>
 
   {render_showcase_section(showcase, bench)}
+  {render_empirical_section(empirical)}
   {render_origins_section()}
   {render_inspector_section(cert_rows, targets)}
   {render_benchmark_section(bench)}
@@ -3574,6 +3965,7 @@ def build_html(
 </footer>
 
 {showcase_json_tag}
+{empirical_json_tag}
 {certs_json_tag}
 {CLIENT_JS}
 </body>
@@ -3590,6 +3982,7 @@ def main() -> int:
     witness_rows = evaluate_witnesses()
     bench = parse_benchmark_summary(BENCHMARK_SUMMARY_PATH)
     showcase = load_showcase_data(SHOWCASE_PATH)
+    empirical = load_empirical_data(EMPIRICAL_SHOWCASE_PATH)
 
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
 
@@ -3599,6 +3992,7 @@ def main() -> int:
         witness_rows,
         bench,
         showcase,
+        empirical=empirical,
         has_summary=has_summary,
         has_showcase=has_showcase,
     )

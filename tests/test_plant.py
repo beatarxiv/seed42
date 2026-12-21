@@ -600,3 +600,32 @@ def test_generated_synthetic_benchmark_artifacts_are_valid() -> None:
     # Freshly generated showcase matches saved artifact deterministically
     fresh = build_fit_to_plant_showcase()
     assert fresh == showcase
+
+
+def test_empirical_mauna_loa_blind_search_abstains_while_recovering_seeded_twin() -> None:
+    from seed42.benchmark import EMPIRICAL_SHOWCASE_SCHEMA, build_empirical_mauna_loa_showcase
+
+    saved = json.loads(Path("benchmarks/empirical/mauna_loa_showcase.json").read_text(encoding="utf-8"))
+    fresh = build_empirical_mauna_loa_showcase()
+    assert fresh == saved
+    assert saved["schema"] == EMPIRICAL_SHOWCASE_SCHEMA
+
+    real = saved["real_empirical"]
+    twin = saved["seeded_twin"]
+    # Blind solver abstains on real Mauna Loa CO2 while natural structure saves >1,000 bits.
+    assert real["blind_solver_claimed_seeded"] is False
+    assert real["holdout"]["overall"]["exact"] == 0
+    assert real["holdout"]["overall"]["total"] == 72
+    assert max(s["two_part_bits_saved"] for s in real["stages"]) > 1000.0
+    assert real["stages"][-1]["residual_bits"] > 3000.0
+
+    # Exact same blind solver recovers hidden seed 271 on the planted twin + 72/72 frozen holdout.
+    assert twin["blind_solver_claimed_seeded"] is True
+    assert twin["blind_solver_stream"] == "r_mt:rnorm"
+    assert twin["blind_solver_seed"] == 271
+    assert twin["holdout"]["overall"]["exact"] == 72
+    assert twin["holdout"]["overall"]["total"] == 72
+    final_twin = twin["stages"][-1]
+    assert final_twin["residual_family"] == "exact"
+    assert final_twin["residual_bits"] == 1.0
+    assert final_twin["two_part_bits_saved"] > 5000.0
