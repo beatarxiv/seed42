@@ -35,6 +35,7 @@ PUBLIC_SCAN_PATHS: tuple[str, ...] = (
     "certificates",
     "witnesses",
     "benchmarks",
+    "challenges",
     "tests",
     ".github",
     "pyproject.toml",

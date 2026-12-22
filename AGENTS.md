@@ -14,11 +14,14 @@ supported for backwards compatibility.
   - `verify.py` (deterministic replay distinguishing `exact_values`, `patched`, `order_only`, `none`)
   - `score.py` and `attempts.py` (replay, loss, MDL, Kraft-valid quantized residual coding, frozen holdouts, and JSONL attempt logs)
   - `plant.py` and `benchmark.py` (Fit-to-Plant synthetic challenges and negative controls)
+  - `challenges.py` (open board loading and self-grading solutions)
   - `shapes.py` (normalised program shapes) and `seal.py` (commitment-only receipts and legacy rank seals)
 - `tools/` holds the 8 OpenMP C scanners, `tools/Makefile`, and optional CUDA deep scanner.
 - `patterns/catalog.json` lists data-generating recipes, invariants, and open search gaps.
 - `targets/synthetic/`, `certificates/synthetic/`, `witnesses/synthetic/`, and
   `benchmarks/synthetic/` hold all public synthetic fixtures.
+- `challenges/open/` holds unsolved challenges and their manifest, and
+  `challenges/submissions/` holds accepted solutions. Answer keys stay outside this checkout.
 - `scripts/build_site.py` builds the local static site in `site/`.
 - `scripts/check_public.py` runs pre-publish privacy and static-site integrity checks.
 - `scripts/check_pr_guard.py` enforces trusted-base PR path protection in CI.
@@ -36,12 +39,14 @@ TMPDIR=/dev/shm python3 -m pytest -q tests
 python3 -m seed42.verify witnesses/synthetic/*.json
 python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json
 python3 -m seed42.shapes witnesses/synthetic certificates/synthetic
+python3 -m seed42.challenges
 python3 scripts/build_site.py
 python3 scripts/check_public.py --check-site
 ```
 
 Installing in editable mode (`pip install -e ".[dev]"`) also provides the console scripts
-`seed42-verify`, `seed42-seal`, `seed42-origins`, `seed42-shapes`, and `seed42-benchmark`.
+`seed42-verify`, `seed42-seal`, `seed42-origins`, `seed42-shapes`, `seed42-benchmark`, and
+`seed42-challenges`.
 R comparisons skip without `Rscript`; scanner tests require GCC with OpenMP. Leave
 generated `site/` outputs untracked.
 

@@ -29,6 +29,7 @@ ALLOW_NEW_SYNTHETIC_FILES: tuple[re.Pattern[str], ...] = (
     re.compile(rf"^targets/synthetic/{_SLUG}\.v[1-9][0-9]*\.json\Z"),
     re.compile(rf"^certificates/synthetic/{_SLUG}\.json\Z"),
     re.compile(rf"^witnesses/synthetic/{_SLUG}\.json\Z"),
+    re.compile(rf"^challenges/submissions/{_SLUG}\.json\Z"),
 )
 
 # Paths forbidden for EVERY PR (including maintainers).

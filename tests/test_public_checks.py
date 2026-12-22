@@ -361,6 +361,8 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     _git_run(repo, "checkout", "-b", "ok-synthetic", base_sha)
     (repo / "certificates" / "synthetic").mkdir(parents=True)
     (repo / "certificates" / "synthetic" / "new-synthetic-cert.json").write_text("{}\n", encoding="utf-8")
+    (repo / "challenges" / "submissions").mkdir(parents=True)
+    (repo / "challenges" / "submissions" / "open-1234-solver.json").write_text("{}\n", encoding="utf-8")
     _git_run(repo, "add", ".")
     _git_run(repo, "commit", "-m", "add synthetic cert")
     ok_sha = _git_run(repo, "rev-parse", "HEAD")
@@ -371,6 +373,8 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     _git_run(repo, "checkout", "-b", "bad-outside", base_sha)
     (repo / "scripts" / "check_public.py").write_text("# weakened\n", encoding="utf-8")
     (repo / "targets" / "synthetic" / "existing-case.v1.json").write_text('{"tampered": true}\n', encoding="utf-8")
+    (repo / "challenges" / "open").mkdir(parents=True)
+    (repo / "challenges" / "open" / "manifest.json").write_text("{}\n", encoding="utf-8")
     _git_run(repo, "add", ".")
     _git_run(repo, "commit", "-m", "tamper")
     bad_sha = _git_run(repo, "rev-parse", "HEAD")
@@ -379,6 +383,7 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     kinds = {(v.path, v.kind) for v in bad_report.violations}
     assert ("scripts/check_public.py", ViolationKind.PROTECTED_PATH) in kinds
     assert ("targets/synthetic/existing-case.v1.json", ViolationKind.IMMUTABLE_RECORD) in kinds
+    assert ("challenges/open/manifest.json", ViolationKind.OUTSIDE_ALLOWLIST) in kinds
 
     # 3. Committing under witnesses/sealed/ is rejected even for maintainers.
     _git_run(repo, "checkout", "-b", "bad-sealed", base_sha)

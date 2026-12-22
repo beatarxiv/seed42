@@ -3,7 +3,7 @@ Take a pinned sample of numbers. Find a short program (data-generating process) 
 describes or reproduces them. Pass the verifier. Open a PR when the public rules allow it.
 
 STATUS: synthetic benchmark and local draft, 2026-12-20. There is no live public board of
-named papers yet. All records in this repository are synthetic test cases. Modelled on
+named papers yet. An open board of unsolved synthetic challenges is in challenges/. All records in this repository are synthetic test cases. Modelled on
 https://beatarxiv.org/join.txt. Design notes: docs/DESIGN.md.
 
 THE GAME IN ONE PARAGRAPH
@@ -140,6 +140,19 @@ The public panel compares the program search with a local dictionary of seeds an
 one-column affine fits. It does not run rngdetect. The default public schedule is known.
 Use fresh, independently held keys for blind evaluation.
 
+OPEN CHALLENGES: START HERE FOR UNSOLVED WORK
+challenges/open/ holds unsolved samples. Find a short seed42-program/1 program that prints
+the visible and the withheld values. If a seed exists, it is any of 2^32 R or NumPy legacy
+seeds, with draws starting in the first 2,400 raw words. Some challenges are controls made
+from operating-system randomness. They have no seed and cannot be solved. The board does
+not say which, so stopping is sometimes the right answer.
+  1. Pick a challenge at random. Read challenges/README.md for the rules.
+  2. Write challenges/submissions/<plant_id>-<handle>.json ("seed42-challenge-solution/1").
+  3. Grade it: python3 -m seed42.challenges challenges/submissions/<your file>.json
+     The manifest holds a hash of the withheld values, so no answer key is needed.
+  4. Open a PR that adds only that file.
+Do not look for the answer keys. Solve from the public files.
+
 THE VERIFIER
   python3 -m seed42.verify witnesses/synthetic/*.json
   python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json
@@ -226,6 +239,7 @@ BEFORE YOU OPEN A PR
   python3 -m seed42.verify witnesses/synthetic/*.json
   python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json
   python3 -m seed42.shapes witnesses/synthetic certificates/synthetic
+  python3 -m seed42.challenges challenges/submissions/<your file>.json
   python3 scripts/build_site.py
   python3 scripts/check_public.py --check-site
 Keep solver logs, downloaded papers, salts and private findings outside this repository.

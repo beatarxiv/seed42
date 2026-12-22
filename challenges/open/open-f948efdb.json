@@ -1,0 +1,133 @@
+{
+  "schema": "seed42-plant-challenge/1",
+  "plant_id": "open-f948efdb",
+  "visible_target": {
+    "schema": "seed42-target/1",
+    "id": "open-f948efdb",
+    "version": 1,
+    "source": {
+      "kind": "synthetic",
+      "citation": "Unlabeled synthetic plant challenge",
+      "locator": "visible indices (36 of 48)"
+    },
+    "shape": [
+      36
+    ],
+    "selection": "visible slice of unlabeled plant challenge",
+    "precision": {
+      "kind": "fixed_decimals",
+      "decimals": 2
+    },
+    "rounding": "half_even",
+    "values": [
+      "86.58",
+      "81.63",
+      "98.75",
+      "50.64",
+      "44.07",
+      "68.12",
+      "30.91",
+      "44.81",
+      "36.26",
+      "138.16",
+      "35.78",
+      "47.93",
+      "56.50",
+      "80.58",
+      "42.00",
+      "46.08",
+      "26.80",
+      "56.83",
+      "55.16",
+      "62.45",
+      "34.69",
+      "32.55",
+      "70.26",
+      "30.22",
+      "56.76",
+      "54.12",
+      "87.07",
+      "22.71",
+      "39.21",
+      "101.87",
+      "52.92",
+      "67.70",
+      "35.61",
+      "54.67",
+      "39.33",
+      "50.33"
+    ],
+    "digest": "cca850558f5237ae29e1120d858cd252218083d567b20abe89f7ea6ba9defaac"
+  },
+  "total_shape": [
+    48
+  ],
+  "visible_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35
+  ],
+  "withheld_indices": [
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47
+  ],
+  "derived_indices": [],
+  "grammar_version": "seed42-program/1",
+  "budget_hint": {
+    "allowed_streams": [
+      "r_mt:rnorm",
+      "r_mt:runif",
+      "numpy_legacy:standard_normal",
+      "numpy_legacy:random_sample"
+    ],
+    "seed_range": [
+      0,
+      4294967295
+    ],
+    "max_skip_words": 2400
+  },
+  "challenge_digest": "93515c0a5dc0e3e57808a1258e0b8531fa2617ecbd82298944f6884266a4a7cd"
+}

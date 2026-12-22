@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Mapping, TypedDict
 
 from .certificate import CERTIFICATE_SCHEMA, parse_certificate
+from .plant import PLANT_KEY_SCHEMA, parse_plant_key
 from .target import TARGET_SCHEMA, parse_target
 from .witness import SCHEMA, SourceKind, WitnessError, parse_witness
 
@@ -61,6 +62,8 @@ def seal_commitment(full: Mapping[str, Any], salt: str) -> Commitment:
             parse_target(full)
         elif schema == CERTIFICATE_SCHEMA:
             parse_certificate(full)
+        elif schema == PLANT_KEY_SCHEMA:
+            parse_plant_key(full)
         elif schema == SCHEMA:
             if parse_witness(full).source_kind is SourceKind.SEALED:
                 raise CommitmentError("expected a full witness")

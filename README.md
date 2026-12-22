@@ -45,6 +45,16 @@ requires probabilities strictly inside (0, 1) and a nonnegative scalar standard
 deviation. [R's normal functions](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Normal.html)
 provide the reference for the native comparison tests.
 
+## Open challenges
+
+The [board](challenges/README.md) holds unsolved samples planted anywhere in the 2^32 seed
+space, mixed with controls that have no seed. Find a short program that prints the visible
+and withheld values. Published hashes let you grade your own answer.
+
+```sh
+python3 -m seed42.challenges my-solution.json
+```
+
 ## Fit-to-Plant
 
 Fit a deterministic model, discard its observed residuals and plant fresh seeded
@@ -148,6 +158,7 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `seed42/attempts.py` | Target-bound JSONL attempt logs (`seed42-attempts/1`) and best-loss / best-MDL frontiers |
 | `seed42/plant.py` | Fit-to-plant challenge generator (`PlantChallenge` / `PlantKey`) and negative controls |
 | `seed42/benchmark.py` | Multi-family synthetic benchmark suite and baseline solver harness |
+| `seed42/challenges.py` | Open board loader and self-grading solution checker (`seed42-challenge-solution/1`) |
 | `seed42/witness.py` | Legacy typed witness record (`seed42/1`) and validation |
 | `seed42/seal.py` | Commitment-only seals, legacy rank witnesses and reveal verification |
 | `seed42/origins.py` | Lists shifted R seeds that produce the same numbers at another stream position |
@@ -167,6 +178,7 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `certificates/synthetic/` | Synthetic target-bound certificates (`seed42-certificate/1`) |
 | `witnesses/synthetic/` | Legacy synthetic witness examples (`seed42/1`) |
 | `benchmarks/synthetic/` | Synthetic multi-family benchmark summary and attempt progress artifacts |
+| `challenges/` | Open unsolved challenges, their manifest and accepted solutions |
 | `scripts/build_site.py` | Builds the zero-dependency static site (`site/index.html`, `join.txt`, `llms.txt`, `404.html`, `.nojekyll`, `data/`) from public synthetic inputs |
 | `scripts/check_public.py` | Pre-publish privacy and static-site integrity check (`--check-site`) |
 | `pyproject.toml` | Stdlib-only PEP 621 package metadata and pytest configuration |

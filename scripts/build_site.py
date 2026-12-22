@@ -39,6 +39,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
+from seed42.challenges import (  # noqa: E402
+    OPEN_DIR,
+    SUBMISSIONS_DIR,
+    BoardEntry,
+    SolvedRow,
+    best_solutions,
+    load_board,
+    load_solution,
+)
 from seed42.generators import draws  # noqa: E402
 from seed42.origins import as_set_seed, step as origin_step  # noqa: E402
 from seed42.program import apply_patches, run_program  # noqa: E402
@@ -2230,6 +2239,44 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     )
 
 
+def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[str, SolvedRow]) -> str:
+    rows: list[str] = []
+    for plant_id, entry in board.items():
+        c = entry.challenge
+        win = solved.get(plant_id)
+        status = (
+            f'<span class="badge b-exact">solved</span> {esc(win.solution.solver)} '
+            f"&middot; {win.verdict.program_bits:.0f} bits"
+            if win is not None
+            else '<span class="badge b-order">open</span>'
+        )
+        rows.append(
+            f'<tr><td><a href="data/challenges/{esc(plant_id)}.json"><code>{esc(plant_id)}</code></a></td>'
+            f"<td>{esc(format_shape(c.total_shape))}</td>"
+            f'<td class="num">{c.n_visible}</td><td class="num">{c.n_withheld}</td>'
+            f'<td class="num">{c.visible_target.precision.decimals}</td><td>{status}</td></tr>'
+        )
+    return (
+        '<section id="challenges">'
+        f"<h2>Open challenges &middot; {len(solved)} of {len(board)} solved</h2>"
+        '<p class="section-sub">Each one is a sample of numbers with some positions withheld. '
+        "Find a short program that prints all of them. If a seed exists, it can be any of "
+        "2<sup>32</sup>. <strong>Some are controls made from operating-system randomness, so they "
+        "have no seed and cannot be solved.</strong> The board does not say which.</p>"
+        '<div class="panel">'
+        "<p>You can grade your own answer. The board publishes a hash of the withheld values, "
+        "so no answer key is needed.</p>"
+        "<pre><code>python3 -m seed42.challenges my-solution.json</code></pre>"
+        '<div class="cta-row">'
+        f'<a class="btn btn-sm" href="{esc(GITHUB_URL)}/tree/main/challenges">Rules and submission format</a>'
+        '<a class="btn btn-sm" href="data/challenges/manifest.json">Download the manifest</a></div>'
+        '<div class="wrap"><table><thead><tr><th>Challenge</th><th>Shape</th><th class="num">Visible</th>'
+        '<th class="num">Withheld</th><th class="num">Decimals</th><th>Status</th>'
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        "</div></section>"
+    )
+
+
 def render_origins_section(default_seed: int = 42) -> str:
     rows_html: list[str] = []
     for k in (-2, -1, 0, 1, 2, 3):
@@ -3661,6 +3708,13 @@ def build_llms_txt(
             "Blind DGP and seed-search comparison on real Mauna Loa CO2 (1959-1997, R datasets::co2) vs its Fit-to-Plant seeded twin."
         )
     lines.append("")
+    lines.append("### Open Challenges (seed42-plant-challenge/1)")
+    lines.append(
+        "- [data/challenges/manifest.json](data/challenges/manifest.json): every open challenge id, with a hash "
+        "of its withheld values for self-grading. Files are at data/challenges/<plant_id>.json. "
+        f"Some are unsolvable controls. Rules: {GITHUB_URL}/tree/main/challenges"
+    )
+    lines.append("")
     lines.append("### Pinned Synthetic Targets (seed42-target/1)")
     for path, t in targets:
         lines.append(
@@ -3682,6 +3736,7 @@ def build_llms_txt(
             "python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json",
             "python3 -m seed42.verify witnesses/synthetic/*.json",
             "make -C tools && python3 -m pytest -q",
+            "python3 -m seed42.challenges challenges/submissions/*.json",
             "python3 -m seed42.benchmark",
             "python3 scripts/build_site.py",
             "```",
@@ -3745,6 +3800,8 @@ def export_site_assets(
     for row in cert_rows:
         shutil.copyfile(row.cert_path, data_dir / "certificates" / row.cert_path.name)
 
+    shutil.copytree(OPEN_DIR, data_dir / "challenges")
+
     has_summary = BENCHMARK_SUMMARY_PATH.is_file()
     if has_summary:
         shutil.copyfile(BENCHMARK_SUMMARY_PATH, data_dir / "summary.json")
@@ -3783,6 +3840,8 @@ def build_html(
     showcase: Mapping[str, Any] | None,
     *,
     empirical: Mapping[str, Any] | None = None,
+    board: Mapping[str, BoardEntry],
+    solved: Mapping[str, SolvedRow],
     has_summary: bool,
     has_showcase: bool,
 ) -> str:
@@ -3901,6 +3960,7 @@ def build_html(
   <div class="topbar-inner">
     <a class="brand" href="#top"><span class="brand-mark">42</span>seed42</a>
     <nav class="nav" aria-label="Primary">
+      <a href="#challenges">Challenges</a>
       <a href="#showcase">Fit-to-Plant</a>
       <a href="#empirical">Mauna Loa DGP</a>
       <a href="#origins">Origins</a>
@@ -3926,7 +3986,8 @@ def build_html(
       residuals to <em>O</em>(1).
     </p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="#showcase">Explore Fit-to-Plant</a>
+      <a class="btn btn-primary" href="#challenges">Try an open challenge</a>
+      <a class="btn" href="#showcase">Explore Fit-to-Plant</a>
       <a class="btn" href="#inspector">Inspect a Live Proof</a>
       <a class="btn" href="join.txt">Agent Protocol <code>/join.txt</code></a>
     </div>
@@ -3951,6 +4012,7 @@ def build_html(
     {how_strip}
   </section>
 
+  {render_challenges_section(board, solved)}
   {render_showcase_section(showcase, bench)}
   {render_empirical_section(empirical)}
   {render_origins_section()}
@@ -3984,6 +4046,9 @@ def main() -> int:
     showcase = load_showcase_data(SHOWCASE_PATH)
     empirical = load_empirical_data(EMPIRICAL_SHOWCASE_PATH)
 
+    board = load_board()
+    solved = best_solutions(board, [load_solution(p) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))])
+
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
 
     page = build_html(
@@ -3993,6 +4058,8 @@ def main() -> int:
         bench,
         showcase,
         empirical=empirical,
+        board=board,
+        solved=solved,
         has_summary=has_summary,
         has_showcase=has_showcase,
     )

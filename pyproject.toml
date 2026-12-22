@@ -48,6 +48,7 @@ seed42-seal = "seed42.seal:main"
 seed42-origins = "seed42.origins:main"
 seed42-shapes = "seed42.shapes:main"
 seed42-benchmark = "seed42.benchmark:main"
+seed42-challenges = "seed42.challenges:main"
 
 [tool.setuptools.packages.find]
 include = ["seed42*"]

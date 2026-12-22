@@ -86,6 +86,11 @@ jobs:
       - name: Tally normalised shapes across synthetic witnesses and certificates
         run: python3 -m seed42.shapes witnesses/synthetic certificates/synthetic
 
+      - name: Check the open board and grade submitted solutions
+        run: |
+          shopt -s nullglob
+          python3 -m seed42.challenges challenges/submissions/*.json
+
       - name: Validate synthetic benchmark artifacts
         run: |
           python3 - <<'PY'

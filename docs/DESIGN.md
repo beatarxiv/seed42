@@ -234,6 +234,21 @@ answers, and limit feedback on reused holdouts. Four controls per family cannot
 establish a population error rate. Compare [Wilson and Collins on model recovery](https://experts.azregents.edu/en/publications/ten-simple-rules-for-the-computational-modeling-of-behavioral-dat/)
 and [Blum and Hardt on reusable leaderboards](https://proceedings.mlr.press/v37/blum15.html).
 
+### Open board
+
+[challenges.py](../seed42/challenges.py) grades solutions to `challenges/open/` from
+public data. The manifest holds a digest of the withheld printed values, bound to the
+challenge digest, and a salted commitment to the private key. A solver can therefore
+confirm an answer offline, and the maintainer cannot change an answer or a control later.
+The digest does act as an unlimited oracle for guesses. A solution still needs a program
+shorter than the packed values, so guessing the withheld digits gains nothing.
+
+Controls use the same templates as seeded challenges, with OS-random draws in place of the
+stream. They are assigned at random, so a repeated or unique shape gives nothing away.
+Every challenge carries one shared search hint because a narrower hint would reveal
+its family. The shape, scale and marginal distribution can still suggest a recipe. An
+unsolved challenge is not evidence of a control.
+
 ## Commitments and linkability
 
 A legacy rank seal removes the citation and magnitudes while retaining a stream,
@@ -290,6 +305,11 @@ Keep private material out of issues, branches, logs and pull requests.
   [Taloni et al. (2023)](https://jamanetwork.com/journals/jamaophthalmology/fullarticle/2811505)
   demonstrate model-generated data in a research setting. [ERROR](https://error.reviews/)
   is a precedent for organized human review and error reporting.
+* **Published answer hashes.** Bricman's [Hashmarks](https://arxiv.org/abs/2312.00645)
+  publishes benchmark questions with cryptographically hashed reference answers. The open
+  board applies that idea to withheld digits. A brief search in December 2026 found no
+  earlier board that combines it with seeded data-generating programs and concealed
+  controls. That search does not establish novelty.
 * **Orders and generator recovery.** [Bandt and Pompe](https://pubmed.ncbi.nlm.nih.gov/12005759/)
   use ordinal patterns in time series. [untwister](https://github.com/bishopfox/untwister)
   precedes this work on seed search. [randcrack](https://github.com/tna0y/Python-random-module-cracker),
