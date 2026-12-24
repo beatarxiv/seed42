@@ -132,7 +132,9 @@ Seed42 reports two distinct margins.
   $\sum_{k \in \mathbb{Z}^n} 2^{-L(k)} \le 1$, coarse rounding stays nonnegative,
   and outliers remain finite. Under an $O(1)$-parameter natural DGP, genuine
   noise leaves an incompressible $\Theta(n)$ residual floor
-  $\approx \sum_i H_\Delta(p_i \mid x_i)$; under a deterministic seeded PRNG DGP,
+  $\approx \sum_i H_\Delta(p_i \mid x_i)$. A fitted model's residual code only bounds
+  that floor from above. For example, the quadratic and two-harmonic fit to Mauna Loa
+  leaves autocorrelated residuals, so its 4,065 bits are not a floor. Under a deterministic seeded PRNG DGP,
   paying $O(1)$ bits for the seed collapses $L(D \mid M)$ to $1$ bit.
 
 The `MATCH` and `STRONG` cutoffs remain 10 and 30 bits. These are operational labels.

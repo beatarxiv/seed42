@@ -305,6 +305,7 @@ h3 {
   max-width: 52rem;
   margin: 0 0 1.25rem;
 }
+.prose p { max-width: 46rem; margin: 0 0 0.9rem; }
 .section-sub {
   color: var(--mut);
   max-width: 54rem;
@@ -1953,7 +1954,7 @@ def render_showcase_section(
                 '<div class="grid-2">'
                 '<div class="chart-card">'
                 "<h3>Quantized Residual Bits L(D|M)</h3>"
-                "<p>Kraft-valid discrete residual entropy on the printed grid. Both series compress down toward the &Theta;(n) noise floor (~709&ndash;743b), while the seeded plant collapses to 1 bit.</p>"
+                "<p>Kraft-valid discrete residual entropy on the printed grid. Both series level off near 709&ndash;743 bits. Finding the seed then takes the plant down to 1 bit.</p>"
                 f"{res_leg}{res_svg}"
                 "</div>"
                 '<div class="chart-card">'
@@ -2087,6 +2088,13 @@ def render_showcase_section(
     )
 
 
+def lag1_correlation(xs: Sequence[float]) -> float:
+    """How strongly each value resembles the one before it (0 for independent noise)."""
+    mean = math.fsum(xs) / len(xs)
+    spread = math.fsum((x - mean) ** 2 for x in xs)
+    return math.fsum((a - mean) * (b - mean) for a, b in zip(xs, xs[1:])) / spread
+
+
 def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     if empirical is None:
         return ""
@@ -2100,6 +2108,7 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     n_vis = int(real.get("withheld_start", 396))
     n_held = n_total - n_vis
 
+    leftover_corr = lag1_correlation([float(v) for v in init_stage["residuals"][:n_vis]])
     real_best_saved = max(float(s["two_part_bits_saved"]) for s in real_stages)
     twin_final = twin["stages"][-1]
     twin_saved = float(twin_final["two_part_bits_saved"])
@@ -2156,9 +2165,11 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
         "(Keeling &amp; Whorf / NOAA monthly CO<sub>2</sub>, <code>R datasets::co2</code>, 468 months) without being told "
         "whether the series is natural or synthetic? Both series expose only 1959&ndash;1991 (months 0&ndash;395) and freeze "
         "1992&ndash;1997 (months 396&ndash;467, spanning the post-Pinatubo CO<sub>2</sub> dip) by SHA-256. "
-        "Natural structure compresses <strong>+1,283 bits</strong> below the literal baseline and plateaus at the &Theta;(<em>n</em>) "
-        "atmospheric noise floor (0 hits across all 2<sup>32</sup> R seeds); its Fit-to-Plant seeded twin punches straight through to "
-        "<strong>+5,191 bits saved</strong> and <strong>72/72 exact</strong> on the unseen holdout.</p>"
+        "A trend and two yearly cycles save <strong>1,283 bits</strong> on the real record. A sweep of all 2<sup>32</sup> R seeds found no match in what was left. "
+        "The seeded twin saves <strong>5,191 bits</strong> and gets all <strong>72 withheld months</strong> exactly right.</p>"
+        '<p class="section-sub"><strong>What is left over is not pure noise.</strong> In the fitted years, each month&rsquo;s error '
+        f"has a {leftover_corr:.2f} correlation with the month before. Independent noise would give about zero, so this simple model is "
+        "still missing something and a better one would leave less.</p>"
         '<div class="panel">'
         '<div class="controls-bar">'
         '<div class="seg-group" role="group" aria-label="Choose Mauna Loa series">'
@@ -2216,7 +2227,7 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
         '<div class="grid-2">'
         '<div class="chart-card">'
         "<h3>Quantized Residual Bits L(D|M)</h3>"
-        "<p>Real Mauna Loa compresses from 5,931b down to the &Theta;(n) atmospheric floor (4,065b); the seeded twin collapses from 3,548b to 1 bit.</p>"
+        "<p>This model leaves 4,065 bits of the real record unexplained. That is an upper limit on the noise, because a better model could leave less. Finding the seed takes the twin from 3,548 bits to 1.</p>"
         f"{res_leg}{res_svg}"
         "</div>"
         '<div class="chart-card">'
@@ -3904,9 +3915,8 @@ def build_html(
     )
 
     desc = (
-        "Seed42 finds and verifies short data-generating programs for pinned numerical samples "
-        "down to the last printed digit. Under two-part MDL, natural data compresses to an "
-        "incompressible residual noise floor while a deterministic seeded program collapses residuals to O(1)."
+        "Every table of numbers came from somewhere. Seed42 searches for the shortest program "
+        "that prints a table exactly, down to the last digit."
     )
     og_image_url = f"{PAGES_URL}og-card.png"
 
@@ -3960,11 +3970,12 @@ def build_html(
   <div class="topbar-inner">
     <a class="brand" href="#top"><span class="brand-mark">42</span>seed42</a>
     <nav class="nav" aria-label="Primary">
+      <a href="#idea">The idea</a>
       <a href="#challenges">Challenges</a>
       <a href="#showcase">Fit-to-Plant</a>
-      <a href="#empirical">Mauna Loa DGP</a>
+      <a href="#empirical">Mauna Loa</a>
       <a href="#origins">Origins</a>
-      <a href="#inspector">Proof Inspector</a>
+      <a href="#inspector">Proofs</a>
       <a href="#benchmark">Benchmark</a>
       <a href="#quickstart">Quickstart</a>
       <a href="{esc(GITHUB_URL)}" target="_blank" rel="noopener">GitHub</a>
@@ -3978,12 +3989,11 @@ def build_html(
 <main id="top">
   <section class="hero">
     <span class="eyebrow">Synthetic benchmarks + Mauna Loa CO<sub>2</sub> empirical control &middot; no papers named</span>
-    <h1>seed42 &mdash; too reproducible</h1>
+    <h1>How short is the story behind these numbers?</h1>
     <p class="lead">
-      Find and verify the shortest data-generating program that reproduces a pinned numerical
-      sample down to the last printed digit. Under two-part MDL, natural data compresses down to
-      a &Theta;(<em>n</em>) residual noise floor, while a deterministic seeded program collapses
-      residuals to <em>O</em>(1).
+      Every table of numbers came from somewhere. Some were measured. Others came from a few lines
+      of code and a random seed. Seed42 searches for the shortest program that prints a table
+      exactly, down to the last digit.
     </p>
     <div class="cta-row">
       <a class="btn btn-primary" href="#challenges">Try an open challenge</a>
@@ -4003,12 +4013,26 @@ def build_html(
       <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(PAGES_URL)}join.txt</span>
     </div>
     <div class="epistemic-callout">
-      <strong>Replay establishes only a narrow computational fact:</strong> what the submitted program
-      generates against a pinned target. Several programs may fit the same data. Establishing provenance,
-      disclosure, or intent requires independent evidence. This page uses synthetic examples; bit scores
-      measure two-part compression or search margins and carry no calibrated probability across adaptive searches.
+      <strong>What a match shows:</strong> this program prints these numbers. It does not show who ran it
+      or why, and other programs may print them too. Simulated data is often legitimate and clearly labelled.
+      Apart from the Mauna Loa CO<sub>2</sub> record, every example here is synthetic. Bit scores are not probabilities.
     </div>
     {kpis}
+  </section>
+
+  <section id="idea">
+    <h2>Why look for short programs?</h2>
+    <div class="prose">
+      <p>Science looks for them too. A law of nature explains most of a set of measurements in a few
+      symbols, and we call the rest noise. That rest may still have a cause. Small unexplained errors in
+      the orbit of Uranus led astronomers to Neptune.</p>
+      <p>Seed42 asks whether the noise has a short explanation as well. Real measurements pick up weather,
+      instruments and chance, and we would not expect a short, quick program to know those details. A seeded
+      program knows all of them, because it made them. So when a short program prints every digit, noise
+      included, that is strong evidence that the numbers came from a program like it.</p>
+      <p>The test only works in one direction. A short program can show that numbers compress. No general
+      method can prove that they don&rsquo;t, so Seed42 never certifies data as real.</p>
+    </div>
     {how_strip}
   </section>
 

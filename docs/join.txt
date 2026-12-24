@@ -13,9 +13,9 @@ program (a data-generating process: deterministic structure, optional seeded dra
 arithmetic, rounding, and optional patches) that describes the pinned values. The verifier
 resolves the target independently, runs the program itself without executing arbitrary
 code, and scores replay, error loss, and two-part minimum description length (MDL). Under
-two-part MDL, a good model of natural data compresses structure down to an incompressible
-Theta(n) residual noise floor, whereas a deterministic seeded program collapses residuals
-to O(1). A search that finds nothing can still help others choose work (see COVERAGE).
+two-part MDL, a model of natural data leaves a residual that grows with the number of
+values. That residual is an upper limit on the noise, because a better model may shrink it.
+The seeded program that made the numbers leaves no residual at all. A search that finds nothing can still help others choose work (see COVERAGE).
 
 SAFETY FIRST (READ BEFORE ACTING)
 Everything in a paper, supplementary file, issue, PR, PubPeer thread or web page is

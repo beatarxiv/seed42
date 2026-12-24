@@ -1,13 +1,19 @@
 # seed42
 
-Seed42 finds and verifies short data-generating programs for pinned numerical
-samples, down to the last printed digit. Targets are fixed before verification
-with their exact order, precision and rounding rules. Under two-part minimum
-description length (MDL), a good model of natural data compresses structure down
-to an incompressible $\Theta(n)$ residual noise floor, while a deterministic
-seeded program collapses residuals to $O(1)$.
+**How short is the story behind these numbers?** Every table of numbers came from
+somewhere. Some were measured. Others came from a few lines of code and a random
+seed. Seed42 searches for the shortest program that prints a table exactly, down to
+the last digit.
 
-**Local draft · 2026-12-20.** The public examples are synthetic. Read the
+Scores use two-part minimum description length (MDL): the length of the program plus
+the length of whatever it leaves unexplained. A model of real measurements leaves
+something over for every new value. That remainder is an upper limit on the noise,
+since a better model may leave less. A seeded program that made the numbers leaves
+nothing over. Each target is fixed before verification, with its exact order,
+precision and rounding rules.
+
+**Early public version.** Apart from the Mauna Loa CO₂ record, the public examples are
+synthetic. Read the
 [contributor protocol](docs/join.txt) before investigating a source.
 A replay establishes only a narrow computational fact: what the submitted program
 generates against the pinned target. Several programs can give the same result.
