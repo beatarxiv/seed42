@@ -79,6 +79,7 @@ class FailureReason(str, Enum):
     TARGET_DIGEST_MISMATCH = "target_digest_mismatch"
     PROGRAM_ERROR = "program_error"
     SHAPE_MISMATCH = "shape_mismatch"
+    INTERVAL_ROUNDING = "interval_rounding"
 
 
 @dataclass(frozen=True)
@@ -239,6 +240,17 @@ def _verify_claim(
 
 
 def _verify_program_claim(target: Target, claim: ProgramClaim, target_label: str) -> Verdict:
+    if target.rounding is RoundingRule.INTERVAL:
+        # 0.5 lies within half a unit of both 0 and 1, so a constant could "replay" coin flips.
+        return Verdict(
+            outcome=Outcome.MISMATCH,
+            evidence_bits=0.0,
+            search_bits=search_bits(claim),
+            mismatches=(),
+            detail=f"{target_label} uses interval rounding; a program claim needs half_even or half_up",
+            replay_kind=ReplayKind.NONE,
+            failure_reason=FailureReason.INTERVAL_ROUNDING,
+        )
     try:
         prog = parse_program(claim.source)
         mdl = mdl_breakdown(prog, target, patches=claim.patches)

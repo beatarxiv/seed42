@@ -77,7 +77,7 @@ metadata and verbatim context live on the Target to keep friction low):
      shape        dimensions (for example [20] or [50, 2])
      selection    which values were extracted and in what order
      precision    "printed" (per-value exponent) or "fixed_decimals" with decimals >= 0
-     rounding     "half_even", "half_up" or "interval"
+     rounding     "half_even", "half_up" or "interval" (program claims need one of the first two)
      values       published numbers as decimal strings, preserving trailing zeros
      digest       canonical SHA-256 over schema, id, version, shape, selection,
                   precision, rounding and values. Source metadata is outside this digest.

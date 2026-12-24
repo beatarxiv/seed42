@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import shutil
 import subprocess
@@ -721,3 +722,19 @@ def test_cli_verifies_target_bound_certificates(capsys: pytest.CaptureFixture[st
     rc_missing = main([str(SYNTHETIC_CERTS / "synthetic-r-lognormal-seed-outside-dictionary.json")])
     assert rc_missing == 1
 
+
+def test_a_constant_cannot_replay_coin_flips_through_interval_rounding() -> None:
+    """0.5 lies within half a unit of both 0 and 1, so it once "matched" every coin flip."""
+    flips = list(f"{int(hashlib.sha512(b'coin flips').hexdigest(), 16):0512b}")
+    target = parse_target({
+        "schema": "seed42-target/1", "id": "coin-flips", "version": 1,
+        "source": {"kind": "synthetic", "citation": "coin flips", "locator": "none"},
+        "shape": [512], "selection": "all", "precision": {"kind": "fixed_decimals", "decimals": 0},
+        "rounding": "interval", "values": flips,
+    })
+    cert = parse_certificate({
+        "schema": "seed42-certificate/1", "id": "half",
+        "target": {"id": target.id, "version": 1, "digest": target.digest},
+        "claim": {"kind": "program", "source": "repeat(0.5, 512)"},
+    })
+    assert not verify_certificate(cert, TargetStore([target])).ok
