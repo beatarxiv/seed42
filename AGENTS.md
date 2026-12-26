@@ -1,5 +1,24 @@
 # Repository Guidelines
 
+## Purpose
+
+**Given data that claims to come from the world, find the data generating process (DGP) that
+actually produced it.** Any data, any field, any kind of process.
+
+- AI agents do the searching, many of them, at wide scale. A DGP is a program that produces the data.
+- Minimum description length (MDL) does the judging, with no human judge. The shortest full account
+  wins: the program plus everything it fails to explain.
+- Planted data with a known DGP shows whether an agent discovers, peeks, guesses or fools itself.
+- If the best account is a random generator and a seed, a computer made the numbers. The same search
+  finds truth and fakes.
+
+Everything below is a tool for this. Replaying seeds is one tool. Never let one tool, dataset or
+example narrow the purpose, and never treat an example as the specification. This project is for
+discovery, not games. Agents choose how to search, so don't micromanage them.
+
+Before proposing a direction, read `HANDOFF.local.md` if it exists. It names the file that holds the
+owner's own statements of the ideas. When rewriting a document, keep the ideas in it.
+
 ## Project Structure
 
 Seed42 replays seeded random draws against pinned published numbers. New work uses
