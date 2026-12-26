@@ -1,0 +1,16 @@
+{
+  "schema": "seed42-target/1",
+  "id": "synthetic-decisions",
+  "version": 1,
+  "source": {
+    "kind": "synthetic",
+    "citation": "Seed42 worked example",
+    "locator": "Four hypothetical people, two answers each"
+  },
+  "shape": [4, 2],
+  "selection": "One person per row in the given order, earliest answer first. 0 means no and 1 means yes.",
+  "precision": {"kind": "fixed_decimals", "decimals": 0},
+  "rounding": "half_even",
+  "values": ["0", "0", "0", "1", "1", "0", "1", "1"],
+  "digest": "a24cf291f6296f3b3e0457bbf665e17ce7c60633f7169e1f04807bdb2b892420"
+}

@@ -9,6 +9,7 @@ Reads ONLY public synthetic inputs by default:
   - patterns/catalog.json
   - benchmarks/synthetic/summary.json (optional, rendered when present)
   - benchmarks/synthetic/fit_to_plant_showcase.json (optional, rendered when present)
+  - benchmarks/synthetic/decisions.{target,questions}.json
 
 Emits into site/:
   - index.html      (zero-external-dependency interactive dashboard & proof inspector)
@@ -30,8 +31,9 @@ import json
 import math
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
+from itertools import product
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -51,12 +53,14 @@ from seed42.challenges import (  # noqa: E402
 from seed42.generators import draws  # noqa: E402
 from seed42.origins import as_set_seed, step as origin_step  # noqa: E402
 from seed42.program import apply_patches, run_program  # noqa: E402
+from seed42.questions import NEW_RECORD, Observation, compare, load_study  # noqa: E402
 from seed42.shapes import block_of, tally  # noqa: E402
 from seed42.target import (  # noqa: E402
     TARGET_SCHEMA,
     PrecisionKind,
     Target,
     TargetStore,
+    load_target,
     target_digest,
 )
 from seed42.transforms import TRANSFORMS  # noqa: E402
@@ -69,6 +73,8 @@ WITNESSES_DIR = ROOT / "witnesses" / "synthetic"
 PATTERNS_PATH = ROOT / "patterns" / "catalog.json"
 BENCHMARK_SUMMARY_PATH = ROOT / "benchmarks" / "synthetic" / "summary.json"
 SHOWCASE_PATH = ROOT / "benchmarks" / "synthetic" / "fit_to_plant_showcase.json"
+DECISIONS_TARGET = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
+DECISIONS_STUDY = ROOT / "benchmarks" / "synthetic" / "decisions.questions.json"
 EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
 EMPIRICAL_TARGET_PATH = ROOT / "targets" / "empirical" / "mauna-loa-co2-1959-1997.v1.json"
 OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
@@ -249,13 +255,13 @@ pre code { background: none; padding: 0; font-size: inherit; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.16rem;
   font-size: 0.88rem;
 }
 .nav a {
   color: var(--mut);
   text-decoration: none;
-  padding: 0.3rem 0.55rem;
+  padding: 0.3rem 0.4rem;
   border-radius: 6px;
   font-weight: 500;
 }
@@ -468,6 +474,50 @@ h3 {
   border-radius: 2px;
   background: var(--withheld-bg);
   border: 1px dashed var(--info);
+}
+
+/* Competing explanations */
+#questions { font-variant-numeric: tabular-nums; }
+.q-models { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 2rem; }
+.q-models p { color: var(--mut); margin: 0; font-size: .92rem; }
+.q-models h3 { display: flex; align-items: baseline; justify-content: space-between; }
+.q-models output { font-size: 1.35rem; font-weight: 720; }
+.q-mixture { color: var(--acc); }
+.q-memory { color: var(--info); }
+.q-meter { margin: 1rem 0 1.35rem; background: var(--info); border-radius: 6px; overflow: hidden; }
+.q-meter span { display: block; height: .55rem; background: var(--acc); }
+.q-grid {
+  display: grid;
+  grid-template-columns: 1.25fr repeat(3, 1fr) 2fr 8rem;
+  align-items: center;
+  gap: .8rem;
+  font-size: .92rem;
+  padding: .55rem .3rem;
+  border-bottom: 1px solid var(--line);
+}
+.q-head { color: var(--mut); font-weight: 600; font-size: .8rem; }
+.q-score { display: flex; align-items: center; gap: .6rem; }
+.q-score span { flex: 1; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
+.q-score i { display: block; height: .55rem; background: var(--acc); }
+.q-score output { min-width: 3.6rem; text-align: right; }
+.q-options { display: flex; gap: .4rem; }
+.q-options button { justify-content: center; flex: 1; padding: .5rem; font: inherit; }
+.q-options [aria-pressed="true"] { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.q-foot { margin: .9rem 0 0; color: var(--mut); font-size: .87rem; }
+.q-footer { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-top: 1rem; }
+.q-next { font-weight: 600; font-size: .94rem; }
+.q-mobile { display: none; }
+@media (max-width: 820px) {
+  .q-grid { grid-template-columns: repeat(3, 1fr); gap: .35rem; padding: .9rem 0; }
+  .q-head { display: none; }
+  .q-mobile { display: block; font-size: .74rem; color: var(--mut); }
+  .q-grid > strong { grid-column: 1 / 3; grid-row: 1; }
+  .q-options { grid-column: 3; grid-row: 1; min-width: 6rem; }
+  .q-score { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .q-models { grid-template-columns: 1fr; }
+  #questions .panel { padding: 1rem; }
 }
 
 /* Segmented controls & tabs */
@@ -813,6 +863,9 @@ th {
 @media (max-width: 780px) {
   .how-grid { grid-template-columns: 1fr; }
   .limits-grid { grid-template-columns: 1fr; }
+}
+@media (min-width: 641px) and (max-width: 1170px) {
+  section { scroll-margin-top: 8.5rem; }
 }
 @media (max-width: 720px) {
   .cmd-grid { grid-template-columns: 1fr; }
@@ -2250,6 +2303,114 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     )
 
 
+def render_questions_section() -> str:
+    """Run the same comparison as the CLI for every answer state of this example."""
+    target = load_target(DECISIONS_TARGET)
+    study = load_study(DECISIONS_STUDY, target)
+    initial = compare(target, study).comparison
+    if (target.shape != (4, 2) or study.outcomes != ("No", "Yes")
+            or tuple(m.name for m in initial.models) != ("Mixture", "Memory")):
+        raise ValueError("the worked example needs four pairs and two binary forecasts")
+    row_number = {
+        tuple(v.text for v in target.values[i:i+2]): i // 2 + 1
+        for i in range(0, len(target.values), 2)
+    }
+    row_ids = {r.name: row_number[r.values] for r in study.records}
+    questions = [q for q in initial.questions if q.name != NEW_RECORD]
+    fresh = next(q for q in initial.questions if q.name == NEW_RECORD)
+    scale = max(q.gain_bits for q in questions)
+    states = {}
+    for choices in product(range(len(study.outcomes) + 1), repeat=len(questions)):
+        observations = [
+            Observation(row_ids[q.name], study.outcomes[c - 1])
+            for q, c in zip(questions, choices, strict=True) if c
+        ]
+        result = compare(target, study, observations).comparison
+        pending = {q.name: q for q in result.questions if q.name != NEW_RECORD}
+        states["".join(map(str, choices))] = {
+            "weights": result.weights,
+            "next": [name for name, q in pending.items()
+                     if q.gain_bits > 0 and math.isclose(q.gain_bits, result.questions[0].gain_bits)],
+            "forecasts": [
+                {"yes": pending[q.name].answers[1].pooled, "gain": pending[q.name].gain_bits}
+                if q.name in pending else None for q in questions
+            ],
+        }
+
+    rows = []
+    for q in questions:
+        yes = q.answers[1]
+        buttons = "".join(
+            f'<button class="btn" type="button" aria-pressed="false" '
+            f'aria-label="{esc(q.name)} then {esc(a)}">{esc(a)}</button>' for a in study.outcomes
+        )
+        rows.append(f"""
+        <div class="q-grid q-row">
+          <strong>{esc(q.name)}</strong>
+          <span class="q-mixture"><span class="q-mobile">Mixture</span>{yes.probabilities[0]:.1%}</span>
+          <span class="q-memory"><span class="q-mobile">Memory</span>{yes.probabilities[1]:.1%}</span>
+          <span><span class="q-mobile">Pooled</span><b>{yes.pooled:.1%}</b></span>
+          <div class="q-score"><small class="q-mobile">Gain in bits</small>
+            <span><i style="width:{100 * q.gain_bits / scale:.3f}%"></i></span>
+            <output>{q.gain_bits:.4f}</output>
+          </div>
+          <div class="q-options">{buttons}</div>
+        </div>""")
+
+    return f"""
+    <section id="questions" aria-labelledby="q-title">
+      <h2 id="q-title">Which observation would tell the programs apart?</h2>
+      <p class="section-sub">In this synthetic example, four people each answered twice. The programs agree
+      on the odds of every possible pair. Their predictions for a third answer differ.</p>
+      <div class="panel">
+        <div class="q-models" aria-label="Current model weights">
+          <div><h3 class="q-mixture">Mixture <output aria-label="Mixture weight">{initial.weights[0]:.1%}</output></h3>
+          <p>Each person has equal odds of being one of two types. Their chance of saying yes
+          stays at either 90% or 10% on every try.</p></div>
+          <div><h3 class="q-memory">Memory <output aria-label="Memory weight">{initial.weights[1]:.1%}</output></h3>
+          <p>Everyone starts with a fair coin flip. From then on, they have an 82% chance
+          of repeating their last answer.</p></div>
+        </div>
+        <div class="q-meter" aria-hidden="true"><span style="width:{initial.weights[0]:.2%}"></span></div>
+        <h3>Will the next answer be yes?</h3>
+        <p class="q-foot" style="margin:0 0 .7rem">Try a third answer for any person. Click again to undo.
+        The weights and the remaining predictions update together.</p>
+        <div class="q-grid q-head">
+          <span>First two</span><span>Mixture</span><span>Memory</span><span>Pooled</span>
+          <span>Expected gain in bits</span><span>Third answer</span>
+        </div>
+        {''.join(rows)}
+        <div class="q-footer">
+          <div class="q-next" role="status"></div>
+          <button type="button" class="btn btn-sm" id="q-reset">Reset</button>
+        </div>
+        <p class="q-foot">A new person&rsquo;s first two answers give {fresh.gain_bits:g} bits of information
+        about which program fits better. Initially, the most useful follow-up is with someone who switched answers.</p>
+      </div>
+      <details><summary>How Seed42 compares the programs</summary>
+        <div class="details-body prose">
+          <p>Both programs cost {initial.models[0].program_bits:g} bits,
+          and both need {initial.models[0].data_bits:.2f} more bits to describe the four pairs.
+          So they start with equal weight. Saving one bit doubles a program&rsquo;s relative weight.</p>
+          <p>The pooled prediction averages their forecasts using those weights. Expected gain measures
+          how much an answer would reduce uncertainty about which program generated the records, on average.
+          These weights depend on the programs we have considered and how we encode them.</p>
+          <p>After a switch, either type in the mixture is equally likely. Memory still favors the
+          latest answer. This is where their predictions differ most.</p>
+          <p>Even if you change the weights, a switch is at least as informative. You can simulate
+          the result after a matching pair from the result after a switch. If the person changes
+          again, report a repeat. If they repeat, report a repeat with probability 32/41.
+          This gives the right odds for a matching pair under either program.</p>
+          <a href="data/questions.md" download>Method and proof</a> &middot;
+          <a href="data/{DECISIONS_TARGET.name}">Four records</a> &middot;
+          <a href="data/{DECISIONS_STUDY.name}">Both programs</a> &middot;
+          <a href="data/decisions.report.json">Predictions and updates</a>
+        </div>
+      </details>
+      <script type="application/json" id="q-data">{safe_json_for_script({"scale": scale, "states": states})}</script>
+    </section>"""
+
+
 def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[str, SolvedRow]) -> str:
     rows: list[str] = []
     for plant_id, entry in board.items():
@@ -2841,6 +3002,47 @@ CLIENT_JS = r"""
   });
 
   var initialParams = getQueryParams();
+
+  // The Python scorer supplies every state. Controls only select and display one.
+  (function () {
+    const data = JSON.parse(document.getElementById("q-data").textContent);
+    const rows = Array.from(document.querySelectorAll(".q-row"));
+    const choices = rows.map(() => 0);
+    const percent = x => (100 * x).toFixed(1) + "%";
+    function render() {
+      const state = data.states[choices.join("")];
+      document.querySelectorAll(".q-models output").forEach((node, i) => {
+        node.textContent = percent(state.weights[i]);
+      });
+      document.querySelector(".q-meter span").style.width = percent(state.weights[0]);
+      rows.forEach((row, i) => {
+        const forecast = state.forecasts[i];
+        row.querySelector("b").textContent = forecast ? percent(forecast.yes) : "Done";
+        row.querySelector("output").textContent = forecast ? forecast.gain.toFixed(4) : "—";
+        row.querySelector("i").style.width = forecast ? percent(forecast.gain / data.scale) : "0";
+        row.querySelectorAll("button").forEach((button, j) => {
+          button.setAttribute("aria-pressed", String(choices[i] === j + 1));
+        });
+      });
+      const summary = state.next.length
+        ? "Ask next after " + state.next.map(pair => "“" + pair + "”").join(" or ") + "."
+        : "All four people have answered.";
+      document.querySelector(".q-next").textContent = summary;
+    }
+    rows.forEach((row, i) => {
+      row.querySelectorAll("button").forEach((button, j) => {
+        button.addEventListener("click", () => {
+          choices[i] = choices[i] === j + 1 ? 0 : j + 1;
+          render();
+        });
+      });
+    });
+    document.getElementById("q-reset").addEventListener("click", () => {
+      choices.fill(0);
+      render();
+    });
+    render();
+  })();
 
   // 3. Fit-to-Plant Showcase interactivity (hover tooltips + Play stages + URL deep links)
   var showcaseScript = document.getElementById("showcase-data");
@@ -3705,6 +3907,9 @@ def build_llms_txt(
         "- [index.html](index.html): Interactive Fit-to-Plant dashboard, Mauna Loa empirical control, Proof Inspector, and paired benchmark.",
         "",
         "## Public Data Assets",
+        ("- [Which observation would tell the programs apart?](index.html#questions) "
+         "[Records](data/decisions.target.json), [programs](data/decisions.questions.json), "
+         "[predictions and updates](data/decisions.report.json)."),
     ]
     if has_summary:
         lines.append("- [data/summary.json](data/summary.json): Fit-to-Plant results by family for program and affine searches (seed42-benchmark-summary/1).")
@@ -3746,6 +3951,7 @@ def build_llms_txt(
             "```sh",
             "python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json",
             "python3 -m seed42.verify witnesses/synthetic/*.json",
+            "python3 -m seed42.questions benchmarks/synthetic/decisions.target.json benchmarks/synthetic/decisions.questions.json",
             "make -C tools && python3 -m pytest -q",
             "python3 -m seed42.challenges challenges/submissions/*.json",
             "python3 -m seed42.benchmark",
@@ -3812,6 +4018,15 @@ def export_site_assets(
         shutil.copyfile(row.cert_path, data_dir / "certificates" / row.cert_path.name)
 
     shutil.copytree(OPEN_DIR, data_dir / "challenges")
+
+    for path in (DECISIONS_TARGET, DECISIONS_STUDY):
+        shutil.copyfile(path, data_dir / path.name)
+    shutil.copyfile(ROOT / "docs" / "questions.md", data_dir / "questions.md")
+    decisions = load_target(DECISIONS_TARGET)
+    report = compare(decisions, load_study(DECISIONS_STUDY, decisions))
+    (data_dir / "decisions.report.json").write_text(
+        json.dumps(asdict(report), allow_nan=False, indent=2) + "\n", encoding="utf-8"
+    )
 
     has_summary = BENCHMARK_SUMMARY_PATH.is_file()
     if has_summary:
@@ -3971,6 +4186,7 @@ def build_html(
     <a class="brand" href="#top"><span class="brand-mark">42</span>seed42</a>
     <nav class="nav" aria-label="Primary">
       <a href="#idea">The idea</a>
+      <a href="#questions">Questions</a>
       <a href="#challenges">Challenges</a>
       <a href="#showcase">Fit-to-Plant</a>
       <a href="#empirical">Mauna Loa</a>
@@ -3992,8 +4208,9 @@ def build_html(
     <h1>How short is the story behind these numbers?</h1>
     <p class="lead">
       Every table of numbers came from somewhere. Some were measured. Others came from a few lines
-      of code and a random seed. Seed42 searches for the shortest program that prints a table
-      exactly, down to the last digit.
+      of code and a random seed. Seed42 agents look for the process that produced the data.
+      Sometimes a short program explains every last digit. Sometimes the best explanations
+      disagree about what comes next.
     </p>
     <div class="cta-row">
       <a class="btn btn-primary" href="#challenges">Try an open challenge</a>
@@ -4036,6 +4253,7 @@ def build_html(
     {how_strip}
   </section>
 
+  {render_questions_section()}
   {render_challenges_section(board, solved)}
   {render_showcase_section(showcase, bench)}
   {render_empirical_section(empirical)}

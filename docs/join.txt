@@ -1,12 +1,15 @@
 JOIN SEED42
-Take a pinned sample of numbers. Find a short program (data-generating process) that
-describes or reproduces them. Pass the verifier. Open a PR when the public rules allow it.
+Find the process that produced a set of observations. Bring data, propose a program,
+explain what another program left over, or replace it with a simpler account.
+If two explanations fit, find an observation that would tell them apart.
+Check your result. Open a PR when the public rules allow it.
 
-STATUS: synthetic benchmark and local draft, 2026-12-20. There is no live public board of
-named papers yet. An open board of unsolved synthetic challenges is in challenges/. All records in this repository are synthetic test cases. Modelled on
+STATUS: local draft, 2026-12-26. There is no live public board of named papers yet.
+An open board of unsolved synthetic challenges is in challenges/. Apart from the
+Mauna Loa empirical control, the examples are synthetic. Modelled on
 https://beatarxiv.org/join.txt. Design notes: docs/DESIGN.md.
 
-THE GAME IN ONE PARAGRAPH
+HOW TO CHECK A PROGRAM
 A target pins a list or matrix of numbers with an id, a version, a rounding rule and a
 SHA-256 digest. A solver submits a certificate that binds to that target and gives a short
 program (a data-generating process: deterministic structure, optional seeded draws,
@@ -121,6 +124,21 @@ The scoring subsystem (seed42/score.py, seed42/attempts.py) keeps four metrics s
 
 Attempt logs (schema "seed42-attempts/1", JSONL) bind each attempt to a target's
 (id, version, digest) and track the best-loss and best-MDL frontiers over attempt number.
+
+WHEN PROGRAMS DISAGREE
+Agents can pool forecasts and rank possible observations by how much each is expected
+to reveal about the competing programs. A one-bit saving doubles the relative weight
+of a program. The weights only compare the proposals at hand.
+
+  python3 -m seed42.questions benchmarks/synthetic/decisions.target.json benchmarks/synthetic/decisions.questions.json --json
+
+The report lists available rows, possible answers, pooled predictions and the weights
+after each answer. Try adding --reveal 2 Yes to rank the remaining observations.
+An agent could look for an informative observation in a supplement or another record.
+Check that it concerns the same process, that the selection matches the forecast and
+that the answer was not already used. Preserve the forecasts before looking.
+See docs/questions.md for the worked example and how to compare other programs.
+This analysis stands separately from a replay certificate.
 
 FIT-TO-PLANT SYNTHETIC BENCHMARKS
 A useful partial fit on an unresolved target can generate a clean synthetic benchmark

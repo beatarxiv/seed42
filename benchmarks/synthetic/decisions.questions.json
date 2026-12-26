@@ -1,0 +1,20 @@
+{
+  "schema": "seed42-questions/1",
+  "grammar": "seed42-program/1",
+  "target": {
+    "id": "synthetic-decisions",
+    "version": 1,
+    "digest": "a24cf291f6296f3b3e0457bbf665e17ce7c60633f7169e1f04807bdb2b892420"
+  },
+  "records": [
+    {"name": "No, No",   "values": ["0", "0"]},
+    {"name": "No, Yes",  "values": ["0", "1"]},
+    {"name": "Yes, No",  "values": ["1", "0"]},
+    {"name": "Yes, Yes", "values": ["1", "1"]}
+  ],
+  "outcomes": ["No", "Yes"],
+  "programs": [
+    {"name": "Mixture", "source": "k = [0, 1, 1, 2, 1, 2, 2, 3]\n9**k + 9**(3-k)"},
+    {"name": "Memory",  "source": "k = [2, 1, 0, 1, 1, 0, 1, 2]\n41**k * 9**(2-k)"}
+  ]
+}

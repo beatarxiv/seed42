@@ -2,8 +2,8 @@
 
 **How short is the story behind these numbers?** Every table of numbers came from
 somewhere. Some were measured. Others came from a few lines of code and a random
-seed. Seed42 searches for the shortest program that prints a table exactly, down to
-the last digit.
+seed. Seed42 asks which process produced the observations. Agents search for
+programs that explain the data, sometimes down to the last printed digit.
 
 Scores use two-part minimum description length (MDL): the length of the program plus
 the length of whatever it leaves unexplained. A model of real measurements leaves
@@ -50,6 +50,23 @@ one uniform per output. Its defaults are `mean=0` and `sd=1`. The interpreter
 requires probabilities strictly inside (0, 1) and a nonnegative scalar standard
 deviation. [R's normal functions](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Normal.html)
 provide the reference for the native comparison tests.
+
+## What would distinguish two explanations?
+
+Two programs can agree on every observation made so far. Keep both and
+ask where their predictions differ. In the [worked example](docs/questions.md),
+another pair of answers from a new person gives no information about which
+program fits better. A third answer from someone who switched is particularly
+informative.
+
+```sh
+python3 -m seed42.questions benchmarks/synthetic/decisions.target.json benchmarks/synthetic/decisions.questions.json
+```
+
+Add `--json` for the predicted effect of each possible answer. Add
+`--reveal 2 Yes` to try a third answer for row 2 and rank the remaining
+observations again. The [Python interface](docs/questions.md#use-another-kind-of-process)
+also accepts forecasts from other kinds of programs.
 
 ## Open challenges
 
@@ -162,6 +179,8 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `seed42/verify.py` | Replays witnesses and target-bound certificates, reporting `Outcome`, `ReplayKind`, excess bits and MDL |
 | `seed42/score.py` | Separate replay, loss, MDL, Kraft-valid quantized residual coding (`compute_residual_code`) and SHA-256 frozen holdout evaluation |
 | `seed42/attempts.py` | Target-bound JSONL attempt logs (`seed42-attempts/1`) and best-loss / best-MDL frontiers |
+| `seed42/disagreement.py` | Pool forecasts by description length and rank observations by expected information gain |
+| `seed42/questions.py` | Score programs for a joint distribution, compare follow-ups and update after new evidence |
 | `seed42/plant.py` | Fit-to-plant challenge generator (`PlantChallenge` / `PlantKey`) and negative controls |
 | `seed42/benchmark.py` | Multi-family synthetic benchmark suite and baseline solver harness |
 | `seed42/challenges.py` | Open board loader and self-grading solution checker (`seed42-challenge-solution/1`) |
