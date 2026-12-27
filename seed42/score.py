@@ -500,7 +500,7 @@ def _compute_loss_for_values(
     )
 
 
-def _grid_residual_step(pred: float, val: Value, rounding: RoundingRule) -> int:
+def grid_residual_step(pred: float, val: Value, rounding: RoundingRule) -> int:
     """Exact signed integer residual `(y - y_hat) / 10^exponent` on `val`'s printed grid."""
     if matches_target_value(pred, val, rounding):
         return 0
@@ -612,7 +612,7 @@ def compute_residual_code(
     if len(predictions) != n:
         raise ScoreError(f"predictions length ({len(predictions)}) must match target length ({n})")
     norm_preds = [_normalize_float(p, f"predictions[{i}]") for i, p in enumerate(predictions)]
-    abs_steps = [abs(_grid_residual_step(p, v, target.rounding)) for p, v in zip(norm_preds, target.values)]
+    abs_steps = [abs(grid_residual_step(p, v, target.rounding)) for p, v in zip(norm_preds, target.values)]
     all_zero = all(ak == 0 for ak in abs_steps)
 
     if family is ResidualFamily.EXACT:

@@ -1,0 +1,11 @@
+{
+  "schema": "seed42-dgp/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (codex)",
+  "program": "i = arange(468)\nt = i/234 - 1\n335 + 27*t + 7*t*t + 2.7*sin(pi*i/6)",
+  "based_on": [
+    "benchmarks/empirical/mauna_loa_showcase.json#quad_plus_1_harmonic",
+    "benchmarks/empirical/mauna_loa_showcase.json#quad_plus_2_harmonics"
+  ],
+  "note": "The second harmonic reduced the error but cost more than it saved. I kept just one sine, rounded the trend coefficients and simplified the time scale. I compared variants using all 468 values. Can a short description of the remaining seasonal pattern pay for itself?"
+}

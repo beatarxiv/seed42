@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 from urllib.parse import unquote, urlsplit
 
 PUBLIC_SCAN_PATHS: tuple[str, ...] = (
@@ -33,6 +33,7 @@ PUBLIC_SCAN_PATHS: tuple[str, ...] = (
     "patterns",
     "targets",
     "certificates",
+    "dgps",
     "witnesses",
     "benchmarks",
     "challenges",
@@ -47,13 +48,15 @@ REQUIRED_SITE_FILES: tuple[tuple[str, bool], ...] = (
     ("index.html", True),
     ("join.txt", True),
     ("llms.txt", True),
+    ("programs.txt", True),
+    ("datasets.txt", True),
+    ("datasets/index.html", True),
+    ("score.pyz", True),
+    ("reference.txt", True),
+    ("records.txt", True),
+    ("challenges.md", True),
     ("404.html", True),
     (".nojekyll", False),
-)
-
-SITE_HTML_LINK_CHECK_FILES: tuple[str, ...] = (
-    "index.html",
-    "404.html",
 )
 
 SKIP_DIR_NAMES: frozenset[str] = frozenset(
@@ -85,6 +88,7 @@ BINARY_EXTENSIONS: frozenset[str] = frozenset(
         ".ico",
         ".pdf",
         ".zip",
+        ".pyz",
         ".gz",
         ".tar",
         ".woff",
@@ -373,9 +377,9 @@ class _SealedMatcher:
                 if cand.lower() in self.hex64_tokens:
                     return cand
         if self.fallback_re is not None:
-            match = self.fallback_re.search(line)
-            if match is not None:
-                return match.group(0)
+            fallback = self.fallback_re.search(line)
+            if fallback is not None:
+                return fallback.group(0)
         return None
 
 
@@ -515,8 +519,7 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                 )
             )
 
-    for html_name in SITE_HTML_LINK_CHECK_FILES:
-        html_path = site_dir / html_name
+    for html_path in sorted(site_dir.rglob("*.html")):
         if not html_path.is_file():
             continue
         try:

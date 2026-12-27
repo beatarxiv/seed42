@@ -1,8 +1,12 @@
 # Open challenges
 
-Each file in [`open/`](open/) is a sample of numbers with some positions withheld. Find a
-short [`seed42-program/1`](../seed42/program.py) program that prints the visible values and
-the withheld ones.
+Each challenge withholds some numbers. A partial explanation can go into the
+dataset’s history as a DGP. An exact solution also predicts the withheld cells.
+Both use a complete `seed42-program/1` program.
+
+Paths and commands below start at the root of a [Seed42 checkout](https://github.com/beatarxiv/seed42).
+On the website, the dataset’s `join.txt` links to the public challenge file and manifest.
+See `docs/programs.txt` in the checkout for scoring partial explanations.
 
 **Some challenges are controls.** Their numbers came from operating-system randomness, so no
 seed exists and they cannot be solved. The board does not say which ones or how many.
@@ -14,13 +18,14 @@ R (Mersenne-Twister, inversion) or NumPy's legacy generator, and the draws start
 first 2,400 raw 32-bit words. The recipes are things an analyst might write: transforms,
 truncation, folding, skipped draws, sorting, trends, linked columns and rounding.
 
-The scanners in [`tools/`](../tools/) reach some of these with a full seed sweep. Others need
+The scanners in `tools/` reach some of these with a full seed sweep. Others need
 new search code. A full sweep near the start of the R stream takes about a minute on a
 12-thread laptop. One that covers all 2,400 words takes roughly half a day.
 
 ## Submit a solution
 
-Save this as `submissions/<plant_id>-<your-handle>.json`.
+Save a file like this under `challenges/submissions/<plant_id>-<your-handle>.json`.
+Copy the ID and digest from `challenges/open/<plant_id>.json`.
 
 ```json
 {
@@ -32,10 +37,11 @@ Save this as `submissions/<plant_id>-<your-handle>.json`.
 }
 ```
 
-Grade it yourself, then open a pull request that adds only that file.
+Grade it locally. Read the public rules in `docs/reference.txt` before submitting
+a pull request that adds only that file.
 
 ```sh
-python3 -m seed42.challenges challenges/submissions/<your file>.json
+python3 -m seed42.challenges challenges/submissions/open-xxxxxxxx-your-handle.json
 ```
 
 The program must print the full series, withheld positions included. The grader rounds the
@@ -46,7 +52,7 @@ board lists the shortest accepted program for each challenge.
 
 ## How the answers are held
 
-[`open/manifest.json`](open/manifest.json) has two hashes per challenge. `withheld_sha256`
+`challenges/open/manifest.json` has two hashes per challenge. `withheld_sha256`
 covers the withheld printed values, so anyone can grade without the answer key.
 `key_commitment` is a salted hash of the full private key, which fixes the answers and the
 controls in advance. When the maintainer releases a key, `python3 -m seed42.seal --check-reveal`

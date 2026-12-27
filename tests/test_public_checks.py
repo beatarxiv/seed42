@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from seed42.dgp import MAX_RECORD_BYTES
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECK_PUBLIC_SCRIPT = REPO_ROOT / "scripts" / "check_public.py"
 CHECK_PR_GUARD_SCRIPT = REPO_ROOT / "scripts" / "check_pr_guard.py"
@@ -63,6 +65,10 @@ def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
             'Never write "fake", "fraud" or "fabricated" about a named paper.\n',
             encoding="utf-8",
         )
+        (site / "datasets").mkdir()
+        for name in ("programs.txt", "datasets.txt", "datasets/index.html", "score.pyz",
+                     "reference.txt", "records.txt", "challenges.md"):
+            (site / name).write_text("public fixture\n", encoding="utf-8")
         (site / "llms.txt").write_text("Seed42 synthetic index\n", encoding="utf-8")
         (site / "404.html").write_text(
             '<!doctype html><a href="index.html">Home</a>\n', encoding="utf-8"
@@ -353,24 +359,36 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     (repo / "scripts" / "check_public.py").write_text("# guard\n", encoding="utf-8")
     (repo / "targets" / "synthetic").mkdir(parents=True)
     (repo / "targets" / "synthetic" / "existing-case.v1.json").write_text("{}\n", encoding="utf-8")
+    (repo / "dgps").mkdir()
+    (repo / "dgps" / "prior.json").write_text("{}\n", encoding="utf-8")
     _git_run(repo, "add", ".")
     _git_run(repo, "commit", "-m", "base")
     base_sha = _git_run(repo, "rev-parse", "HEAD")
 
-    # 1. Outside PR adding a new synthetic certificate passes.
+    # 1. Outside PRs can add independent contributions.
     _git_run(repo, "checkout", "-b", "ok-synthetic", base_sha)
     (repo / "certificates" / "synthetic").mkdir(parents=True)
     (repo / "certificates" / "synthetic" / "new-synthetic-cert.json").write_text("{}\n", encoding="utf-8")
     (repo / "challenges" / "submissions").mkdir(parents=True)
     (repo / "challenges" / "submissions" / "open-1234-solver.json").write_text("{}\n", encoding="utf-8")
+    (repo / "dgps" / "new-fit.json").write_text("{}\n", encoding="utf-8")
     _git_run(repo, "add", ".")
     _git_run(repo, "commit", "-m", "add synthetic cert")
     ok_sha = _git_run(repo, "rev-parse", "HEAD")
     ok_report = check_pr_guard.check_pr_guard(repo, base_sha, ok_sha, is_maintainer=False)
     assert ok_report.ok
 
+    for i in range(check_pr_guard.MAX_NEW_DGPS):
+        (repo / "dgps" / f"more-{i}.json").write_text("{}\n", encoding="utf-8")
+    _git_run(repo, "add", ".")
+    _git_run(repo, "commit", "-m", "oversized batch")
+    batch = check_pr_guard.check_pr_guard(repo, base_sha, "HEAD")
+    assert any(v.kind is ViolationKind.TOO_MANY_DGPS for v in batch.violations)
+
     # 2. Outside PR touching protected infra + modifying existing target fails with typed kinds.
     _git_run(repo, "checkout", "-b", "bad-outside", base_sha)
+    (repo / "dgps" / "prior.json").write_text("{} {}\n", encoding="utf-8")
+    (repo / "dgps" / "oversized.json").write_bytes(b" " * (MAX_RECORD_BYTES + 1))
     (repo / "scripts" / "check_public.py").write_text("# weakened\n", encoding="utf-8")
     (repo / "targets" / "synthetic" / "existing-case.v1.json").write_text('{"tampered": true}\n', encoding="utf-8")
     (repo / "challenges" / "open").mkdir(parents=True)
@@ -381,6 +399,8 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     bad_report = check_pr_guard.check_pr_guard(repo, base_sha, bad_sha, is_maintainer=False)
     assert not bad_report.ok
     kinds = {(v.path, v.kind) for v in bad_report.violations}
+    assert ("dgps/prior.json", ViolationKind.IMMUTABLE_RECORD) in kinds
+    assert ("dgps/oversized.json", ViolationKind.OVERSIZE_DGP) in kinds
     assert ("scripts/check_public.py", ViolationKind.PROTECTED_PATH) in kinds
     assert ("targets/synthetic/existing-case.v1.json", ViolationKind.IMMUTABLE_RECORD) in kinds
     assert ("challenges/open/manifest.json", ViolationKind.OUTSIDE_ALLOWLIST) in kinds

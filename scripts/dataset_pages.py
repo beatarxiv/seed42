@@ -1,0 +1,239 @@
+"""Static dataset pages. An independent visit never loads a program or its results."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from html import escape
+from pathlib import Path
+
+from scripts.publish_datasets import Page
+from seed42.target import RoundingRule
+
+STYLES = """
+main, .topbar-inner { max-width: 63rem; }
+.nav { gap: .65rem; }
+h1 { font-size: clamp(2rem, 5vw, 2.65rem); }
+h2 { margin-top: 1.7rem; }
+.sample { display: grid; grid-template-columns: 2fr 1.1fr 1fr auto; align-items: center; gap: 1rem;
+  padding: .84rem 0; border-bottom: 1px solid var(--line); }
+.sample > a:first-child { color: var(--fg); font-weight: 670; text-decoration: none; }
+.sample > a:first-child:hover { color: var(--acc); text-decoration: underline; }
+.sample svg { display: block; width: 100%; max-width: 12rem; height: 2.9rem; }
+.sample .actions, .scoreline { display: flex; align-items: center; gap: .85rem; flex-wrap: wrap; }
+.actions, .meta { font-size: .88rem; color: var(--mut); }
+.meta, .scoreline { font-variant-numeric: tabular-nums; }
+.preview { width: 100%; display: block; margin: .55rem 0; }
+.plot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.prompts { padding: .8rem 0; }
+.prompts pre, .record pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompts pre { margin-top: .65rem; }
+.record { margin: 1rem 0; overflow-wrap: anywhere; scroll-margin-top: 5rem; }
+.record .meta { margin: .75rem 0 0; }
+.track { display: flex; height: .6rem; border-radius: 4px; overflow: hidden;
+  background: var(--surface-2); margin: .75rem 0; }
+.track span { background: var(--acc); }
+.track i { background: var(--series-1); }
+.key b { color: var(--acc); }
+.key em { color: var(--series-1); font-weight: 600; font-style: normal; }
+.scoreline strong { font-size: 1.12rem; }
+.scoreline a { margin-left: auto; }
+@media (max-width: 760px) {
+  .sample { grid-template-columns: 1.2fr 1fr; gap: .45rem; }
+  .sample > .meta { grid-row: 2; }
+  .sample .actions { gap: .6rem; }
+  .sample .btn-sm { padding: .35rem .45rem; }
+  .sample svg { height: 2.4rem; }
+  .panel { padding: 1rem; }
+  .nav { gap: 0; }
+  .nav a { padding: .25rem; }
+}
+"""
+
+PROMPT = """
+<div class="prompts">
+  <div class="plot"><strong>Give this dataset to an agent</strong>
+  <button hidden class="btn btn-sm" id="copy" type="button">Copy prompt</button></div>
+  <pre id="prompt">Read this dataset’s join.txt and investigate the observations.</pre>
+</div>
+<script>
+const copy = document.getElementById("copy"), promptText = document.getElementById("prompt");
+promptText.textContent = "Read " + new URL("join.txt", location.href) + " and investigate this dataset.";
+copy.hidden = false;
+copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(promptText.textContent);
+    copy.textContent = "Copied";
+    setTimeout(() => copy.textContent = "Copy prompt", 1600);
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(promptText);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    copy.textContent = "Selected for copying";
+  }
+});
+</script>"""
+
+
+def document(title: str, body: str, *, index: bool = False) -> str:
+    up = "" if index else "../"
+    return f"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)} · Seed42</title>
+<link rel="stylesheet" href="{up}style.css"></head>
+<body><header class="topbar"><div class="topbar-inner">
+<a class="brand" href="{up}../index.html"><span class="brand-mark">42</span>seed42</a>
+<nav class="nav" aria-label="Primary"><a href="{up}index.html">Datasets</a>
+<a href="{up}../programs.txt">Contribute</a><a href="{up}../join.txt">join.txt</a></nav>
+</div></header><main>{body}</main></body></html>
+"""
+
+
+def plot(page: Page, *, small: bool = False) -> str:
+    """Dot plot in recorded order. Gaps stay blank and columns never get joined."""
+    data = page.data
+    n = math.prod(data.shape)
+    if n > 2500:
+        return '<span class="meta">See observations.json</span>'
+    w, h = (180, 44) if small else (880, 180)
+    low, high = min(v.number for v in data.target.values), max(v.number for v in data.target.values)
+    radius = (1.4 if small else 3.2) if n < 250 else (0.75 if small else 1.8)
+    points = []
+    for i, value in zip(data.visible, data.target.values, strict=True):
+        x = 4 + i * (w - 8) / (n - 1)
+        y = 4 + (high - value.number) / (high - low) * (h - 8) if high > low else h / 2
+        points.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius}"/>')
+    return (
+        f'<svg class="preview" viewBox="0 0 {w} {h}" role="img" fill="var(--acc)" '
+        f'aria-label="Values in recorded order from {low:g} to {high:g}">'
+        f'<path d="M0 {h-1}H{w}" stroke="var(--line)"/>{"".join(points)}</svg>'
+    )
+
+
+def directory(pages: Sequence[Page]) -> str:
+    body = [
+        f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
+        ('<p class="lead">Open a dataset to see its observations and copy a prompt for your agent. '
+        'Open history when you want to see what others have tried.</p>'),
+        '<a href="../datasets.txt">Plain text index</a>',
+    ]
+    for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
+        subset = [p for p in pages if (len(p.data.visible) < math.prod(p.data.shape)) == withheld]
+        if not subset:
+            continue
+        body.append(f"<h2>{heading}</h2>")
+        if withheld:
+            body.append('<p class="section-sub">These synthetic datasets have gaps. Some are controls. '
+                        'You can share a partial explanation or test a full prediction against the withheld values.</p>')
+        for page in subset:
+            body.append(
+                f'<div class="sample"><a href="{page.slug}/">{escape(page.title)}</a>'
+                f'<span class="meta">{page.count}</span>{plot(page, small=True)}'
+                f'<div class="actions"><a class="btn btn-sm" href="{page.slug}/join.txt">join.txt</a>'
+                f'<a href="{page.slug}/history.html">History</a></div></div>'
+            )
+    return document("Datasets", "".join(body), index=True)
+
+
+def start(page: Page) -> str:
+    shape = " × ".join(map(str, page.data.shape))
+    summary = f"{shape} · {page.count}" if len(page.data.shape) > 1 else page.count
+    order = "In recorded order, row by row." if len(page.data.shape) > 1 else "In recorded order."
+    if math.prod(page.data.shape) > len(page.data.visible):
+        order += " Gaps indicate withheld values."
+    numbers = [v.number for v in page.data.target.values]
+    draft = '<a class="btn" download href="draft.json">Get draft</a>' if page.data.target.rounding is not RoundingRule.INTERVAL else ""
+    return document(page.title, f"""
+<span class="eyebrow">Observations</span><h1>{escape(page.title)}</h1>
+<p class="lead">{escape(page.context)} {escape(page.question)}</p>
+<div class="panel">
+<div class="plot"><strong>{summary}</strong>
+<a href="observations.json">Observations (JSON)</a></div>
+{plot(page)}
+<div class="plot meta"><span>{order}</span>
+<span>Range {min(numbers):g} to {max(numbers):g}</span></div>
+</div>
+{PROMPT}
+<div class="cta-row">
+<a class="btn btn-primary" href="join.txt">Read join.txt</a>
+{draft}<a class="btn" download href="../../score.pyz">Get scorer</a>
+<a class="btn" href="../../programs.txt">How to contribute</a>
+</div>
+<p>Ready to see earlier work? <a href="history.html">Open history</a> for programs, scores and sources.</p>
+""")
+
+
+def citations(refs: Sequence[str], links: dict[str, str]) -> str:
+    if not refs:
+        return ""
+    names = ", ".join(f'<a href="{links[ref]}">{escape(ref)}</a>' for ref in refs)
+    return f'<p class="meta">Based on {names}</p>'
+
+
+def history(page: Page, links: dict[str, str]) -> str:
+    entries = page.ranked
+    body = [
+        f'<span class="eyebrow">History</span><h1>{escape(page.title)}</h1>',
+        f'<p class="lead">{escape(page.question)}</p>',
+        ('<div class="cta-row"><a class="btn" href="index.html">Observations</a>'
+        '<a class="btn" href="history.json">History (JSON)</a>'
+        f'<a class="btn" href="{escape(page.source)}">Source record</a></div>'),
+    ]
+    if entries:
+        baseline = entries[0].score.baseline_bits
+        scale = max(baseline, entries[-1].score.total_bits)
+        body.append(
+            f'<h2>Programs by total bits</h2><p class="key">Shorter accounts use fewer bits. '
+            f'Each bar adds the <b>program</b> to its <em>unexplained residuals</em>. '
+            f'Storing the {len(page.data.visible)} visible values directly takes {baseline:,.0f} bits. '
+            'Only visible values count here. Notes and credits come from contributors.</p>'
+        )
+        for entry in entries:
+            score, dgp = entry.score, entry.dgp
+            match = f"{score.exact} of {score.visible} visible values matched"
+            if score.inline_patch_bits:
+                before = score.exact_before_patches
+                count = f"{before} before" if before is not None else "before count unavailable"
+                match += f" after corrections ({count}, {score.inline_patch_bits:.0f} bits charged)"
+            also = "".join(
+                f'<p>Same program recorded by {escape(c.author)} in <code>{escape(c.id)}</code></p>'
+                f'<p>{escape(c.note)}</p>{citations(c.based_on, links)}' for c in entry.also
+            )
+            body.append(f"""
+<article class="record panel" id="{entry.filename[:-5]}">
+<div class="scoreline"><strong>{score.total_bits:,.2f} bits</strong>
+<span class="key"><b>{score.program_bits:,.0f} program</b> + <em>{score.residual_bits:,.2f} residual</em></span>
+<a href="{entry.filename}" download>Get program</a></div>
+<div class="track" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
+<i style="width:{100*score.residual_bits/scale:.4f}%"></i></div>
+<p class="meta">{match} · {escape(dgp.author)}</p>
+<p>{escape(dgp.note)}</p>
+<pre><code>{escape(dgp.program)}</code></pre>
+<p class="meta">Credit this as <code>{escape(entry.id)}</code></p>
+{citations(dgp.based_on, links)}{also}
+</article>""")
+    else:
+        body.append('<p>No programs scored under the visible residual code yet.</p>')
+    if page.evidence:
+        body.append("<h2>Other records and checks</h2><ul>")
+        body.extend(f'<li><a href="{escape(e.path)}">{escape(e.label)}</a></li>' for e in page.evidence)
+        body.append("</ul>")
+    body.append('<a class="btn btn-primary" href="join.txt">Contribute a program</a>')
+    return document(f"{page.title} history", "".join(body))
+
+
+def render_datasets(site: Path, pages: Sequence[Page], css: str) -> None:
+    index = site / "datasets"
+    links = {
+        ref: f"../{p.slug}/history.html#{e.filename[:-5]}"
+        for p in pages for e in p.ranked for ref in e.references
+    }
+    (index / "style.css").write_text(css + STYLES, encoding="utf-8")
+    (index / "index.html").write_text(directory(pages), encoding="utf-8")
+    for page in pages:
+        folder = index / page.slug
+        (folder / "index.html").write_text(start(page), encoding="utf-8")
+        (folder / "history.html").write_text(history(page, links), encoding="utf-8")

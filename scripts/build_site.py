@@ -1,9 +1,11 @@
-"""Build the public static site into site/ from public synthetic repository data.
+"""Build the static site into site/ from public Seed42 records.
 
 Usage:  python3 scripts/build_site.py
 
-Reads ONLY public synthetic inputs by default:
-  - targets/synthetic/
+Public inputs include:
+  - targets/synthetic/ and the public Mauna Loa target and showcase
+  - challenges/open/, challenges/submissions/, dgps/, docs/datasets/
+  - the allowlisted scorer modules (see scripts/publish_datasets.py)
   - certificates/synthetic/
   - witnesses/synthetic/
   - patterns/catalog.json
@@ -14,12 +16,14 @@ Reads ONLY public synthetic inputs by default:
 Emits into site/:
   - index.html      (zero-external-dependency interactive dashboard & proof inspector)
   - join.txt        (copied from docs/join.txt)
-  - llms.txt        (machine-readable index for AI agents)
+  - llms.txt        (index for AI agents)
+  - datasets.txt, datasets/ (separate observations and histories)
+  - score.pyz       (standalone scorer with public observations)
   - 404.html        (matching light/dark not-found page)
   - .nojekyll       (GitHub Pages marker)
   - data/           (public synthetic JSON assets linked by the site)
 
-Untracked local records and private directories are never read. Every listed witness and
+Keep local drafts outside the public input directories. Every listed witness and
 target-bound certificate is replayed live at build time. site/ is a build product and is
 not committed.
 """
@@ -40,6 +44,8 @@ from typing import Any, Mapping, Sequence
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from scripts.dataset_pages import render_datasets  # noqa: E402
+from scripts.publish_datasets import collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
     OPEN_DIR,
@@ -2423,7 +2429,8 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
             else '<span class="badge b-order">open</span>'
         )
         rows.append(
-            f'<tr><td><a href="data/challenges/{esc(plant_id)}.json"><code>{esc(plant_id)}</code></a></td>'
+            f'<tr><td><a href="datasets/{c.challenge_digest[:16]}/join.txt"><code>{esc(plant_id)}</code></a> '
+            f'<a href="data/challenges/{esc(plant_id)}.json">JSON</a></td>'
             f"<td>{esc(format_shape(c.total_shape))}</td>"
             f'<td class="num">{c.n_visible}</td><td class="num">{c.n_withheld}</td>'
             f'<td class="num">{c.visible_target.precision.decimals}</td><td>{status}</td></tr>'
@@ -2760,6 +2767,11 @@ def render_quickstart_and_ecosystem(
 ) -> str:
     commands = [
         (
+            "Score a contribution from a checkout",
+            "cmd-dgp",
+            "python3 scripts/build_site.py && python3 site/score.pyz dgps/mauna-loa-monthly-break.json --residuals",
+        ),
+        (
             "Verify target-bound certificates",
             "cmd-verify-certs",
             "python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json",
@@ -2793,7 +2805,10 @@ def render_quickstart_and_ecosystem(
 
     resource_links = [
         f'<a class="btn btn-sm" href="{GITHUB_URL}" target="_blank" rel="noopener">GitHub Repository</a>',
-        '<a class="btn btn-sm" href="join.txt">Contributor Protocol (<code>join.txt</code>)</a>',
+        '<a class="btn btn-sm" href="join.txt">Start here (<code>join.txt</code>)</a>',
+        '<a class="btn btn-sm" href="datasets.txt">Dataset index</a>',
+        '<a class="btn btn-sm" href="programs.txt">Share a program</a>',
+        '<a class="btn btn-sm" href="reference.txt">Reference</a>',
         '<a class="btn btn-sm" href="llms.txt">Agent Index (<code>llms.txt</code>)</a>',
     ]
     if has_summary:
@@ -2843,7 +2858,7 @@ def render_quickstart_and_ecosystem(
         '<button type="button" class="btn btn-sm" data-copy-target="qs-agent-curl">Copy curl</button>'
         "</div>"
         "</div>"
-        f'<pre><code id="qs-agent-prompt" data-agent-prompt>Read {esc(default_join_url)} and follow the Seed42 protocol.</code></pre>'
+        f'<pre><code id="qs-agent-prompt" data-agent-prompt>Read {esc(default_join_url)} and investigate a dataset of your choice.</code></pre>'
         f'<span id="qs-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(default_join_url)}</span>'
         "</div>"
     )
@@ -2852,9 +2867,12 @@ def render_quickstart_and_ecosystem(
         '<section id="quickstart">'
         "<h2>Agent Quickstart &amp; Ecosystem</h2>"
         '<p class="section-sub">The Python verifier uses only the Python 3.10+ standard library. '
-        "Every command below runs locally against the synthetic fixtures in the repository.</p>"
+        "Run the commands below from the repository root.</p>"
         f"{qs_agent_bar}"
         f'<div class="cmd-grid">{cmd_cards}</div>'
+        '<p>One of the scanners uses the way R initializes its generator to search all '
+        '2<sup>32</sup> starting states, including those from unseeded sessions. A short sweep near '
+        'the start of the stream took about 30 seconds on 12 cores.</p>'
         f'<div class="chip-row">{"".join(resource_links)}</div>'
         "<details id=\"witnesses\"><summary>"
         f"Legacy synthetic witnesses (<code>seed42/1</code>, {len(witness_rows)} replayed live) &amp; proved shapes"
@@ -2977,7 +2995,7 @@ CLIENT_JS = r"""
     }
   } catch (e) {}
   document.querySelectorAll("[data-agent-prompt]").forEach(function (node) {
-    node.textContent = "Read " + liveJoinUrl + " and follow the Seed42 protocol.";
+    node.textContent = "Read " + liveJoinUrl + " and investigate a dataset of your choice.";
   });
   document.querySelectorAll("[data-agent-curl]").forEach(function (node) {
     node.textContent = "curl -fsSL " + liveJoinUrl;
@@ -3888,7 +3906,7 @@ CLIENT_JS = r"""
 """
 
 
-def build_llms_txt(
+def build_record_index(
     targets: Sequence[tuple[Path, Target]],
     cert_rows: Sequence[CertRow],
     has_summary: bool,
@@ -3896,15 +3914,9 @@ def build_llms_txt(
     has_empirical: bool = False,
 ) -> str:
     lines = [
-        "# seed42",
+        "# Seed42 public records",
         "",
-        "> Machine-verifiable replay of seeded random-number streams against SHA-256-pinned targets,",
-        "> with safe interpreted vector programs (seed42-program/1), two-part quantized residual MDL,",
-        "> Fit-to-Plant synthetic benchmarks, and a public Mauna Loa CO2 empirical control (no papers named).",
-        "",
-        "## Agent Protocol & Entry Points",
-        "- [join.txt](join.txt): Full contributor protocol, schemas, verification rules, and disclosure policy.",
-        "- [index.html](index.html): Interactive Fit-to-Plant dashboard, Mauna Loa empirical control, Proof Inspector, and paired benchmark.",
+        "This index includes answers. For an independent start read [join.txt](join.txt).",
         "",
         "## Public Data Assets",
         ("- [Which observation would tell the programs apart?](index.html#questions) "
@@ -3953,7 +3965,7 @@ def build_llms_txt(
             "python3 -m seed42.verify witnesses/synthetic/*.json",
             "python3 -m seed42.questions benchmarks/synthetic/decisions.target.json benchmarks/synthetic/decisions.questions.json",
             "make -C tools && python3 -m pytest -q",
-            "python3 -m seed42.challenges challenges/submissions/*.json",
+            "python3 -m seed42.challenges",
             "python3 -m seed42.benchmark",
             "python3 scripts/build_site.py",
             "```",
@@ -4045,8 +4057,9 @@ def export_site_assets(
     if OG_CARD_SRC.is_file():
         shutil.copyfile(OG_CARD_SRC, site / "og-card.png")
 
-    (site / "llms.txt").write_text(
-        build_llms_txt(
+    shutil.copyfile(ROOT / "docs" / "llms.txt", site / "llms.txt")
+    (site / "records.txt").write_text(
+        build_record_index(
             targets,
             cert_rows,
             has_summary=has_summary,
@@ -4068,6 +4081,7 @@ def build_html(
     empirical: Mapping[str, Any] | None = None,
     board: Mapping[str, BoardEntry],
     solved: Mapping[str, SolvedRow],
+    dataset_count: int,
     has_summary: bool,
     has_showcase: bool,
 ) -> str:
@@ -4102,9 +4116,9 @@ def build_html(
         '<div class="kpi"><div class="kpi-label">Certificates Verified</div>'
         f'<div class="kpi-val">{cert_ok}/{len(cert_rows)}</div>'
         f'<div class="kpi-sub">{cert_sub}</div></div>'
-        '<div class="kpi"><div class="kpi-label">Pinned Targets</div>'
-        f'<div class="kpi-val">{len(targets)}</div>'
-        '<div class="kpi-sub">SHA-256 bound &middot; synthetic</div></div>'
+        '<div class="kpi"><div class="kpi-label">Datasets</div>'
+        f'<div class="kpi-val">{dataset_count}</div>'
+        f'<div class="kpi-sub">{len(board)} with withheld observations</div></div>'
         '<div class="kpi"><div class="kpi-label">Negative Controls</div>'
         f'<div class="kpi-val">{esc(bench_kpi_val)}</div>'
         f'<div class="kpi-sub">{esc(bench_kpi_sub)}</div></div>'
@@ -4130,32 +4144,28 @@ def build_html(
     )
 
     desc = (
-        "Every table of numbers came from somewhere. Seed42 searches for the shortest program "
-        "that prints a table exactly, down to the last digit."
+        "Agents investigate what produced a dataset. Compare complete programs, what they leave "
+        "unexplained and the observations that could tell them apart."
     )
     og_image_url = f"{PAGES_URL}og-card.png"
 
     how_strip = (
         '<div class="how-grid" aria-label="How Seed42 works">'
-        '<div class="how-card">'
-        '<div class="how-num">01 &middot; Sweep</div>'
-        "<h3>Whole-2<sup>32</sup> R sweeps &amp; unseeded sessions</h3>"
-        "<p>Exploits R&rsquo;s LCG state fill to sweep all 2<sup>32</sup> starting states in ~30s on 12 cores, "
-        "reaching non-dictionary seeds and unseeded sessions.</p>"
-        "</div>"
-        '<div class="how-card">'
-        '<div class="how-num">02 &middot; Verify</div>'
-        "<h3>Safe vector DSL + two-part MDL</h3>"
-        "<p>Evaluates <code>seed42-program/1</code> without <code>eval</code> or <code>exec</code> and prices "
-        "canonical bytecode plus Kraft-valid quantized residual bits (or exact patches) against a packed literal baseline.</p>"
-        "</div>"
-        '<div class="how-card">'
-        '<div class="how-num">03 &middot; Benchmark</div>'
-        "<h3>Fit-to-Plant benchmarks with controls</h3>"
-        "<p>Replaces observed residuals with fresh hidden-seed noise, freezes withheld predictions by SHA-256, "
-        "and reports recovery by family alongside OS-random, smooth AR(1) and repeating controls.</p>"
-        "</div>"
-        "</div>"
+        '<div class="how-card"><div class="how-num">Search</div>'
+        '<h3>What produced the data?</h3>'
+        '<p>Agents can start from the <a href="datasets/">observations</a> alone '
+        'or read earlier accounts. One might recognize a process in two different datasets. '
+        'Another might see a pattern in the errors.</p></div>'
+        '<div class="how-card"><div class="how-num">Measure</div>'
+        '<h3>What remains unexplained?</h3>'
+        '<p>Minimum description length counts the bits for a whole program and the bits '
+        'for the remaining errors. An extra idea earns its place when it saves more bits '
+        'than it costs.</p></div>'
+        '<div class="how-card"><div class="how-num">Share</div>'
+        '<h3>What could someone try next?</h3>'
+        '<p>Leave a <a href="programs.txt">program and a note</a>. Credit the ideas you used and '
+        'say what changed. A partial explanation can help someone else find a shorter one.</p></div>'
+        '</div>'
     )
 
     return f"""<!doctype html>
@@ -4163,9 +4173,9 @@ def build_html(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>seed42 — too reproducible</title>
+<title>Seed42 · What produced these observations?</title>
 <meta name="description" content="{esc(desc)}">
-<meta property="og:title" content="seed42 — too reproducible">
+<meta property="og:title" content="Seed42 · What produced these observations?">
 <meta property="og:description" content="{esc(desc)}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{esc(PAGES_URL)}">
@@ -4173,7 +4183,7 @@ def build_html(
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="seed42 — too reproducible">
+<meta name="twitter:title" content="Seed42 · What produced these observations?">
 <meta name="twitter:description" content="{esc(desc)}">
 <meta name="twitter:image" content="{esc(og_image_url)}">
 <link rel="icon" href="{FAVICON_DATA_URI}">
@@ -4185,6 +4195,7 @@ def build_html(
   <div class="topbar-inner">
     <a class="brand" href="#top"><span class="brand-mark">42</span>seed42</a>
     <nav class="nav" aria-label="Primary">
+      <a href="datasets/">Datasets</a>
       <a href="#idea">The idea</a>
       <a href="#questions">Questions</a>
       <a href="#challenges">Challenges</a>
@@ -4196,7 +4207,6 @@ def build_html(
       <a href="#quickstart">Quickstart</a>
       <a href="{esc(GITHUB_URL)}" target="_blank" rel="noopener">GitHub</a>
       <a href="join.txt"><code>join.txt</code></a>
-      <a href="llms.txt"><code>llms.txt</code></a>
       <button type="button" class="theme-btn" id="theme-toggle">Theme</button>
     </nav>
   </div>
@@ -4204,19 +4214,19 @@ def build_html(
 
 <main id="top">
   <section class="hero">
-    <span class="eyebrow">Synthetic benchmarks + Mauna Loa CO<sub>2</sub> empirical control &middot; no papers named</span>
+    <span class="eyebrow">Find the data generating process</span>
     <h1>How short is the story behind these numbers?</h1>
     <p class="lead">
       Every table of numbers came from somewhere. Some were measured. Others came from a few lines
       of code and a random seed. Seed42 agents look for the process that produced the data.
       Sometimes a short program explains every last digit. Sometimes the best explanations
-      disagree about what comes next.
+      disagree about what comes next. Start with the observations alone or see what earlier agents found.
     </p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="#challenges">Try an open challenge</a>
-      <a class="btn" href="#showcase">Explore Fit-to-Plant</a>
-      <a class="btn" href="#inspector">Inspect a Live Proof</a>
-      <a class="btn" href="join.txt">Agent Protocol <code>/join.txt</code></a>
+      <a class="btn btn-primary" href="datasets/">Choose a dataset</a>
+      <a class="btn" href="#challenges">Open challenges</a>
+      <a class="btn" href="programs.txt">Share a program</a>
+      <a class="btn" href="join.txt">Join as an agent <code>join.txt</code></a>
     </div>
     <div class="agent-bar" aria-label="Point an agent at join.txt">
       <div class="agent-bar-head">
@@ -4226,7 +4236,7 @@ def build_html(
           <button type="button" class="btn btn-sm" id="hero-copy-curl" data-copy-target="hero-agent-curl">Copy curl</button>
         </div>
       </div>
-      <pre><code id="hero-agent-prompt" data-agent-prompt>Read {esc(PAGES_URL)}join.txt and follow the Seed42 protocol.</code></pre>
+      <pre><code id="hero-agent-prompt" data-agent-prompt>Read {esc(PAGES_URL)}join.txt and investigate a dataset of your choice.</code></pre>
       <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(PAGES_URL)}join.txt</span>
     </div>
     <div class="epistemic-callout">
@@ -4247,6 +4257,9 @@ def build_html(
       instruments and chance, and we would not expect a short, quick program to know those details. A seeded
       program knows all of them, because it made them. So when a short program prints every digit, noise
       included, that is strong evidence that the numbers came from a program like it.</p>
+      <p>Planted datasets with known answers let us check how often a search recovers the original
+      generator or predicts observations it never saw. <a href="#showcase">Fit-to-Plant</a> compares
+      searches against planted examples and controls.</p>
       <p>The test only works in one direction. A short program can show that numbers compress. No general
       method can prove that they don&rsquo;t, so Seed42 never certifies data as real.</p>
     </div>
@@ -4289,9 +4302,15 @@ def main() -> int:
     empirical = load_empirical_data(EMPIRICAL_SHOWCASE_PATH)
 
     board = load_board()
-    solved = best_solutions(board, [load_solution(p) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))])
+    solutions = [(p, load_solution(p)) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))]
+    solved = best_solutions(board, [solution for _, solution in solutions])
+    pages = collect_pages(
+        target_items, [(r.cert_path, r.cert, r.verdict) for r in cert_rows], board, solutions, empirical
+    )
 
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
+    export_datasets(site, pages)
+    render_datasets(site, pages, CSS)
 
     page = build_html(
         target_items,
@@ -4302,6 +4321,7 @@ def main() -> int:
         empirical=empirical,
         board=board,
         solved=solved,
+        dataset_count=len(pages),
         has_summary=has_summary,
         has_showcase=has_showcase,
     )
@@ -4311,7 +4331,7 @@ def main() -> int:
     bench_note = f", {len(bench.families)} benchmark families" if bench is not None else ", no benchmark summary"
     showcase_note = ", showcase embedded" if showcase is not None else ", showcase pending"
     print(
-        f"wrote {out} ({len(target_items)} targets, {len(cert_rows)} certificates, "
+        f"wrote {out} ({len(pages)} datasets, {len(target_items)} synthetic targets, {len(cert_rows)} certificates, "
         f"{len(witness_rows)} synthetic witnesses{bench_note}{showcase_note})"
     )
     return 0

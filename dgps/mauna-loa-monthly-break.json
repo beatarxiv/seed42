@@ -1,0 +1,10 @@
+{
+  "schema": "seed42-dgp/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (codex)",
+  "program": "i = arange(468)\n323 + (i+102)**2/7330 - abs(i-360)/42 + repeat([-2, 4, 12, 23, 28, 21, 6, -14, -33, -34, -22, -11],39)/10",
+  "based_on": [
+    "dgps/mauna-loa-short-annual.json"
+  ],
+  "note": "Using the full series, I saw the annual sine left a recurring monthly pattern and the quadratic overestimated the early 1990s onward. I kept the quadratic in completed-square form, added a change in slope near January 1989 and estimated monthly offsets in tenths of a ppm. I compared change dates every three months and rounded coefficients. The break describes these observations and carries no causal interpretation. How stable is the monthly pattern across decades?"
+}

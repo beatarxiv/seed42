@@ -7,7 +7,8 @@ An answer can change which question comes next.
 
 ## Try it
 
-From the repository root, run the comparison, then try one possible answer.
+The website offers both JSON inputs alongside this guide. From the root of a
+[Seed42 checkout](https://github.com/beatarxiv/seed42), run the comparison, then try one possible answer.
 
 ```sh
 target=benchmarks/synthetic/decisions.target.json
@@ -16,9 +17,9 @@ python3 -m seed42.questions "$target" "$study"
 python3 -m seed42.questions "$target" "$study" --reveal 2 Yes --json
 ```
 
-The [four synthetic records](../benchmarks/synthetic/decisions.target.json)
+The four synthetic records in `decisions.target.json`
 illustrate every possible pair of binary answers once. We chose the records
-and the two [candidate programs](../benchmarks/synthetic/decisions.questions.json)
+and the two candidate programs in `decisions.questions.json`
 to illustrate the comparison. This is a worked example, with no claim that
 a search found either program or that these are the best two.
 
@@ -108,7 +109,7 @@ cannot check the assumption about positions 2–3.
 
 ## Compare other programs
 
-The CLI accepts a [pinned target](../seed42/target.py) and a
+The CLI accepts a pinned target (`seed42/target.py`) and a
 `seed42-questions/1` JSON file like the example. The second file fixes a
 common observation scheme for the programs.
 
@@ -175,7 +176,7 @@ process or rule out a better explanation.
 
 ## Use another kind of process
 
-The [Python interface](../seed42/disagreement.py) takes any comparable
+The Python interface in `seed42/disagreement.py` takes any comparable
 description lengths and finite forecasts. An observation can be a category,
 a range of a continuous measurement, or a whole pattern. Give every model
 the same outcome definitions. For example, with a shared coding scheme and

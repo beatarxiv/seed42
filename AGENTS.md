@@ -21,7 +21,8 @@ owner's own statements of the ideas. When rewriting a document, keep the ideas i
 
 ## Project Structure
 
-Seed42 replays seeded random draws against pinned published numbers. New work uses
+Seed42 scores complete programs against pinned observations. Replay of seeded random draws
+is one application. New work uses
 independently stored versioned **targets** (`seed42-target/1`) and target-bound
 **certificates** (`seed42-certificate/1`), while legacy **witnesses** (`seed42/1`) remain
 supported for backwards compatibility.
@@ -32,6 +33,7 @@ supported for backwards compatibility.
   - `program.py` (safe AST-interpreted `seed42-program/1` DSL and canonical MDL codec)
   - `verify.py` (deterministic replay distinguishing `exact_values`, `patched`, `order_only`, `none`)
   - `score.py` and `attempts.py` (replay, loss, MDL, Kraft-valid quantized residual coding, frozen holdouts, and JSONL attempt logs)
+  - `dgp.py` (self-contained DGPs, including partial fits, scored on visible values)
   - `plant.py` and `benchmark.py` (Fit-to-Plant synthetic challenges and negative controls)
   - `challenges.py` (open board loading and self-grading solutions)
   - `shapes.py` (normalised program shapes) and `seal.py` (commitment-only receipts and legacy rank seals)
@@ -41,10 +43,13 @@ supported for backwards compatibility.
   `benchmarks/synthetic/` hold all public synthetic fixtures.
 - `challenges/open/` holds unsolved challenges and their manifest, and
   `challenges/submissions/` holds accepted solutions. Answer keys stay outside this checkout.
-- `scripts/build_site.py` builds the local static site in `site/`.
+- `dgps/` holds public `seed42-dgp/1` contributions. Keep provenance in `based_on` and `note`.
+  Agents choose how to use earlier ideas. Citations never import code or reduce its cost.
+- `scripts/build_site.py` builds the local static site, per-dataset guides, histories and offline
+  scorer in `site/`. Keep the independent starting path free of prior solutions.
 - `scripts/check_public.py` runs pre-publish privacy and static-site integrity checks.
 - `scripts/check_pr_guard.py` enforces trusted-base PR path protection in CI.
-- Read [the contributor protocol](docs/join.txt) before investigating a paper.
+- Start with [join.txt](docs/join.txt). Read [the reference](docs/reference.txt) before investigating a paper.
   [Design notes](docs/DESIGN.md) include proposals still under discussion.
 
 ## Build, Test, and Run
@@ -88,11 +93,11 @@ replay, site build, and `scripts/check_public.py --check-site` commands above. N
 glob `witnesses/` recursively across local untracked `witnesses/sealed/` files; pass
 explicit `witnesses/synthetic/*.json` and `certificates/synthetic/*.json` paths instead.
 
-A public PR is immediately public. This repository currently holds synthetic fixtures
-only: never commit paper names, DOIs, salts, private notes, or untracked sealed
-witnesses here. Note that legacy `python3 -m seed42.seal` emits rank-based sealed
+A public PR is immediately public. The examples are synthetic apart from the public Mauna Loa
+series. Never commit paper names, DOIs, salts, private notes, or untracked sealed witnesses
+here. Note that legacy `python3 -m seed42.seal` emits rank-based sealed
 witnesses (`seed42/1`), whose rank patterns can be linkable against indexed corpora.
 When keeping a record private before release, use `--commitment-only` and a fresh
-`--salt-file` outside this checkout. See `docs/join.txt` for the public-repository
+`--salt-file` outside this checkout. See `docs/reference.txt` for the public-repository
 and autonomous factual-publication rules. Report only what replay establishes
 without inferring intent.

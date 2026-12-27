@@ -1,0 +1,3 @@
+Two answers per person
+Four hypothetical people answered a question twice. Each row records one person's answers in order. Zero means no and one means yes.
+What would you expect from a third answer? What further evidence could change your mind?

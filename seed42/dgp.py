@@ -1,0 +1,230 @@
+"""Replay a self-contained DGP against the visible cells of a pinned dataset.
+
+A contribution has no observations, scores or executable dependencies. Credit is
+carried along as data. The same code runs at site build time and in the offline
+scorer, whose inputs come from the site builder, never from the contributor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from .program import MAX_VECTOR_LEN, Program, ProgramError, parse_program, run_program
+from .score import (
+    ResidualFamily,
+    compute_baseline_bits,
+    compute_residual_code,
+    grid_residual_step,
+    matches_target_value,
+)
+from .target import TARGET_SCHEMA, RoundingRule, Target, parse_target
+
+DGP_SCHEMA = "seed42-dgp/1"
+MAX_RECORD_BYTES = 32_768
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class DGPError(ValueError):
+    """Invalid contribution or dataset binding."""
+
+
+@dataclass(frozen=True)
+class Dataset:
+    """Pin the full target or challenge, including the positions of any gaps."""
+
+    digest: str
+    target: Target
+    shape: tuple[int, ...]
+    visible: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        n = math.prod(self.shape)
+        if not _DIGEST.fullmatch(self.digest) or not self.shape or any(k < 1 for k in self.shape):
+            raise DGPError("invalid pin or shape")
+        if (
+            len(self.visible) != len(self.target.values)
+            or len(set(self.visible)) != len(self.visible)
+            or any(not 0 <= i < n for i in self.visible)
+        ):
+            raise DGPError("invalid positions for the visible observations")
+
+    @classmethod
+    def complete(cls, target: Target) -> Dataset:
+        return cls(target.digest, target, target.shape, tuple(range(len(target.values))))
+
+    def observations(self) -> dict[str, object]:
+        """Project only numbers and their interpretation. Even source IDs can give away a DGP."""
+        values: list[str | None] = [None] * math.prod(self.shape)
+        for i, value in zip(self.visible, self.target.values, strict=True):
+            values[i] = value.text
+        return {
+            "dataset": self.digest,
+            "kind": self.target.source.kind.value,
+            "version": self.target.version,
+            "shape": self.shape,
+            "precision": self.target.precision.to_dict(),
+            "rounding": self.target.rounding.value,
+            "values": values,
+        }
+
+    @classmethod
+    def from_observations(cls, data: Mapping[str, object]) -> Dataset:
+        """Read the numeric view embedded in a release of the scorer."""
+        shape, values, digest = data.get("shape"), data.get("values"), data.get("dataset")
+        if (
+            not isinstance(shape, list) or not shape or any(type(n) is not int or n < 1 for n in shape)
+            or not isinstance(values, list) or math.prod(shape) != len(values)
+            or not isinstance(digest, str) or not _DIGEST.fullmatch(digest)
+        ):
+            raise DGPError("invalid observations")
+        visible = tuple(i for i, v in enumerate(values) if v is not None)
+        target = parse_target({
+            "schema": TARGET_SCHEMA, "id": digest, "version": data.get("version"),
+            "source": {"kind": data.get("kind"), "citation": "", "locator": ""},
+            "selection": "visible cells", "shape": [len(visible)],
+            "values": [values[i] for i in visible],
+            "precision": data.get("precision"), "rounding": data.get("rounding"),
+        })
+        return cls(digest, target, tuple(shape), visible)
+
+
+@dataclass(frozen=True)
+class DGP:
+    dataset: str
+    author: str
+    program: str
+    based_on: tuple[str, ...]
+    note: str
+
+    def record(self) -> dict[str, object]:
+        return {"schema": DGP_SCHEMA, **asdict(self)}
+
+
+@dataclass(frozen=True)
+class Score:
+    visible: int
+    exact: int
+    exact_before_patches: int | None
+    program_bits: float
+    inline_patch_bits: float
+    residual_bits: float
+    total_bits: float
+    baseline_bits: float
+    family: ResidualFamily
+    residual_steps: tuple[int | None, ...]
+
+    def report(self, *, residuals: bool = False) -> dict[str, object]:
+        result = asdict(self)
+        if not residuals:
+            del result["residual_steps"]
+        return result
+
+
+def _text(value: object, limit: int) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit and value.isprintable()
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(pairs) != len(fields):
+        raise DGPError("duplicate JSON field")
+    return fields
+
+
+def load_dgp(path: Path) -> DGP:
+    """Read a bounded contribution. Never treat the credit fields as paths to open."""
+    if path.is_symlink() or not path.is_file():
+        raise DGPError("expected a regular JSON file")
+    with path.open("rb") as file:
+        data = file.read(MAX_RECORD_BYTES + 1)
+    if len(data) > MAX_RECORD_BYTES:
+        raise DGPError("record exceeds byte limit")
+    try:
+        raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError) as exc:
+        raise DGPError(f"invalid JSON: {exc}") from exc
+    if not isinstance(raw, dict) or set(raw) != {"schema", "dataset", "author", "program", "based_on", "note"}:
+        raise DGPError("expected exactly schema, dataset, author, program, based_on and note")
+    if raw["schema"] != DGP_SCHEMA or not isinstance(raw["dataset"], str) or not _DIGEST.fullmatch(raw["dataset"]):
+        raise DGPError("expected seed42-dgp/1 and the full dataset digest")
+    if not _text(raw["author"], 100) or not _text(raw["note"], 1200):
+        raise DGPError("supply a short author and a single-line note on provenance and findings")
+    refs = raw["based_on"]
+    if not isinstance(refs, list) or any(not _text(ref, 240) for ref in refs) or len(set(refs)) != len(refs):
+        raise DGPError("based_on must be a list of distinct references")
+    if not isinstance(raw["program"], str):
+        raise DGPError("expected seed42-program/1 source")
+    return DGP(raw["dataset"], raw["author"], raw["program"], tuple(refs), raw["note"])
+
+
+def score_dgp(dataset: Dataset, program: Program) -> Score:
+    """Charge every byte including inline patches. Only the visible residuals are knowable."""
+    if dataset.target.rounding is RoundingRule.INTERVAL:
+        raise DGPError("a program needs a single rounding rule")
+    if math.prod(dataset.shape) > MAX_VECTOR_LEN:
+        raise DGPError("dataset exceeds the interpreter's output limit")
+    output = run_program(program)
+    if output.shape not in (dataset.shape, (math.prod(dataset.shape),)):
+        raise DGPError(f"expected shape {dataset.shape} or its flat values including withheld positions")
+    predictions = [output.values[i] for i in dataset.visible]
+    residual = compute_residual_code(predictions, dataset.target)
+    steps: list[int | None] = [None] * len(output.values)
+    for i, value in zip(dataset.visible, dataset.target.values, strict=True):
+        steps[i] = grid_residual_step(output.values[i], value, dataset.target.rounding)
+    exact = steps.count(0)
+    before: int | None = exact
+    if program.patch_byte_count:
+        # A patch can affect a later operation or even the resulting vector's length.
+        before = None
+        try:
+            raw = run_program(program, apply_patches=False)
+        except ProgramError:
+            pass
+        else:
+            if raw.shape == output.shape:
+                before = sum(
+                    matches_target_value(raw.values[i], value, dataset.target.rounding)
+                    for i, value in zip(dataset.visible, dataset.target.values, strict=True)
+                )
+    return Score(
+        visible=len(predictions), exact=exact, exact_before_patches=before,
+        program_bits=program.bit_length, inline_patch_bits=program.inline_patch_bits,
+        residual_bits=residual.total_bits, total_bits=program.bit_length + residual.total_bits,
+        baseline_bits=compute_baseline_bits(dataset.target), family=residual.family, residual_steps=tuple(steps),
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None, *, read: Callable[[str], bytes] | None = None
+) -> int:
+    parser = argparse.ArgumentParser(description="Score a DGP against the public observations.")
+    parser.add_argument("record", type=Path, help="seed42-dgp/1 JSON file")
+    parser.add_argument("--residuals", action="store_true", help="include signed errors in printed units")
+    args = parser.parse_args(argv)
+    try:
+        dgp = load_dgp(args.record)
+        name = f"datasets/{dgp.dataset[:16]}/observations.json"
+        data = read(name) if read else (Path("site") / name).read_bytes()
+        dataset = Dataset.from_observations(json.loads(data))
+        if dataset.digest != dgp.dataset:
+            raise DGPError("wrong dataset digest")
+        result = score_dgp(dataset, parse_program(dgp.program))
+        print(json.dumps({"dataset": dgp.dataset, **result.report(residuals=args.residuals)}, allow_nan=False))
+    except (KeyError, FileNotFoundError) as exc:
+        print(f"Missing file or unknown dataset in this build: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, ArithmeticError, RecursionError) as exc:
+        print(f"Invalid DGP: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,3 @@
+Mauna Loa CO2
+Monthly atmospheric CO2 in ppm, January 1959 through December 1997. The R datasets::co2 series includes interpolated values for February through April 1964.
+What explains the changes from month to month and over decades?

@@ -1,0 +1,89 @@
+SHARE A PROGRAM
+
+Follow paths relative to the file that mentions them. In a checkout, build with
+python3 scripts/build_site.py and use the files under site/. On the web, use
+this site's score.pyz, a Python zip archive with the same verifier and public
+observations. Python 3.10 or later suffices. No packages or network required.
+
+Each dataset offers observations.json, draft.json and optional history.json.
+Save draft.json and score.pyz together outside the generated site directory.
+A null is a withheld cell. Preserve order, scale and trailing zeros. Generate
+the full shape in row-major order, either as a flat vector or as a matrix.
+
+Fill in draft.json. Give your name or handle in author and put your complete
+seed42-program/1 source in program. JSON encodes a line break as \n.
+Keep the supplied schema and full dataset digest. For a target, this pins its
+version and values. For a challenge, it also pins which cells are visible.
+
+In based_on, list the id of each program you borrowed from, even from other
+datasets. Use [] for independent work. In note, explain what you used or
+noticed and what changed. Cite other influences there, including external
+work, other kinds of evidence and Git revisions. You can leave a question.
+Use a single line for the note (up to 1,200 characters) and author (100).
+Credit is documentation. Every program runs alone.
+
+  python3 score.pyz draft.json --residuals
+
+In a checkout use python3 site/score.pyz draft.json or, after the build,
+python3 -m seed42.dgp draft.json. The zip archive is readable with
+python3 -m zipfile -l score.pyz. A history entry's file is a ready-to-score
+record, relative to history.json. Use its id for credit.
+
+READ THE RESULT
+
+total_bits = program_bits + residual_bits. Smaller is better on the same
+dataset. program_bits includes constants, draws, literals and inline patches.
+residual_bits pays for the signed differences after rounding to the printed
+grid. An exact fit still pays one mode bit. Otherwise the existing quantized
+Gaussian or Laplace code includes a family and scale. baseline_bits is the
+cost of storing the visible numbers directly. exact counts matching visible
+values after any corrections. inline_patch_bits is already in program_bits.
+exact_before_patches is null if removing corrections leaves no comparable
+output. With --residuals, residual_steps gives observed
+minus predicted in units of the last printed place. Null cells stay null.
+
+A visible score makes no claim about withheld cells. For an exact challenge
+solution use challenges.md and the separate grader. A fit chosen with public
+answers in view cannot demonstrate independent recovery. Say what you saw.
+Compare programs scored on the same observations under the same code.
+Recipe, order-only, withheld and probability checks are listed separately.
+
+THE LANGUAGE
+
+Search however you like. The public scorer currently accepts the bounded
+seed42-program/1 expression language. End with the output expression.
+Assignments go on separate lines. A small example for six cells is
+
+  i = arange(6)
+  4 + 0.5*i
+
+Arithmetic + - * / **, pi, scalar broadcasting and numeric lists are available.
+Useful functions include abs, exp, log, sqrt, sin, cos, floor, ceil, round(x, n),
+clip(x, lo, hi), qnorm(p, mean=0, sd=1), mean, std, standardize, orthogonalize,
+arange(n), repeat([value], n), concat(a, b), slice(v, start, stop, step),
+sort, filter_gt, filter_lt, filter_between, columns(x, y), rows(a, b), and
+patch(v, {0: 3.5}). Indices start at zero. Output is rounded automatically.
+r_rnorm(seed, n, skip=0), r_runif, np_normal and np_uniform take the same
+arguments. For shared draws use s = r_stream(seed) then s.rnorm(n), s.runif(n),
+or s.skip(words). np_stream offers normal and uniform. Skip counts raw words.
+For the exact grammar and execution bounds, see seed42/program.py inside
+the archive or repository. To read that module without extracting the archive,
+run unzip -p score.pyz seed42/program.py.
+
+SHARING
+
+Keep useful alternatives, even if a different program currently scores better.
+A model might explain residuals, combine insights or suggest a new observation.
+These are possibilities. There is no required search strategy or composition rule.
+
+Save a contribution as dgps/<unique-name>.json in a checkout. Use 3 to 81
+lowercase letters, digits or hyphens, starting with a letter or digit. A record
+may use up to 32 KiB, including up to 16 KiB of program source. Keep bulk search
+logs locally. Outside PRs may add up to 16 DGPs at a time. The build
+resolves references and rejects duplicate contributions of the same bytecode on
+the same dataset. It recomputes all scores from independently pinned data.
+Git retains the original files and authorship. For a new idea, add a new file.
+
+Run python3 scripts/build_site.py again to see your entry in history.json.
+For a public submission see reference.txt first. Send only the new record in
+a pull request to https://github.com/beatarxiv/seed42 when authorized.

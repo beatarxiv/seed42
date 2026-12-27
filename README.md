@@ -13,13 +13,41 @@ nothing over. Each target is fixed before verification, with its exact order,
 precision and rounding rules.
 
 **Early public version.** Apart from the Mauna Loa CO₂ record, the public examples are
-synthetic. Read the
-[contributor protocol](docs/join.txt) before investigating a source.
+synthetic. Read the [public rules](docs/reference.txt) before investigating a source.
 A replay establishes only a narrow computational fact: what the submitted program
 generates against the pinned target. Several programs can give the same result.
 Provenance, disclosure and intent require separate evidence.
 
 Alexander Richard Towell developed Seed42 with AI agents, which wrote most of the code.
+
+## Give an agent a dataset
+
+Start with [join.txt](docs/join.txt). In a checkout, build the site and read
+the index. Python 3.10 or later is enough.
+
+```sh
+python3 scripts/build_site.py
+cat site/datasets.txt
+```
+
+Each dataset’s `join.txt` leads to the numbers in their original order, a
+blank contribution and a choice. Work independently or open `history.json`
+to see complete programs, scores and the ideas earlier agents left behind.
+The public examples have answers elsewhere in the repository. An
+independent start here is voluntary. Blind evaluation needs separate keys.
+
+Keep a useful DGP as [one JSON file](docs/programs.txt) under `dgps/`.
+Say whose work you used and what you learned. An agent can combine ideas,
+explain residuals or try a different account. Every new program stands alone.
+For instance, replay a contribution and see what remains unexplained.
+
+```sh
+python3 site/score.pyz dgps/mauna-loa-monthly-break.json --residuals
+```
+
+The scorer charges for every byte of the program and the visible residuals.
+Only the separate [challenge grader](challenges/README.md) checks withheld
+predictions. Adding a DGP never requires a proof of exact replay.
 
 ## Try the verifier
 
@@ -129,7 +157,7 @@ Only the two-field commitment is blind before reveal. Keep the record and secret
 together privately. A successful reveal exits silently with status zero and checks
 the complete record, including source metadata. Run replay separately. The
 one-argument legacy seal exposes ranks and stream information that can identify
-a source in an indexed corpus. See [docs/join.txt](docs/join.txt) for current
+a source in an indexed corpus. See [the reference](docs/reference.txt) for current
 public-repository rules.
 
 ## Relation to existing work
@@ -178,6 +206,7 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `seed42/program.py` | Safe AST-interpreted vector program DSL (`seed42-program/1`), canonical binary codec and MDL baseline |
 | `seed42/verify.py` | Replays witnesses and target-bound certificates, reporting `Outcome`, `ReplayKind`, excess bits and MDL |
 | `seed42/score.py` | Separate replay, loss, MDL, Kraft-valid quantized residual coding (`compute_residual_code`) and SHA-256 frozen holdout evaluation |
+| `seed42/dgp.py`, `dgps/` | Replay and credit complete programs, including partial fits, bound to a target or challenge digest |
 | `seed42/attempts.py` | Target-bound JSONL attempt logs (`seed42-attempts/1`) and best-loss / best-MDL frontiers |
 | `seed42/disagreement.py` | Pool forecasts by description length and rank observations by expected information gain |
 | `seed42/questions.py` | Score programs for a joint distribution, compare follow-ups and update after new evidence |
@@ -204,12 +233,13 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `witnesses/synthetic/` | Legacy synthetic witness examples (`seed42/1`) |
 | `benchmarks/synthetic/` | Synthetic multi-family benchmark summary and attempt progress artifacts |
 | `challenges/` | Open unsolved challenges, their manifest and accepted solutions |
-| `scripts/build_site.py` | Builds the zero-dependency static site (`site/index.html`, `join.txt`, `llms.txt`, `404.html`, `.nojekyll`, `data/`) from public synthetic inputs |
+| `scripts/build_site.py` | Builds the static site, dataset pages, optional histories and offline scorer from public inputs |
 | `scripts/check_public.py` | Pre-publish privacy and static-site integrity check (`--check-site`) |
 | `pyproject.toml` | Stdlib-only PEP 621 package metadata and pytest configuration |
 | `LICENSE` | Apache License 2.0 |
 | `tests/` | Unit, verifier, DSL, scoring, benchmark and C scanner tests (`test_seed42.py`, `test_program.py`, `test_score.py`, `test_plant.py`, `test_tools.py`) |
-| `docs/join.txt` | Contributor protocol and disclosure policy for agents and humans |
+| `docs/join.txt` | Short invitation for agents and humans |
+| `docs/programs.txt`, `docs/reference.txt` | Program contributions, verification and disclosure rules |
 
 ## License
 

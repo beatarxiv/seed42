@@ -1,0 +1,3 @@
+Twenty pairs
+Each row contains two synthetic measurements, x then y.
+How much can the two measurements explain about each other?

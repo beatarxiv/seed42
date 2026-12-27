@@ -3,7 +3,7 @@
 
 CI executes this script from the protected base commit, never from the PR head.
 It rejects private/sealed path commits for every PR and restricts outside PRs to
-append-only synthetic targets, certificates, and witnesses so untrusted PRs cannot
+append-only public records so untrusted PRs cannot
 modify the verifier, leak scanner, CI workflows, or existing pinned targets.
 """
 
@@ -21,14 +21,18 @@ from pathlib import Path
 # Stable GitHub account ID for maintainer (queelius).
 MAINTAINER_IDS: frozenset[str] = frozenset({"1896674"})
 REGULAR_FILE_MODE = "100644"
+MAX_NEW_DGPS = 16
+# Mirror the scorer without importing the package in the trusted-base guard.
+MAX_DGP_BYTES = 32 * 1024
 
 _SLUG = r"[a-z0-9][a-z0-9-]{2,80}"
 
-# Append-only synthetic records that outside PRs may add (status A).
-ALLOW_NEW_SYNTHETIC_FILES: tuple[re.Pattern[str], ...] = (
+# Append-only public records that outside PRs may add (status A).
+ALLOW_NEW_RECORDS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"^targets/synthetic/{_SLUG}\.v[1-9][0-9]*\.json\Z"),
     re.compile(rf"^certificates/synthetic/{_SLUG}\.json\Z"),
     re.compile(rf"^witnesses/synthetic/{_SLUG}\.json\Z"),
+    re.compile(rf"^dgps/{_SLUG}\.json\Z"),
     re.compile(rf"^challenges/submissions/{_SLUG}\.json\Z"),
 )
 
@@ -65,6 +69,8 @@ class ViolationKind(str, Enum):
     DISALLOWED_STATUS = "disallowed_status"
     DISALLOWED_FILE_MODE = "disallowed_file_mode"
     OUTSIDE_ALLOWLIST = "outside_allowlist"
+    TOO_MANY_DGPS = "too_many_dgps"
+    OVERSIZE_DGP = "oversize_dgp"
 
 
 @dataclass(frozen=True)
@@ -131,8 +137,8 @@ def _is_protected_path(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in PROTECTED_PREFIXES)
 
 
-def _matches_synthetic_allowlist(path: str) -> bool:
-    return any(pattern.fullmatch(path) for pattern in ALLOW_NEW_SYNTHETIC_FILES)
+def _matches_record_allowlist(path: str) -> bool:
+    return any(pattern.fullmatch(path) for pattern in ALLOW_NEW_RECORDS)
 
 
 def check_pr_guard(
@@ -145,6 +151,11 @@ def check_pr_guard(
     """Validate all paths changed between base_sha and head_sha."""
     changes = changed_files(repo, base_sha, head_sha)
     violations: list[GuardViolation] = []
+    # Bound new replay work before checking out an outside contribution.
+    if not is_maintainer and sum(path.startswith("dgps/") for _, path in changes) > MAX_NEW_DGPS:
+        return GuardReport((GuardViolation(
+            ViolationKind.TOO_MANY_DGPS, "dgps/", f"at most {MAX_NEW_DGPS} new DGPs per outside PR",
+        ),))
 
     for status, path in changes:
         if _is_forbidden_private_path(path):
@@ -191,13 +202,19 @@ def check_pr_guard(
             )
             continue
 
-        if _matches_synthetic_allowlist(path):
+        if _matches_record_allowlist(path):
+            if status == "A" and path.startswith("dgps/"):
+                size = int(_git(repo, "cat-file", "-s", f"{head_sha}:{path}"))
+                if size > MAX_DGP_BYTES:
+                    violations.append(GuardViolation(
+                        ViolationKind.OVERSIZE_DGP, path, f"{size} bytes exceeds {MAX_DGP_BYTES}",
+                    ))
             if status != "A":
                 violations.append(
                     GuardViolation(
                         kind=ViolationKind.IMMUTABLE_RECORD,
                         path=path,
-                        detail="existing synthetic targets, certificates, and witnesses are immutable",
+                        detail="existing public records are immutable",
                     )
                 )
             continue
@@ -206,7 +223,7 @@ def check_pr_guard(
             GuardViolation(
                 kind=ViolationKind.OUTSIDE_ALLOWLIST,
                 path=path,
-                detail="path is outside the synthetic record allowlist for outside PRs",
+                detail="path is outside the public record allowlist for outside PRs",
             )
         )
 
@@ -244,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     if is_maintainer:
         print("OK: maintainer PR; no forbidden private or sealed paths touched.")
     else:
-        print("OK: outside PR touches only new allowlisted synthetic records.")
+        print("OK: outside PR touches only new allowlisted public records.")
     return 0
 
 

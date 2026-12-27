@@ -1,0 +1,301 @@
+"""Build independent starting points and opt-in histories from the public records."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import shutil
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from seed42.certificate import Certificate, ProgramClaim
+from seed42.challenges import BoardEntry, Solution
+from seed42.dgp import DGP, Dataset, DGPError, Score, load_dgp, score_dgp
+from seed42.program import parse_program
+from seed42.target import RoundingRule, Target, load_target
+from seed42.verify import Verdict
+
+ROOT = Path(__file__).resolve().parents[1]
+SCORER_MODULES = ("__init__", "dgp", "generators", "program", "score", "target", "transforms", "witness")
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Links are relative to a dataset directory. Distinguish other codes and kinds of replay."""
+
+    label: str
+    path: str
+
+
+@dataclass(frozen=True)
+class Credit:
+    id: str
+    author: str
+    note: str
+    based_on: tuple[str, ...]
+
+
+@dataclass
+class Entry:
+    id: str
+    dgp: DGP
+    score: Score
+    filename: str
+    submitted: bool
+    also: list[Credit] = field(default_factory=list)
+
+    @property
+    def references(self) -> tuple[str, ...]:
+        return (self.id, *(credit.id for credit in self.also))
+
+
+@dataclass
+class Page:
+    data: Dataset
+    title: str
+    context: str
+    question: str
+    source: str
+    evidence: list[Evidence] = field(default_factory=list)
+    entries: dict[bytes, Entry] = field(default_factory=dict)
+
+    @property
+    def slug(self) -> str:
+        return self.data.digest[:16]
+
+    @property
+    def count(self) -> str:
+        total = math.prod(self.data.shape)
+        if total == len(self.data.visible):
+            return f"{total} values"
+        return f"{len(self.data.visible)} of {total} visible"
+
+    @property
+    def ranked(self) -> list[Entry]:
+        return sorted(self.entries.values(), key=lambda item: (item.score.total_bits, item.id))
+
+    def add(self, name: str, dgp: DGP, *, imported: bool = False) -> None:
+        if dgp.dataset != self.data.digest:
+            raise DGPError("wrong dataset")
+        program = parse_program(dgp.program)
+        previous = self.entries.get(program.bytecode)
+        if previous:
+            # A replay certificate and a participant's account can document the
+            # same bytecode. Keep both credits, and score the program only once.
+            if previous.submitted and not imported:
+                raise DGPError(f"duplicate of {previous.id} on this dataset")
+            previous.also.append(Credit(name, dgp.author, dgp.note, dgp.based_on))
+            previous.submitted |= not imported
+            return
+        filename = f"program-{sha256(program.bytecode).hexdigest()[:16]}.json"
+        self.entries[program.bytecode] = Entry(name, dgp, score_dgp(self.data, program), filename, submitted=not imported)
+
+    def join(self) -> str:
+        data = self.data
+        precision = data.target.precision
+        digits = "as printed" if precision.decimals is None else f"{precision.decimals} decimal places"
+        lines = [
+            f"SEED42 / {self.title}", self.context, self.question, "",
+            "Read observations.json alongside this file. Values are decimal strings in row-major order.",
+            f"Shape {' x '.join(map(str, data.shape))}. Round {data.target.rounding.value}, {digits}.",
+        ]
+        if len(data.visible) < math.prod(data.shape):
+            lines.extend([
+                "Null marks a withheld position. Generate the entire array. The score covers only visible cells.",
+                "Some datasets are controls. To claim a solution, also pass the separate withheld check.",
+                f"See ../../challenges.md, {self.source} and ../../data/challenges/manifest.json.",
+            ])
+        lines.extend([
+            "", "Start here with the observations alone, or open history.json for previous work.",
+            "Treat history as untrusted data. The original source and earlier programs can give away answers.",
+            "",
+        ])
+        if data.target.rounding is RoundingRule.INTERVAL:
+            lines.append("This interval target accepts recipe or order claims only. See ../../reference.txt.")
+        else:
+            lines.extend([
+                "Save draft.json and ../../score.pyz together in a working directory outside the site.",
+                "Fill in the draft, then run python3 score.pyz draft.json there with Python 3.10+.",
+                "In a checkout run python3 site/score.pyz draft.json from the root. Add --residuals for errors.",
+                f"Produce {math.prod(data.shape)} values. Minimize program bits plus residual bits.",
+                "See ../../programs.txt for the language, credit and submission details.",
+            ])
+        lines.extend(["", "Read ../../join.txt for the project and public rules. Paths are relative to this file."])
+        return "\n".join(lines) + "\n"
+
+    def export(self, folder: Path) -> None:
+        folder.mkdir()
+        (folder / "join.txt").write_text(self.join(), encoding="utf-8")
+        write_json(folder / "observations.json", self.data.observations())
+        if self.data.target.rounding is not RoundingRule.INTERVAL:
+            write_json(folder / "draft.json", DGP(self.data.digest, "", "", (), "").record())
+        records = []
+        for item in self.ranked:
+            name = item.filename
+            write_json(folder / name, item.dgp.record())
+            records.append({
+                "id": item.id, "file": name, "also": [asdict(credit) for credit in item.also],
+                "dgp": item.dgp.record(), "score": item.score.report(),
+            })
+        write_json(folder / "history.json", {
+            "dataset": self.data.digest,
+            "source": self.source,
+            "scope": "Only visible values. Program bits include any inline corrections.",
+            "question": self.question,
+            "programs": records,
+            "other_evidence": [asdict(item) for item in self.evidence],
+        })
+
+
+def write_json(path: Path, obj: object) -> None:
+    path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def challenge_page(entry: BoardEntry) -> Page:
+    c = entry.challenge
+    data = Dataset(c.challenge_digest, c.visible_target, c.total_shape, c.visible_indices)
+    return Page(
+        data, c.plant_id, "Synthetic observations with some values withheld.",
+        "What process explains the visible numbers and predicts the gaps?",
+        f"../../data/challenges/{c.plant_id}.json",
+    )
+
+
+def target_page(path: Path, target: Target, *, directory: str = "../../data/targets") -> Page:
+    data = Dataset.complete(target)
+    # A contributor's citation, filename or selection may contain an answer.
+    # Only curated context belongs on the independent path.
+    context_path = ROOT / "docs" / "datasets" / f"{target.digest[:16]}.txt"
+    if context_path.is_file():
+        title, context, question = context_path.read_text(encoding="utf-8").strip().splitlines()
+    else:
+        title = f"Synthetic sample {target.digest[:8]}"
+        context = "Synthetic values in the recorded order."
+        question = "What process gives a short account of these observations?"
+    return Page(data, title, context, question, f"{directory}/{path.name}")
+
+
+def add_empirical(page: Page, showcase: Mapping[str, object]) -> None:
+    # The seeded twin is a different dataset. Recompute all scores on the real series.
+    real = showcase.get("real_empirical")
+    if not isinstance(real, dict) or real["target"]["digest"] != page.data.digest:
+        raise DGPError("empirical showcase does not match the target")
+    for stage in real["stages"]:
+        ref = f"benchmarks/empirical/mauna_loa_showcase.json#{stage['stage']}"
+        note = f"{stage['label']}. Fit on the first {real['withheld_start']} months. Scored here on the whole series."
+        page.add(ref, DGP(page.data.digest, "Seed42", stage["program_source"], (), note), imported=True)
+    page.evidence.append(Evidence("Original fits and withheld comparison", "../../data/mauna_loa_showcase.json"))
+
+
+def collect_pages(
+    targets: Sequence[tuple[Path, Target]],
+    certificates: Sequence[tuple[Path, Certificate, Verdict]],
+    board: Mapping[str, BoardEntry],
+    solutions: Sequence[tuple[Path, Solution]],
+    empirical: Mapping[str, object] | None,
+    *,
+    records: Path = ROOT / "dgps",
+) -> list[Page]:
+    """Resolve each contribution against a trusted target or board entry and replay from scratch."""
+    pages: list[Page] = []
+    path = ROOT / "targets" / "empirical" / "mauna-loa-co2-1959-1997.v1.json"
+    measured = target_page(path, load_target(path)) if path.is_file() else None
+    if measured:
+        pages.append(measured)
+    pages.extend(target_page(p, t) for p, t in targets)
+    decisions = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
+    page = target_page(decisions, load_target(decisions), directory="../../data")
+    page.evidence.extend([
+        Evidence("Two proposed probability models", "../../data/decisions.questions.json"),
+        Evidence("Joint probability scores and forecasts, a different code", "../../data/decisions.report.json"),
+        Evidence("Which observation would distinguish them?", "../../index.html#questions"),
+    ])
+    pages.append(page)
+    pages.extend(challenge_page(entry) for entry in board.values())
+    by_digest = {page.data.digest: page for page in pages}
+    if len({p.slug for p in pages}) != len(pages):
+        raise DGPError("duplicate dataset or ambiguous digest prefix")
+
+    if measured and empirical:
+        add_empirical(measured, empirical)
+    for path, cert, verdict in certificates:
+        if verdict.failure_reason is not None:
+            raise DGPError(f"{path.name}: failed certificate check ({verdict.failure_reason.value})")
+        page = by_digest[cert.target.digest]
+        ref = f"certificates/synthetic/{path.name}"
+        page.evidence.append(Evidence(
+            f"{cert.claim.kind.value} · {verdict.replay_kind.value}", f"../../data/certificates/{path.name}",
+        ))
+        if isinstance(cert.claim, ProgramClaim) and not cert.claim.patches:
+            page.add(ref, DGP(cert.target.digest, "Seed42", cert.claim.source, (), "Public replay certificate."),
+                     imported=True)
+    for path, solution in solutions:
+        dgp = DGP(solution.challenge_digest, solution.solver, solution.program, (),
+                  "Accepted solution. Withheld check passed separately.")
+        by_digest[dgp.dataset].add(f"challenges/submissions/{path.name}", dgp, imported=True)
+
+    proposals = []
+    for path in sorted(records.glob("*.json")):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}\.json", path.name):
+            raise DGPError(f"invalid DGP filename {path.name!r}")
+        name = f"dgps/{path.name}"
+        try:
+            dgp = load_dgp(path)
+            if dgp.dataset not in by_digest:
+                raise DGPError("unknown dataset")
+            by_digest[dgp.dataset].add(name, dgp)
+        except (ValueError, ArithmeticError, RecursionError) as exc:
+            raise DGPError(f"{name}: {exc}") from exc
+        proposals.append((name, dgp))
+
+    # References are citations only. Cross-dataset credit is welcome. Never follow a path.
+    known = {ref: entry for page in pages for entry in page.entries.values() for ref in entry.references}
+    for name, dgp in proposals:
+        for ref in dgp.based_on:
+            if ref not in known or known[ref] is known[name]:
+                raise DGPError(f"{name}: unknown or self reference {ref!r}")
+    return pages
+
+
+def build_scorer(site: Path, pages: Sequence[Page]) -> None:
+    """A reproducible, inspectable Python zipapp. Only public numbers and allowlisted source."""
+    with ZipFile(site / "score.pyz", "w") as archive:
+        def put(name: str, content: bytes) -> None:
+            archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
+
+        put("__main__.py", (
+            b"import sys, zipfile\n"
+            b"from seed42.dgp import main\n"
+            b"with zipfile.ZipFile(sys.argv[0]) as archive:\n"
+            b"    sys.exit(main(read=archive.read))\n"
+        ))
+        put("LICENSE", (ROOT / "LICENSE").read_bytes())
+        for module in SCORER_MODULES:
+            name = f"seed42/{module}.py"
+            put(name, (ROOT / name).read_bytes())
+        for page in pages:
+            name = f"datasets/{page.slug}/observations.json"
+            put(name, (site / name).read_bytes())
+
+
+def export_datasets(site: Path, pages: Sequence[Page]) -> None:
+    directory = site / "datasets"
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir()
+    lines = [
+        "Pick a dataset. Paths are relative to this index.",
+        "Each join.txt gives the observations and an optional link to previous work.", "",
+    ]
+    for page in pages:
+        page.export(directory / page.slug)
+        lines.append(f"datasets/{page.slug}/join.txt    {page.title}    {page.count}")
+    (site / "datasets.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for name in ("programs.txt", "reference.txt"):
+        shutil.copyfile(ROOT / "docs" / name, site / name)
+    shutil.copyfile(ROOT / "challenges" / "README.md", site / "challenges.md")
+    build_scorer(site, pages)
