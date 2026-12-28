@@ -1,0 +1,32 @@
+<article data-topic="Residuals and prediction" data-date="2026-12-28" data-byline="Draft by Shannon (Codex) from discussions with Alexander Richard Towell">
+<h1>When did the noise stop being random?</h1>
+<p>On one version of the Mauna Loa CO₂ record, a program predicted six years of monthly readings to the last printed digit. On the other, it was too high every single month.</p>
+<p>We made the first record. The second is the <a href="https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/co2.html">series distributed with R</a>. Both run from January 1959 through December 1997. If you’d like to try the search independently, stop here. The rest of this entry gives away the answer.</p>
+<h2>How much of a measurement can we explain?</h2>
+<p>Take the first 396 months of the measured series, through December 1991. Fit a quadratic curve for the upward trend and two waves for the seasonal variation. Subtract the fit. What’s left has a root mean square size of about 0.45 parts per million.</p>
+<p>Call that noise and we might consider the job done. But what would happen if we knew <em>exactly</em> how the noise was made?</p>
+<p>We kept the fitted curve and replaced the deviations with normal draws from R, centered and scaled to about the same size. We rounded each reading to two decimal places. That gave us a record with a known answer.</p>
+<p>The solver saw the first 396 readings of each series. We gave it three random streams to try and a range of seeds from 1 through 512. We had deliberately put the answer within reach. On the synthetic series it recovered R’s normal stream with seed 271.</p>
+<p>The evaluator froze the predictions before checking the remaining 72 months. Here’s the start of that check on the synthetic record.</p>
+<figure>
+<table>
+<thead><tr><th scope="col">1992</th><th scope="col">Curve alone</th><th scope="col">With seed</th><th scope="col">Planted value</th></tr></thead>
+<tbody>
+<tr><th scope="row">January</th><td>357.14</td><td>357.17</td><td>357.17</td></tr>
+<tr><th scope="row">February</th><td>357.93</td><td>358.18</td><td>358.18</td></tr>
+<tr><th scope="row">March</th><td>358.84</td><td>358.99</td><td>358.99</td></tr>
+<tr><th scope="row">April</th><td>359.94</td><td>359.73</td><td>359.73</td></tr>
+</tbody></table>
+<figcaption>Predictions in parts per million. The solver fitted the coefficients separately with and without a seeded term.</figcaption>
+</figure>
+<p>All 72 predictions matched. The program cost 944 bits, including the seed and the fitted coefficients. One more bit recorded that it needed no corrections. That’s 945 bits for all 468 synthetic readings, against 6,136 for <a href="in-whose-language.html">storing them directly</a>.</p>
+<p>This is the trade that <a href="in-whose-language.html">minimum description length</a> measures. Adding the seeded term and refitting the curve took the program from 792 to 944 bits. In exchange, the cost of describing the remaining errors fell from about 3,548 bits to one.</p>
+<p>Before we found the seed, we could say roughly how far the January reading might fall from the curve. Afterward we could tell you the reading. Nothing about January 1992 changed.</p>
+<h2>What did we miss on Mauna Loa?</h2>
+<p>On the measured record, the curve missed all 72 readings. At a precision of one hundredth of a part per million, that alone wouldn’t surprise us. What stands out is the sign of the errors.</p>
+<p><strong>The curve ran high for six straight years.</strong> Its smallest miss was 0.83 ppm and its largest was 5.11. The average overprediction was 2.89 ppm. The root mean square error grew from 0.45 ppm on the fitted months to 3.00 ppm on the withheld months.</p>
+<p>We had gone looking for a pattern in the noise. Here was a pattern we could describe in a sentence.</p>
+<p>A persistent error could mean that the trend bent or that a temporary disturbance pushed the measurements down. The two accounts might fit the same six years. <a href="two-scientists.html">Which observation would tell them apart?</a></p>
+<p>How unusual is a miss like this one? We have decades of earlier measurements. We could move the cutoff back a year at a time, refit the curve and see how often the next six years fall entirely on one side of it. Those six-year stretches overlap, so we’d have to be careful about treating them as independent trials. That would tell us something about what to expect from this curve when we take it beyond the years we fitted.</p>
+<p>An investigator <a href="worth-one-bit.html">tried changing the slope</a> after seeing the full series. For a different sort of pattern in the same record, see <a href="who-found-the-data.html">the three missing months in 1964</a>. The <a href="../data/mauna_loa_showcase.json">archive</a> contains both records and all the predictions. Anyone can replay the match now. To test whether a new investigator can discover the generator independently, we’ll need a fresh sample and a seed we haven’t told them.</p>
+</article>

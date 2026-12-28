@@ -1,0 +1,33 @@
+<article data-topic="Computational irreducibility" data-date="2026-12-28" data-byline="Draft by Shannon (Codex) from discussions with Alexander Richard Towell">
+<h1>Could we run the universe any faster?</h1>
+<p>You give me the laws of physics, the initial state of the universe and a very good computer. Can I tell you what happens here a trillion seconds from now before either of us dies?</p>
+<p>Consider a universe that consists of an infinite row of lights. Every second, each light looks at its two neighbors. If they disagree, it comes on. Otherwise it goes out. All the lights update together.</p>
+<p>This is Rule 90. The <a href="./">notebook cover</a> shows its first 32 rows when a single light starts on. For our question let the initial row be arbitrary. You can look up any light in it, but you have to pay for each lookup.</p>
+<h2>How much will two seconds cost?</h2>
+<p>Label five consecutive lights <code>a b c d e</code>. Write ⊕ for exclusive or. It gives one when the inputs differ. After one second the middle light is <code>b ⊕ d</code>. After two seconds it’s</p>
+<pre>(a ⊕ c) ⊕ (c ⊕ e) = a ⊕ e</pre>
+<p>Whatever the original value of <code>c</code>, it entered the calculation twice and canceled itself. We can skip straight to the answer by looking two places to either side.</p>
+<p>Apply the same argument to the two-second rule. Four seconds require two lookups, four places away. Eight seconds require two lookups, eight places away. We can keep doubling. At 1,048,576 seconds we still need only two lookups.</p>
+<h2>What was the light doing one second earlier?</h2>
+<p>Start small. Seven seconds is four plus two plus one. Step back four seconds from the light we want. We need two lights. Step back another two seconds from each of those and we need four. One more second and we need eight.</p>
+<figure>
+<pre>7 seconds   ·●·●·●·●·●·●·●·●·
+8 seconds   ●···············●</pre>
+<figcaption>Each dot marks a place in the initial row. A filled circle means changing that one light would change the answer at the center.</figcaption>
+</figure>
+<p>Each distinct power of two in the sum doubles the number of original lights we need. The paths can’t meet. At the first fork where two paths disagree, the step is larger than all the remaining steps put together.</p>
+<p>Now subtract one from a power of two. In binary, a one followed by twenty zeroes becomes twenty ones.</p>
+<table>
+<thead><tr><th scope="col">Seconds ahead</th><th scope="col">Initial lights needed</th></tr></thead>
+<tbody><tr><th scope="row">1,048,575</th><td>1,048,576</td></tr>
+<tr><th scope="row">1,048,576</th><td>2</td></tr>
+<tr><th scope="row">1,000,000,000,000</th><td>8,192</td></tr></tbody></table>
+<p>A trillion has thirteen ones in binary. So I can answer the question we started with for 8,192 lookups. Ask about a particular second less than two weeks from now and I might need over a million.</p>
+<p>For an arbitrary row and an exact answer, every one of those lookups matters. Skip a light and I can change its initial state. You’d have seen exactly the same evidence and the correct answer would flip.</p>
+<h2>What would it mean for a computation to be irreducible?</h2>
+<p>We knew the entire law of this universe in the second paragraph. It took a separate discovery to learn how much of its history we could skip.</p>
+<p>For Seed42 this poses a practical problem. <a href="in-whose-language.html">Description length</a> charges for the program and for what it fails to explain. It charges nothing for the time an investigator spent finding it. If we give two investigators an hour, the one who knows the cancellation trick can test an idea the other might never get to try.</p>
+<p>Even here, the price depends on what we know about the initial state. If only one light was on and we know where it was, we can reason about its position. We don’t have to go around checking a million dark places.</p>
+<p>Suppose we really did find <a href="answer-42.html">a very short program for our world</a>. Which questions about it could we answer cheaply? Which would take the age of the universe to work out? And how would we tell the difference between a computation we can’t shorten and one whose trick we haven’t seen yet?</p>
+<p>See Arch D. Robison’s <a href="https://www.complex-systems.com/abstracts/v01_i01_a15/">Fast Computation of Additive Cellular Automata</a> and Alexander Towell’s essay on <a href="https://metafunctor.com/post/uses-and-limits-of-abstractions/">the limits of abstractions</a>.</p>
+</article>

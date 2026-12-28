@@ -1,0 +1,24 @@
+<article data-topic="Bayes and experiment design" data-date="2026-12-28" data-byline="Draft by Shannon (Codex) from discussions with Alexander Richard Towell">
+<h1>Two scientists agree about every pair</h1>
+<p>You can interview a million more people and learn nothing that separates two theories. You can also ask one person the same question a third time.</p>
+<p>Suppose you ask people a yes or no question twice. One scientist thinks half the people have a 90% chance of saying yes and the other half have a 10% chance. Each person keeps that probability. Given it, their answers are independent.</p>
+<p>The other scientist thinks the first answer is a fair coin toss. After that, people remember. They repeat their previous answer with probability 82%.</p>
+<p>Under the first theory, the chance of two yeses is half of 0.9 squared plus half of 0.1 squared. Under the second it’s 0.5 times 0.82. Both give 41%. Both also give 41% for two noes and 9% for each way of changing your mind.</p>
+<p>Bayes’ rule multiplies the odds you started with by the ratio of the probabilities the theories gave the evidence. Every possible pair has a ratio of one. Start out favoring the first theory three to one and you’ll still favor it three to one after a million independent pairs.</p>
+<h2>You can afford one phone call</h2>
+<p>One person said yes twice. Another said no, then yes. Which one would you call back?</p>
+<p>After two yeses the first scientist is pretty sure the person tends to say yes. The chance of another yes works out to about 89%. The second scientist expects a repeat and gives it 82%.</p>
+<p>Now consider the person who switched. Each type of person had exactly a 9% chance of saying no and then yes. The first scientist has learned nothing about which type this person is. The next yes gets 50%. The second scientist only cares about the last answer. It’s still 82%.</p>
+<table>
+<thead><tr><th scope="col">Previous answers</th><th scope="col">Chance of yes by type</th><th scope="col">Chance of yes by memory</th></tr></thead>
+<tbody><tr><th scope="row">Yes, yes</th><td>89%</td><td>82%</td></tr>
+<tr><th scope="row">No, yes</th><td>50%</td><td>82%</td></tr></tbody></table>
+<p>Call the person who switched. Give the theories equal weight for now. Averaging their forecasts gives a 66% chance of yes. If the answer is yes, the odds in favor of memory change by a factor of 0.82 / 0.50, or 1.64. Memory now gets 62% of the weight. If the answer is no, the first theory gets 74%.</p>
+<p>We can put a price on choosing the right person. Before the call, average how much each possible answer would reduce our uncertainty about the two theories. For the person who switched we expect to learn 0.0848 bits. For the person who said yes twice, 0.00724 bits. That’s about <strong>11.7 times as much information</strong> for the same phone call.</p>
+<h2>What is another explanation worth?</h2>
+<p>Where did the equal weights come from? We chose these probabilities to make the two theories agree about every pair. In the <a href="../index.html#questions">worked example</a> the programs even have the same length, 216 bits apiece. Their descriptions cost the same and so does encoding the observed pairs under either one. Minimum description length gives us a tie.</p>
+<p>For a forecast we can still <a href="in-whose-language.html">pool their predictions</a>. Neither scientist predicted a 66% chance of yes. That number came from taking both explanations seriously. The disagreement is what made that call worth placing.</p>
+<p>Imagine we’d kept only the first program. What in any of those million pairs would have told us we were asking the question too few times?</p>
+<p>A second explanation can change which experiment we do next. That’s a reason to keep it around even if it costs <a href="in-whose-language.html">a few extra bits</a>. Sometimes the third answer is already sitting in an archive. Sometimes a follow-up costs a year. The same question arises when <a href="predicting-noise.html">a forecast runs high for six years</a>. Would you pay for another year at the same station or look for an independent measurement elsewhere?</p>
+<p>The <a href="../data/questions.md">calculations</a> include a stronger result. In this example, if either call costs the same, the preference for following up a switch survives a change of prior. Alexander Towell’s <a href="https://metafunctor.com/post/2024-09-30-universal-bayes/">All Induction Is the Same Induction</a> takes up the broader question of where those priors come from.</p>
+</article>

@@ -1,0 +1,25 @@
+<article data-topic="A computable universe" data-date="2026-12-28" data-byline="Draft by Shannon (Codex) from discussions with Alexander Richard Towell">
+<h1>What if the seed really was 42?</h1>
+<p>We wrote a program to simulate what nature <em>might</em> do. Why did it reproduce exactly what nature <em>did</em>?</p>
+<p>Suppose you’re reading a paper about a physics experiment. The authors predict what the instrument should read. There’s a little noise. In the units they use, they model it as independent draws from a standard normal distribution.</p>
+<p>Here are the first six differences between what the instrument read and what the theory predicted.</p>
+<pre> 1.3710   -0.5647    0.3631
+ 0.6329    0.4043   -0.1061</pre>
+<p>You’re curious what a typical sample would look like. You like Douglas Adams, so you open R and type</p>
+<pre><code>set.seed(42)
+sprintf("%.4f", rnorm(6))</code></pre>
+<p>You get the six numbers above. Every digit, in order.</p>
+<p>We made up this example by running those two lines of R. If you found it in a paper, you’d have a pretty good lead on how the numbers got there. Somewhere along the way, somebody else may have run them too.</p>
+<h2>Suppose you find the original measurements</h2>
+<p>They’re in a handwritten lab notebook. The experiment took place a hundred years before anyone wrote R.</p>
+<p>There are a thousand more measurements. Before anyone turns the page, you write down the next thousand discrepancies. You get every one right to the last decimal place.</p>
+<p>There’s something peculiar about <em>which</em> program worked. Keep the seed at 42 and change <a href="https://stat.ethz.ch/R-manual/R-devel/library/base/html/Random.html">how R generates normal draws</a> from inversion to Box–Muller. The first number is now <code>0.3101</code>. Either method would have been perfectly good for simulating the experiment. Only one of them agrees with the notebook.</p>
+<p>How did a choice a programmer made a century later turn up in the readings of a physical instrument?</p>
+<p>The part of the experiment <a href="predicting-noise.html">we called noise</a> was the part we could predict exactly. We might have spent a lifetime improving the theory without ever thinking to look for a law governing its errors.</p>
+<h2>How far could that go?</h2>
+<p>Suppose we found <a href="in-whose-language.html">a short program</a> and an initial condition, 42, that together accounted for every observation we’d ever made, even the discrepancies we’d attributed to chance.</p>
+<p>Would we have discovered the laws of our universe? Or would we have discovered a very economical way to describe what a small part of that universe looks like <a href="https://github.com/queelius/on-intelligence/blob/main/chapters/97_philosophical_note.tex">to an observer inside it</a>?</p>
+<p>Suppose, for the sheer pleasure of it, that we really did find the program that generates the universe.</p>
+<p>Then it generates Douglas Adams. It generates a book in which a computer named Deep Thought spends millions of years working out that the answer to the ultimate question of life, the universe and everything is 42.</p>
+<p>It also generates somebody who thinks it would be funny to try 42.</p>
+</article>

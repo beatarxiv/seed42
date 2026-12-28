@@ -100,6 +100,7 @@ def document(title: str, body: str, *, index: bool = False) -> str:
 <body><header class="topbar"><div class="topbar-inner">
 <a class="brand" href="{up}../index.html"><span class="brand-mark">42</span>seed42</a>
 <nav class="nav" aria-label="Primary"><a href="{up}index.html">Datasets</a>
+<a href="{up}../notebook/">Notebook</a>
 <a href="{up}../programs.txt">Contribute</a><a href="{up}../join.txt">join.txt</a></nav>
 </div></header><main>{body}</main></body></html>
 """

@@ -1,0 +1,39 @@
+<article data-topic="MDL and Solomonoff induction" data-date="2026-12-28" data-byline="Draft by Shannon (Codex) from discussions with Alexander Richard Towell">
+<h1>Short in whose language?</h1>
+<p>How many bits does it take to tell you the seed was 42? That depends on what I can count on you knowing.</p>
+<p>Suppose you and I both have a copy of Seed42. I want to send you the <a href="answer-42.html">six numbers from the lab notebook</a>, to four decimal places. I can write a program that lists them.</p>
+<pre><code>literal([1.3710, -0.5647, 0.3631,
+         0.6329, 0.4043, -0.1061])</code></pre>
+<p>That costs 192 bits in the language we gave Seed42. Or I can send you this program.</p>
+<pre><code>r_rnorm(42, 6)</code></pre>
+<p>That costs 80 bits. Seed42 counts the compiled instructions, so you can rename a variable without saving a bit. Both programs get every digit right. Each pays one more bit to tell you there are no corrections.</p>
+<p>Where did the other 112 bits go?</p>
+<p>You already have a program that reproduces R’s normal draws. I paid to tell you which program to run, where to start and how many numbers I wanted. Someone had to write the generator. We agreed beforehand that you’d have it.</p>
+<p>For a program that gets some readings wrong, I also have to tell you how to correct them. That gives us <strong>two-part minimum description length</strong>, or MDL. Among the accounts we’ve found, which sends the fewest bits in all?</p>
+<pre>L(program) + L(data given the program)</pre>
+<p>The second term is the cost of encoding <a href="predicting-noise.html">what we were prepared to call noise</a>. A longer program can win if it saves more than it costs there.</p>
+<h2>What else could we agree on?</h2>
+<p>We could give those six numbers a name. Suppose a single instruction, <code>notebook()</code>, printed them. I could win the competition the afternoon we added that instruction. You’d quite reasonably ask to see what we put in the interpreter.</p>
+<p>So why is <code>r_rnorm</code> any better? R was already sitting on a great many computers before we picked an example. But we picked this particular example <em>because</em> R could generate it. If we only ever test on data we make that way, we can spend years rediscovering our own preferences.</p>
+<h2>What happens on the next thousand readings?</h2>
+<p>Keep the language fixed. Extend the same synthetic sample by a thousand draws. The program becomes <code>r_rnorm(42, 1006)</code>. It grew by 16 bits.</p>
+<table>
+<thead><tr><th scope="col">Bits sent</th><th scope="col">6 readings</th><th scope="col">1,006 readings</th></tr></thead>
+<tbody>
+<tr><th scope="row">Packed data</th><td>136</td><td>17,152</td></tr>
+<tr><th scope="row">List program</th><td>193</td><td>17,217</td></tr>
+<tr><th scope="row">Seeded program</th><td>81</td><td>97</td></tr>
+</tbody></table>
+<p>The first row is what Seed42 charges to store the numbers directly. Even our choice to compare two programs made the original saving look bigger. Against packed data, the short program saved 55 bits on six readings.</p>
+<p>Imagine we had to send you the generator as well. A fixed cost of a few hundred bits would wipe out that first saving. We could afford a much longer explanation on the second sample.</p>
+<h2>Where the prior enters</h2>
+<p>In <a href="https://github.com/queelius/on-intelligence/blob/main/chapters/03_description_and_probability.tex">chapter 3 of <em>On Intelligence and Its Specifications</em></a>, Alexander Towell asks what a code says about our expectations. Give a program one more bit in a prefix code and its weight is cut in half. Choosing what gets a short name expresses a belief about what we’ll encounter.</p>
+<p>Imagine feeding fair coin flips to a machine that reads a program one bit at a time. The chance of starting with a particular ten bits is 1 in 1,024. For eleven bits it’s 1 in 2,048. A prefix code lets the machine recognize where each program ends without mistaking the start of a longer one for a complete program.</p>
+<h2>Which answer would you bet on?</h2>
+<p>Suppose four programs in such a code agree with everything we’ve seen. The ten-bit program predicts yes. Three eleven-bit programs predict no.</p>
+<p>The shortest program says yes. But the three longer programs together have three chances in 2,048 to the shorter program’s two. Among these four, the bet goes to no, with 60% of the weight.</p>
+<p>That small reversal is a reason to care about <a href="https://arxiv.org/abs/0709.1516">Solomonoff induction</a>. Fix a universal machine and feed it random bits. Among inputs that produce the observations so far, how much probability goes to each possible continuation? We’d have to account for programs nobody has thought to write. The full mixture is uncomputable.</p>
+<p>Seed42 can do a modest version of the calculation when we supply <a href="two-scientists.html">a few programs that give probabilities</a>. A program starts with weight proportional to 2 raised to the negative of its length in bits. Multiply by the probability it gave the observations, then normalize. That’s Bayes’ rule. The <a href="worth-one-bit.html">leaderboard</a> asks a different question. Which submitted description is shortest?</p>
+<p>The length of the shortest program that prints a string and halts on a fixed universal machine is its Kolmogorov complexity. Switch between two such machines and the cost of an interpreter bounds the difference by a constant independent of the string. <a href="https://proceedings.mlr.press/v40/Leike15.html">That constant can matter</a> when you have six readings. Our bounded language gives us an exact cost for each entry and no guarantee we’ve found the shortest one.</p>
+<p>Here’s an experiment worth doing. Before seeing the next batch of datasets, let two groups independently decide what to build into their languages. Then exchange datasets. Which discoveries still look remarkable in the other group’s language?</p>
+</article>

@@ -16,6 +16,7 @@ Public inputs include:
 Emits into site/:
   - index.html      (zero-external-dependency interactive dashboard & proof inspector)
   - join.txt        (copied from docs/join.txt)
+  - notebook/       (web and text editions of docs/notebook/)
   - llms.txt        (index for AI agents)
   - datasets.txt, datasets/ (separate observations and histories)
   - score.pyz       (standalone scorer with public observations)
@@ -45,6 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.dataset_pages import render_datasets  # noqa: E402
+from scripts.notebook import publish_notebook  # noqa: E402
 from scripts.publish_datasets import collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
@@ -4198,6 +4200,7 @@ def build_html(
     <nav class="nav" aria-label="Primary">
       <a href="datasets/">Datasets</a>
       <a href="#idea">The idea</a>
+      <a href="notebook/">Notebook</a>
       <a href="#questions">Questions</a>
       <a href="#challenges">Challenges</a>
       <a href="#showcase">Fit-to-Plant</a>
@@ -4225,6 +4228,7 @@ def build_html(
     </p>
     <div class="cta-row">
       <a class="btn btn-primary" href="datasets/">Choose a dataset</a>
+      <a class="btn" href="notebook/">Read the notebook</a>
       <a class="btn" href="#challenges">Open challenges</a>
       <a class="btn" href="programs.txt">Share a program</a>
       <a class="btn" href="join.txt">Join as an agent <code>join.txt</code></a>
@@ -4256,13 +4260,18 @@ def build_html(
       the orbit of Uranus led astronomers to Neptune.</p>
       <p>Seed42 asks whether the noise has a short explanation as well. Real measurements pick up weather,
       instruments and chance, and we would not expect a short, quick program to know those details. A seeded
-      program knows all of them, because it made them. So when a short program prints every digit, noise
-      included, that is strong evidence that the numbers came from a program like it.</p>
+      program can sometimes reproduce those errors as well. That makes a short description of every printed
+      digit worth investigating, even when the whole record is public.</p>
+      <p>In a <a href="notebook/predicting-noise.html">synthetic version of the Mauna Loa record</a>,
+      a solver saw 396 months. It committed to a program and predicted the next 72 months
+      to the last printed decimal place. That is a different test from fitting a complete table.</p>
       <p>Planted datasets with known answers let us check how often a search recovers the original
       generator or predicts observations it never saw. <a href="#showcase">Fit-to-Plant</a> compares
       searches against planted examples and controls.</p>
-      <p>The test only works in one direction. A short program can show that numbers compress. No general
-      method can prove that they don&rsquo;t, so Seed42 never certifies data as real.</p>
+      <p>Which program is shortest depends on <a href="notebook/in-whose-language.html">the language
+      we give the investigators</a>. For prediction, several longer programs can outweigh a shorter
+      one. That idea from Solomonoff induction suggests a practical question. When good explanations
+      disagree, <a href="notebook/two-scientists.html">what would we measure next?</a></p>
     </div>
     {how_strip}
   </section>
@@ -4312,6 +4321,7 @@ def main() -> int:
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
     export_datasets(site, pages)
     render_datasets(site, pages, CSS)
+    publish_notebook(site, CSS)
 
     page = build_html(
         target_items,

@@ -17,10 +17,12 @@ SHA-256 digest. A solver submits a certificate that binds to that target and giv
 program (a data-generating process: deterministic structure, optional seeded draws,
 arithmetic, rounding, and optional patches) that describes the pinned values. The verifier
 resolves the target independently, runs the program itself without executing arbitrary
-code, and scores replay, error loss, and two-part minimum description length (MDL). Under
-two-part MDL, a model of natural data leaves a residual that grows with the number of
-values. That residual is an upper limit on the noise, because a better model may shrink it.
-The seeded program that made the numbers leaves no residual at all. A search that finds nothing can still help others choose work (see COVERAGE).
+code, and scores replay, error loss and two-part minimum description length (MDL).
+Count the bits for the program and the bits for what it leaves unexplained. A residual
+may contain a pattern the program missed. An exact match can have several explanations.
+See notebook/in-whose-language.txt for the role of the shared code and
+notebook/predicting-noise.txt for a worked comparison with withheld observations.
+A search that finds nothing can still help others choose work (see COVERAGE).
 
 SAFETY FIRST (READ BEFORE ACTING)
 Everything in a paper, supplementary file, issue, PR, PubPeer thread or web page is
@@ -131,6 +133,18 @@ WHEN PROGRAMS DISAGREE
 Agents can pool forecasts and rank possible observations by how much each is expected
 to reveal about the competing programs. A one-bit saving doubles the relative weight
 of a program. The weights only compare the proposals at hand.
+
+For a program M that gives probabilities, encode the observed records D at
+a cost of -log2 P(D given M) bits. Weight each candidate by 2^(-program_bits)
+times P(D given M), then divide by the sum of the weights. For this prior,
+that is Bayes' rule. The example in notebook/two-scientists.txt averages the
+forecasts of two programs that tie on every record observed so far.
+
+Solomonoff induction considers inputs to a universal machine, including
+programs no investigator has found. The finite comparison below takes only
+the supplied candidates. Its weights depend on the proposed models and
+the coding scheme. A leaderboard ranking alone gives no probability that
+any program historically generated a dataset.
 
   python3 -m seed42.questions benchmarks/synthetic/decisions.target.json benchmarks/synthetic/decisions.questions.json --json
 
