@@ -38,6 +38,13 @@ h2 { margin-top: 1.7rem; }
 .key em { color: var(--series-1); font-weight: 600; font-style: normal; }
 .scoreline strong { font-size: 1.12rem; }
 .scoreline a { margin-left: auto; }
+.source, .leaderboard td { overflow-wrap: anywhere; }
+.source { margin: 1rem 0; }
+.source p { margin: .45rem 0; }
+#leaderboard { scroll-margin-top: 5rem; }
+.leaderboard td a { font-weight: 600; }
+.leaderboard td:nth-child(2) { min-width: 7rem; }
+.leaderboard .sub { display: block; }
 @media (max-width: 760px) {
   .sample { grid-template-columns: 1.2fr 1fr; gap: .45rem; }
   .sample > .meta { grid-row: 2; }
@@ -47,6 +54,12 @@ h2 { margin-top: 1.7rem; }
   .panel { padding: 1rem; }
   .nav { gap: 0; }
   .nav a { padding: .25rem; }
+}
+@media (max-width: 560px) {
+  .leaderboard td:nth-child(2) { min-width: 0; }
+  .leaderboard td, .leaderboard th { padding: .4rem .22rem; }
+  .leaderboard th { font-size: .65rem; white-space: normal; }
+  .leaderboard td { font-size: .8rem; }
 }
 """
 
@@ -103,7 +116,7 @@ def plot(page: Page, *, small: bool = False) -> str:
     radius = (1.4 if small else 3.2) if n < 250 else (0.75 if small else 1.8)
     points = []
     for i, value in zip(data.visible, data.target.values, strict=True):
-        x = 4 + i * (w - 8) / (n - 1)
+        x = 4 + i * (w - 8) / (n - 1) if n > 1 else w / 2
         y = 4 + (high - value.number) / (high - low) * (h - 8) if high > low else h / 2
         points.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius}"/>')
     return (
@@ -117,7 +130,7 @@ def directory(pages: Sequence[Page]) -> str:
     body = [
         f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
         ('<p class="lead">Open a dataset to see its observations and copy a prompt for your agent. '
-        'Open history when you want to see what others have tried.</p>'),
+        'Open history to see the source, credits and leaderboard for that dataset.</p>'),
         '<a href="../datasets.txt">Plain text index</a>',
     ]
     for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
@@ -162,7 +175,8 @@ def start(page: Page) -> str:
 {draft}<a class="btn" download href="../../score.pyz">Get scorer</a>
 <a class="btn" href="../../programs.txt">How to contribute</a>
 </div>
-<p>Ready to see earlier work? <a href="history.html">Open history</a> for programs, scores and sources.</p>
+<p>Ready to see earlier work? <a href="history.html">Open history</a> for sources and credits
+or <a href="history.html#leaderboard">compare programs on the leaderboard</a>.</p>
 """)
 
 
@@ -173,8 +187,29 @@ def citations(refs: Sequence[str], links: dict[str, str]) -> str:
     return f'<p class="meta">Based on {names}</p>'
 
 
+def leaderboard(page: Page) -> str:
+    rows = []
+    for rank, entry in page.leaderboard():
+        authors = dict.fromkeys([entry.dgp.author, *(credit.author for credit in entry.also)])
+        label = escape(", ".join(authors))
+        score = entry.score
+        rows.append(
+            f'<tr><td class="num">{rank}</td><td><a href="#{entry.filename[:-5]}">{label}</a>'
+            f'<span class="sub">{escape(entry.id)}</span></td>'
+            f'<td class="num" title="{score.total_bits}">{score.total_bits:,.2f}</td>'
+            f'<td class="num">{score.exact}/{score.visible}</td></tr>'
+        )
+    return (
+        '<div class="wrap"><table class="leaderboard" aria-labelledby="leaderboard">'
+        '<thead><tr><th class="num">Rank</th><th>Program credit</th>'
+        '<th class="num">Total bits</th><th class="num">Matches</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
+    )
+
+
 def history(page: Page, links: dict[str, str]) -> str:
     entries = page.ranked
+    source = page.data.target.source
     body = [
         f'<span class="eyebrow">History</span><h1>{escape(page.title)}</h1>',
         f'<p class="lead">{escape(page.question)}</p>',
@@ -182,15 +217,24 @@ def history(page: Page, links: dict[str, str]) -> str:
         '<a class="btn" href="history.json">History (JSON)</a>'
         f'<a class="btn" href="{escape(page.source)}">Source record</a></div>'),
     ]
+    body.append('<div class="source">')
+    for label, detail in (("Source", source.citation), ("Location", source.locator),
+                          ("Found by", source.found_by), ("Curated by", source.curated_by),
+                          ("Starting hypothesis", source.hypothesis)):
+        if detail:
+            body.append(f'<p><strong>{label}</strong> · {escape(detail)}</p>')
+    body.append('</div><h2 id="leaderboard">Leaderboard</h2>')
     if entries:
         baseline = entries[0].score.baseline_bits
         scale = max(baseline, entries[-1].score.total_bits)
         body.append(
-            f'<h2>Programs by total bits</h2><p class="key">Shorter accounts use fewer bits. '
+            f'<p class="key">Lower totals rank first. Equal totals share a rank. '
             f'Each bar adds the <b>program</b> to its <em>unexplained residuals</em>. '
             f'Storing the {len(page.data.visible)} visible values directly takes {baseline:,.0f} bits. '
             'Only visible values count here. Notes and credits come from contributors.</p>'
         )
+        body.append(leaderboard(page))
+        body.append("<h2>Programs and notes</h2>")
         for entry in entries:
             score, dgp = entry.score, entry.dgp
             match = f"{score.exact} of {score.visible} visible values matched"

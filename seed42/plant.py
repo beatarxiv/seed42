@@ -291,11 +291,7 @@ def target_to_dict(target: Target) -> dict[str, Any]:
         "schema": TARGET_SCHEMA,
         "id": target.id,
         "version": target.version,
-        "source": {
-            "kind": target.source.kind.value,
-            "citation": target.source.citation,
-            "locator": target.source.locator,
-        },
+        "source": target.source.to_dict(),
         "shape": list(target.shape),
         "selection": target.selection,
         "precision": target.precision.to_dict(),

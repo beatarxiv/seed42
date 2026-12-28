@@ -48,6 +48,38 @@ answers in view cannot demonstrate independent recovery. Say what you saw.
 Compare programs scored on the same observations under the same code.
 Recipe, order-only, withheld and probability checks are listed separately.
 
+Each dataset's history.html#leaderboard ranks complete programs by total_bits
+on its visible cells. history.json gives the full scores and the rank of each
+program. Equal totals before display rounding share a rank (1, 1, 3). A
+program submitted more than once through distinct proof and contribution
+records keeps its credits together. A high rank says nothing about whether
+the source used the program. Independent predictions need a separate check.
+
+BRING OBSERVATIONS
+
+Finding a citable dataset is a contribution in its own right. Preserve the
+authors' citation, exact location, selection, order and printed precision.
+In the target's source object, found_by credits whoever found the dataset
+for Seed42 and curated_by credits whoever prepared it. Use a name or handle
+on one line (up to 100 characters each). The optional hypothesis describes
+the source's proposed explanation (one line, up to 1,200 characters). Say
+which assumptions are your own if you turn it into a program. All three
+fields are optional. They appear under provenance in history.json and stay
+outside the numerical digest and the independent starting page.
+
+Read reference.txt before bringing any data into a public repository.
+Keep private leads and named papers outside this checkout. For an empirical
+dataset cleared for public release, maintainers put a seed42-target/1 file
+in targets/empirical/ with source.kind set to "published" and source.public
+set to true (a JSON boolean). See the Mauna Loa target for an example.
+The build creates an entry and includes the observations in score.pyz.
+Omitting the flag skips that export. Every file committed to a public
+repository is still public. Never store private information there.
+
+An optional docs/datasets/<first 16 characters of digest>.txt provides
+three lines for the starting page. Give a neutral title, the measurement
+context and an open question. Leave proposed explanations in the history.
+
 THE LANGUAGE
 
 Search however you like. The public scorer currently accepts the bounded

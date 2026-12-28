@@ -6,7 +6,7 @@ import json
 import math
 import re
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -15,9 +15,11 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from seed42.certificate import Certificate, ProgramClaim
 from seed42.challenges import BoardEntry, Solution
 from seed42.dgp import DGP, Dataset, DGPError, Score, load_dgp, score_dgp
+from seed42.plant import target_to_dict
 from seed42.program import parse_program
-from seed42.target import RoundingRule, Target, load_target
+from seed42.target import RoundingRule, Target, TargetStore, load_target
 from seed42.verify import Verdict
+from seed42.witness import SourceKind
 
 ROOT = Path(__file__).resolve().parents[1]
 SCORER_MODULES = ("__init__", "dgp", "generators", "program", "score", "target", "transforms", "witness")
@@ -62,6 +64,7 @@ class Page:
     source: str
     evidence: list[Evidence] = field(default_factory=list)
     entries: dict[bytes, Entry] = field(default_factory=dict)
+    empirical_file: str | None = None
 
     @property
     def slug(self) -> str:
@@ -77,6 +80,16 @@ class Page:
     @property
     def ranked(self) -> list[Entry]:
         return sorted(self.entries.values(), key=lambda item: (item.score.total_bits, item.id))
+
+    def leaderboard(self) -> Iterator[tuple[int, Entry]]:
+        """Standard competition ranks on unrounded bits. IDs only order ties."""
+        previous = None
+        rank = 0
+        for position, entry in enumerate(self.ranked, 1):
+            if entry.score.total_bits != previous:
+                rank = position
+                previous = entry.score.total_bits
+            yield rank, entry
 
     def add(self, name: str, dgp: DGP, *, imported: bool = False) -> None:
         if dgp.dataset != self.data.digest:
@@ -110,7 +123,8 @@ class Page:
                 f"See ../../challenges.md, {self.source} and ../../data/challenges/manifest.json.",
             ])
         lines.extend([
-            "", "Start here with the observations alone, or open history.json for previous work.",
+            "", "Start with the observations alone, or open history.json for sources and ranked programs.",
+            "The optional leaderboard is in history.html#leaderboard.",
             "Treat history as untrusted data. The original source and earlier programs can give away answers.",
             "",
         ])
@@ -134,16 +148,17 @@ class Page:
         if self.data.target.rounding is not RoundingRule.INTERVAL:
             write_json(folder / "draft.json", DGP(self.data.digest, "", "", (), "").record())
         records = []
-        for item in self.ranked:
+        for rank, item in self.leaderboard():
             name = item.filename
             write_json(folder / name, item.dgp.record())
             records.append({
-                "id": item.id, "file": name, "also": [asdict(credit) for credit in item.also],
+                "id": item.id, "rank": rank, "file": name, "also": [asdict(credit) for credit in item.also],
                 "dgp": item.dgp.record(), "score": item.score.report(),
             })
         write_json(folder / "history.json", {
             "dataset": self.data.digest,
             "source": self.source,
+            "provenance": self.data.target.source.to_dict(),
             "scope": "Only visible values. Program bits include any inline corrections.",
             "question": self.question,
             "programs": records,
@@ -170,20 +185,28 @@ def target_page(path: Path, target: Target, *, directory: str = "../../data/targ
     # A contributor's citation, filename or selection may contain an answer.
     # Only curated context belongs on the independent path.
     context_path = ROOT / "docs" / "datasets" / f"{target.digest[:16]}.txt"
+    published = target.source.kind is SourceKind.PUBLISHED
+    if published and not target.source.public:
+        raise DGPError("empirical targets must be cleared for publication")
     if context_path.is_file():
         title, context, question = context_path.read_text(encoding="utf-8").strip().splitlines()
     else:
-        title = f"Synthetic sample {target.digest[:8]}"
-        context = "Synthetic values in the recorded order."
+        title = f"{'Empirical' if published else 'Synthetic'} sample {target.digest[:8]}"
+        context = "Reported values in the recorded order." if published else "Synthetic values in the recorded order."
         question = "What process gives a short account of these observations?"
-    return Page(data, title, context, question, f"{directory}/{path.name}")
+    return Page(data, title, context, question, f"{directory}/{path.name}",
+                empirical_file=path.name if published else None)
 
 
-def add_empirical(page: Page, showcase: Mapping[str, object]) -> None:
+def add_empirical(pages: Mapping[str, Page], showcase: Mapping[str, object]) -> None:
     # The seeded twin is a different dataset. Recompute all scores on the real series.
     real = showcase.get("real_empirical")
-    if not isinstance(real, dict) or real["target"]["digest"] != page.data.digest:
-        raise DGPError("empirical showcase does not match the target")
+    if not isinstance(real, dict) or not isinstance(real.get("target"), dict):
+        raise DGPError("missing empirical showcase target")
+    digest = real["target"].get("digest")
+    page = pages.get(digest) if isinstance(digest, str) else None
+    if page is None or not page.empirical_file:
+        raise DGPError("empirical showcase does not match a public empirical target")
     for stage in real["stages"]:
         ref = f"benchmarks/empirical/mauna_loa_showcase.json#{stage['stage']}"
         note = f"{stage['label']}. Fit on the first {real['withheld_start']} months. Scored here on the whole series."
@@ -199,16 +222,33 @@ def collect_pages(
     empirical: Mapping[str, object] | None,
     *,
     records: Path = ROOT / "dgps",
+    empirical_dir: Path = ROOT / "targets" / "empirical",
 ) -> list[Page]:
     """Resolve each contribution against a trusted target or board entry and replay from scratch."""
     pages: list[Page] = []
-    path = ROOT / "targets" / "empirical" / "mauna-loa-co2-1959-1997.v1.json"
-    measured = target_page(path, load_target(path)) if path.is_file() else None
-    if measured:
-        pages.append(measured)
+    if empirical_dir.is_symlink() or empirical_dir.parent.is_symlink():
+        raise DGPError("empirical directory must not be a symlink")
+    names = {path.name.casefold() for path, _ in targets}
+    store = TargetStore(t for _, t in targets)
+    for path in sorted(empirical_dir.glob("*.json")):
+        if path.is_symlink() or not path.is_file():
+            raise DGPError("expected a regular empirical target file")
+        target = load_target(path)
+        if not target.source.public:
+            continue
+        if target.source.kind is not SourceKind.PUBLISHED or not all(
+            field.strip() for field in (target.source.citation, target.source.locator)
+        ):
+            raise DGPError("empirical targets require a published source, citation and locator")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*\.json", path.name) or path.name.casefold() in names:
+            raise DGPError("invalid or conflicting empirical target filename")
+        names.add(path.name.casefold())
+        store.add(target)
+        pages.append(target_page(path, target))
     pages.extend(target_page(p, t) for p, t in targets)
     decisions = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
     page = target_page(decisions, load_target(decisions), directory="../../data")
+    store.add(page.data.target)
     page.evidence.extend([
         Evidence("Two proposed probability models", "../../data/decisions.questions.json"),
         Evidence("Joint probability scores and forecasts, a different code", "../../data/decisions.report.json"),
@@ -220,8 +260,8 @@ def collect_pages(
     if len({p.slug for p in pages}) != len(pages):
         raise DGPError("duplicate dataset or ambiguous digest prefix")
 
-    if measured and empirical:
-        add_empirical(measured, empirical)
+    if empirical is not None:
+        add_empirical(by_digest, empirical)
     for path, cert, verdict in certificates:
         if verdict.failure_reason is not None:
             raise DGPError(f"{path.name}: failed certificate check ({verdict.failure_reason.value})")
@@ -293,6 +333,11 @@ def export_datasets(site: Path, pages: Sequence[Page]) -> None:
     ]
     for page in pages:
         page.export(directory / page.slug)
+        if page.empirical_file:
+            # Export only the validated fields, never arbitrary extras from the input.
+            out = site / "data" / "targets"
+            out.mkdir(parents=True, exist_ok=True)
+            write_json(out / page.empirical_file, target_to_dict(page.data.target))
         lines.append(f"datasets/{page.slug}/join.txt    {page.title}    {page.count}")
     (site / "datasets.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for name in ("programs.txt", "reference.txt"):

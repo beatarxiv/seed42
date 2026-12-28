@@ -55,6 +55,25 @@ class TargetSource:
     kind: SourceKind
     citation: str
     locator: str
+    public: bool = False
+    found_by: str | None = None
+    curated_by: str | None = None
+    hypothesis: str | None = None
+
+    def to_dict(self) -> dict[str, str | bool]:
+        """Keep attribution outside the digest and old unannotated targets unchanged."""
+        record: dict[str, str | bool] = {
+            "kind": self.kind.value, "citation": self.citation, "locator": self.locator,
+        }
+        if self.public:
+            record["public"] = True
+        if self.found_by:
+            record["found_by"] = self.found_by
+        if self.curated_by:
+            record["curated_by"] = self.curated_by
+        if self.hypothesis:
+            record["hypothesis"] = self.hypothesis
+        return record
 
 
 @dataclass(frozen=True)
@@ -125,6 +144,15 @@ def _parse_precision(raw: Mapping[str, Any]) -> Precision:
     return Precision(kind, decimals)
 
 
+def _annotation(source: Mapping[str, Any], key: str, limit: int) -> str | None:
+    if key not in source:
+        return None
+    value = _require(source, key, str, "source")
+    if not value.strip() or not value.isprintable() or len(value) > limit:
+        raise TargetError(f"source.{key}: expected one nonempty line of at most {limit} characters")
+    return value
+
+
 def parse_target(raw: Mapping[str, Any]) -> Target:
     if raw.get("schema") != TARGET_SCHEMA:
         raise TargetError(f"schema must be {TARGET_SCHEMA!r}")
@@ -142,10 +170,17 @@ def parse_target(raw: Mapping[str, Any]) -> Target:
         raise TargetError(f"source: unknown kind ({exc})") from exc
     if source_kind is SourceKind.SEALED:
         raise TargetError("source: a target cannot have kind 'sealed'")
+    public = src.get("public", False)
+    if not isinstance(public, bool):
+        raise TargetError("source.public: expected a boolean")
     source = TargetSource(
         kind=source_kind,
         citation=_require(src, "citation", str, "source"),
         locator=_require(src, "locator", str, "source"),
+        public=public,
+        found_by=_annotation(src, "found_by", 100),
+        curated_by=_annotation(src, "curated_by", 100),
+        hypothesis=_annotation(src, "hypothesis", 1200),
     )
 
     raw_shape = _require(raw, "shape", list, "target")
@@ -202,9 +237,17 @@ def parse_target(raw: Mapping[str, Any]) -> Target:
     )
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # Conflicting release flags must never resolve to the last value by accident.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise TargetError("duplicate target field")
+    return fields
+
+
 def load_target(path: str | Path) -> Target:
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     except json.JSONDecodeError as exc:
         raise TargetError(f"{path}: not valid JSON ({exc})") from exc
     if not isinstance(raw, dict):

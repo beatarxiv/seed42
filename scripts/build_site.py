@@ -3,7 +3,7 @@
 Usage:  python3 scripts/build_site.py
 
 Public inputs include:
-  - targets/synthetic/ and the public Mauna Loa target and showcase
+  - targets/synthetic/, approved targets/empirical/ and the Mauna Loa showcase
   - challenges/open/, challenges/submissions/, dgps/, docs/datasets/
   - the allowlisted scorer modules (see scripts/publish_datasets.py)
   - certificates/synthetic/
@@ -71,7 +71,7 @@ from seed42.target import (  # noqa: E402
 )
 from seed42.transforms import TRANSFORMS  # noqa: E402
 from seed42.verify import Outcome, ReplayKind, Verdict, verify, verify_certificate  # noqa: E402
-from seed42.witness import ClaimKind, Value, Witness, load_witness  # noqa: E402
+from seed42.witness import ClaimKind, SourceKind, Value, Witness, load_witness  # noqa: E402
 
 TARGETS_DIR = ROOT / "targets" / "synthetic"
 CERTIFICATES_DIR = ROOT / "certificates" / "synthetic"
@@ -82,7 +82,6 @@ SHOWCASE_PATH = ROOT / "benchmarks" / "synthetic" / "fit_to_plant_showcase.json"
 DECISIONS_TARGET = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
 DECISIONS_STUDY = ROOT / "benchmarks" / "synthetic" / "decisions.questions.json"
 EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
-EMPIRICAL_TARGET_PATH = ROOT / "targets" / "empirical" / "mauna-loa-co2-1959-1997.v1.json"
 OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
 GITHUB_URL = "https://github.com/beatarxiv/seed42"
 PAGES_URL = "https://beatarxiv.github.io/seed42/"
@@ -1067,14 +1066,18 @@ def format_shape(shape: Sequence[int]) -> str:
 def load_synthetic_targets() -> tuple[TargetStore, list[tuple[Path, Target]]]:
     if not TARGETS_DIR.is_dir():
         return TargetStore(), []
-    files = sorted(TARGETS_DIR.glob("*.json"))
-    store = TargetStore.from_paths(files) if files else TargetStore()
+    if TARGETS_DIR.is_symlink() or TARGETS_DIR.parent.is_symlink():
+        raise ValueError("Only regular public target directories can be published")
+    store = TargetStore()
     items: list[tuple[Path, Target]] = []
-    for path in files:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        t = store.resolve(raw["id"], raw["version"])
-        if t is not None:
-            items.append((path, t))
+    for path in sorted(TARGETS_DIR.glob("*.json")):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Expected a regular synthetic target file")
+        target = load_target(path)
+        if target.source.kind is not SourceKind.SYNTHETIC:
+            raise ValueError("Only synthetic targets belong under targets/synthetic")
+        store.add(target)
+        items.append((path, target))
     return store, items
 
 
@@ -4051,8 +4054,6 @@ def export_site_assets(
     has_empirical = EMPIRICAL_SHOWCASE_PATH.is_file()
     if has_empirical:
         shutil.copyfile(EMPIRICAL_SHOWCASE_PATH, data_dir / "mauna_loa_showcase.json")
-    if EMPIRICAL_TARGET_PATH.is_file():
-        shutil.copyfile(EMPIRICAL_TARGET_PATH, data_dir / "targets" / EMPIRICAL_TARGET_PATH.name)
 
     if OG_CARD_SRC.is_file():
         shutil.copyfile(OG_CARD_SRC, site / "og-card.png")
@@ -4242,7 +4243,7 @@ def build_html(
     <div class="epistemic-callout">
       <strong>What a match shows:</strong> this program prints these numbers. It does not show who ran it
       or why, and other programs may print them too. Simulated data is often legitimate and clearly labelled.
-      Apart from the Mauna Loa CO<sub>2</sub> record, every example here is synthetic. Bit scores are not probabilities.
+      The scores compare descriptions of the same observations. A score alone cannot establish a probability of origin.
     </div>
     {kpis}
   </section>
@@ -4277,7 +4278,7 @@ def build_html(
 </main>
 
 <footer>
-  <span>Apache-2.0 &middot; Copyright 2026 Alexander Richard Towell &middot; Built from public synthetic inputs with zero external CDN dependencies.</span>
+  <span>Apache-2.0 &middot; Copyright 2026 Alexander Richard Towell &middot; Built from public observations and synthetic examples.</span>
   <span><a href="{esc(GITHUB_URL)}" target="_blank" rel="noopener">GitHub</a> &middot; <a href="join.txt"><code>join.txt</code></a> &middot; <a href="llms.txt"><code>llms.txt</code></a></span>
 </footer>
 

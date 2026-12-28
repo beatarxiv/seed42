@@ -10,14 +10,15 @@ from zipfile import ZipFile
 
 import pytest
 
-from scripts.publish_datasets import challenge_page, collect_pages, export_datasets
+from scripts.dataset_pages import render_datasets
+from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from seed42.certificate import load_certificate
 from seed42.challenges import BoardEntry
 from seed42.dgp import DGP, MAX_RECORD_BYTES, DGPError, load_dgp
 from seed42.plant import PlantSpec, make_plant_from_program
 from seed42.program import parse_program
 from seed42.score import ResidualFamily
-from seed42.target import Precision, PrecisionKind, TargetStore, load_target
+from seed42.target import Precision, PrecisionKind, TargetError, TargetStore, load_target
 from seed42.verify import verify_certificate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +55,63 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     ):
         path.write_text(json.dumps({**draft, **update}))
         assert subprocess.run(cmd, cwd=tmp_path, capture_output=True, check=False).returncode != 0
+
+    # A different guess in a hidden cell cannot be used as a tiebreaker.
+    for index in (2, 5, 6):
+        guess = DGP(page.data.digest, "Trial", f"patch(arange(8), {{{index}: 99}})", (), "One correction.")
+        page.add(f"trial-{index}", guess)
+    export_datasets(tmp_path, [page])
+    programs = json.loads((directory / "history.json").read_text())["programs"]
+    assert {row["id"]: row["rank"] for row in programs} == {"trial-2": 1, "trial-5": 1, "trial-6": 3}
+    assert [row["score"]["exact"] for row in programs] == [6, 6, 5]
+
+
+def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Path) -> None:
+    empirical = tmp_path / "empirical"
+    empirical.mkdir()
+    fixture = ROOT / "targets/empirical/mauna-loa-co2-1959-1997.v1.json"
+    raw = json.loads(fixture.read_text())
+    raw.update(id="trial", shape=[3], values=["0.50"] * 3, selection="all")
+    raw.pop("digest")
+    raw["source"] = {"kind": "published", "citation": "Trial series", "locator": "Supplement 1"}
+    private = empirical / "unreleased.json"
+    private.write_text(json.dumps(raw))
+    pin = load_target(private).digest
+
+    def collect() -> list[Page]:
+        return collect_pages([], [], {}, [], None, records=tmp_path / "dgps", empirical_dir=empirical)
+
+    assert pin not in {p.data.digest for p in collect()}
+    public = empirical / "approved.v1.json"
+    raw["source"].update(public=True, found_by="Scout", curated_by="Curator", hypothesis="Constant signal")
+    raw["unrelated"] = "Excluded notes"
+    public.write_text(json.dumps(raw))
+    site = tmp_path / "site"
+    site.mkdir()
+    pages = collect()
+    export_datasets(site, pages)
+    render_datasets(site, pages, "")
+    folder = site / "datasets" / pin[:16]
+    history = json.loads((folder / "history.json").read_text())
+    assert history["dataset"] == pin
+    assert history["programs"] == []
+    assert history["provenance"] == raw["source"]
+    published = folder / history["source"]
+    assert load_target(published) == load_target(public)
+    assert "unrelated" not in json.loads(published.read_text())
+    assert not (published.parent / private.name).exists()
+    with ZipFile(site / "score.pyz") as archive:
+        fresh = [(folder / f).read_bytes() for f in ("join.txt", "index.html", "draft.json", "observations.json")]
+        fresh.append(archive.read(f"datasets/{pin[:16]}/observations.json"))
+        for field in ("citation", "locator", "found_by", "curated_by", "hypothesis"):
+            assert not any(raw["source"][field].encode() in data for data in fresh)
+
+    conflicting = '{"source":{"public":false},' + json.dumps(raw)[1:]
+    raw["source"]["public"] = "false"
+    for invalid in (conflicting, json.dumps(raw)):
+        public.write_text(invalid)
+        with pytest.raises(TargetError):
+            collect()
 
 
 def test_replay_proof_and_reranking_preserve_program_credit_and_fresh_data(tmp_path: Path) -> None:
