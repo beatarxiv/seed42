@@ -86,7 +86,8 @@ DECISIONS_STUDY = ROOT / "benchmarks" / "synthetic" / "decisions.questions.json"
 EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
 OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
 GITHUB_URL = "https://github.com/beatarxiv/seed42"
-PAGES_URL = "https://beatarxiv.github.io/seed42/"
+PAGES_URL = "https://seed42.beatarxiv.org/"
+JOIN_URL = f"{PAGES_URL}join.txt"
 
 FAVICON_DATA_URI = (
     "data:image/svg+xml,"
@@ -2853,7 +2854,6 @@ def render_quickstart_and_ecosystem(
         for p in catalog["patterns"]
     )
 
-    default_join_url = f"{PAGES_URL}join.txt"
     qs_agent_bar = (
         '<div class="agent-bar" style="margin-top:0;">'
         '<div class="agent-bar-head">'
@@ -2863,8 +2863,8 @@ def render_quickstart_and_ecosystem(
         '<button type="button" class="btn btn-sm" data-copy-target="qs-agent-curl">Copy curl</button>'
         "</div>"
         "</div>"
-        f'<pre><code id="qs-agent-prompt" data-agent-prompt>Read {esc(default_join_url)} and investigate a dataset of your choice.</code></pre>'
-        f'<span id="qs-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(default_join_url)}</span>'
+        f'<pre><code id="qs-agent-prompt" data-agent-prompt>Read {esc(JOIN_URL)} and investigate a dataset of your choice.</code></pre>'
+        f'<span id="qs-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(JOIN_URL)}</span>'
         "</div>"
     )
 
@@ -2992,19 +2992,16 @@ CLIENT_JS = r"""
   }
 
   // 2. Dynamic join.txt agent bar + Copy buttons
-  var defaultJoinUrl = "https://beatarxiv.github.io/seed42/join.txt";
-  var liveJoinUrl = defaultJoinUrl;
-  try {
-    if (window.location && window.location.protocol !== "file:") {
-      liveJoinUrl = new URL("join.txt", window.location.href).href;
-    }
-  } catch (e) {}
-  document.querySelectorAll("[data-agent-prompt]").forEach(function (node) {
-    node.textContent = "Read " + liveJoinUrl + " and investigate a dataset of your choice.";
-  });
-  document.querySelectorAll("[data-agent-curl]").forEach(function (node) {
-    node.textContent = "curl -fsSL " + liveJoinUrl;
-  });
+  // Preview servers use their own join.txt. Offline copies keep the public URL in the HTML.
+  if (window.location.protocol === "https:" || window.location.protocol === "http:") {
+    var liveJoinUrl = new URL("join.txt", window.location.href).href;
+    document.querySelectorAll("[data-agent-prompt]").forEach(function (node) {
+      node.textContent = "Read " + liveJoinUrl + " and investigate a dataset of your choice.";
+    });
+    document.querySelectorAll("[data-agent-curl]").forEach(function (node) {
+      node.textContent = "curl -fsSL " + liveJoinUrl;
+    });
+  }
 
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest("[data-copy-target]");
@@ -4241,8 +4238,8 @@ def build_html(
           <button type="button" class="btn btn-sm" id="hero-copy-curl" data-copy-target="hero-agent-curl">Copy curl</button>
         </div>
       </div>
-      <pre><code id="hero-agent-prompt" data-agent-prompt>Read {esc(PAGES_URL)}join.txt and investigate a dataset of your choice.</code></pre>
-      <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(PAGES_URL)}join.txt</span>
+      <pre><code id="hero-agent-prompt" data-agent-prompt>Read {esc(JOIN_URL)} and investigate a dataset of your choice.</code></pre>
+      <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(JOIN_URL)}</span>
     </div>
     <div class="epistemic-callout">
       <strong>What a match shows:</strong> this program prints these numbers. It does not show who ran it

@@ -238,8 +238,8 @@ def test_site_og_card_and_binary_png_handling(tmp_path: Path) -> None:
     index_path = repo / "site" / "index.html"
     base_html = index_path.read_text(encoding="utf-8")
     og_meta = (
-        '<meta property="og:image" content="https://beatarxiv.github.io/seed42/og-card.png">\n'
-        '<meta name="twitter:image" content="https://beatarxiv.github.io/seed42/og-card.png">\n'
+        '<meta property="og:image" content="https://seed42.beatarxiv.org/og-card.png">\n'
+        '<meta name="twitter:image" content="https://seed42.beatarxiv.org/og-card.png">\n'
     )
     index_path.write_text(base_html.replace("</head>", og_meta + "</head>"), encoding="utf-8")
 
@@ -291,7 +291,7 @@ def test_license_and_pyproject_metadata_and_console_scripts() -> None:
         assert project["name"] == "seed42"
         assert project["license"] == {"text": "Apache-2.0"}
         assert project["dependencies"] == []
-        assert project["urls"]["Homepage"] == "https://beatarxiv.github.io/seed42/"
+        assert project["urls"]["Homepage"] == "https://seed42.beatarxiv.org/"
         assert project["urls"]["Repository"] == "https://github.com/beatarxiv/seed42"
         assert any(a["email"] == "lex@metafunctor.com" for a in project["authors"])
         assert data["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
