@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 
+from scripts.layout import THEME_INIT_JS, Area, header
 from scripts.publish_datasets import Page
 from seed42.target import RoundingRule
 
@@ -24,6 +25,10 @@ h2 { margin-top: 1.7rem; }
 .actions, .meta { font-size: .88rem; color: var(--mut); }
 .meta, .scoreline { font-variant-numeric: tabular-nums; }
 .preview { width: 100%; display: block; margin: .55rem 0; }
+.values { max-height:20rem; margin:.9rem 0; overflow:auto; font-variant-numeric:tabular-nums; }
+.values thead { position:sticky; top:0; background:var(--surface-2); }
+.values tbody th { font:inherit; color:var(--mut); }
+.values .gap { color:var(--mut); font-style:italic; }
 .plot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .prompts { padding: .8rem 0; }
 .prompts pre, .record pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -96,13 +101,10 @@ def document(title: str, body: str, *, index: bool = False) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)} · Seed42</title>
-<link rel="stylesheet" href="{up}style.css"></head>
-<body><header class="topbar"><div class="topbar-inner">
-<a class="brand" href="{up}../index.html"><span class="brand-mark">42</span>seed42</a>
-<nav class="nav" aria-label="Primary"><a href="{up}index.html">Datasets</a>
-<a href="{up}../notebook/">Notebook</a>
-<a href="{up}../programs.txt">Contribute</a><a href="{up}../join.txt">join.txt</a></nav>
-</div></header><main>{body}</main></body></html>
+{THEME_INIT_JS}
+<link rel="stylesheet" href="{up}style.css">
+<script defer src="{up}../common.js"></script></head>
+<body>{header(Area.DATA, up + "../")}<main id="content">{body}</main></body></html>
 """
 
 
@@ -131,7 +133,7 @@ def directory(pages: Sequence[Page]) -> str:
     body = [
         f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
         ('<p class="lead">Open a dataset to see its observations and copy a prompt for your agent. '
-        'Open history to see the source, credits and leaderboard for that dataset.</p>'),
+        'History includes earlier attempts, scores and credits. It may give away an answer.</p>'),
         '<a href="../datasets.txt">Plain text index</a>',
     ]
     for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
@@ -141,15 +143,48 @@ def directory(pages: Sequence[Page]) -> str:
         body.append(f"<h2>{heading}</h2>")
         if withheld:
             body.append('<p class="section-sub">These synthetic datasets have gaps. Some are controls. '
-                        'You can share a partial explanation or test a full prediction against the withheld values.</p>')
+                        'You can share a partial explanation or test a full prediction against the withheld values. <a href="../challenges.html">How to check a prediction</a></p>')
         for page in subset:
+            source = "Measured" if page.empirical_file else "Synthetic"
             body.append(
                 f'<div class="sample"><a href="{page.slug}/">{escape(page.title)}</a>'
-                f'<span class="meta">{page.count}</span>{plot(page, small=True)}'
+                f'<span class="meta">{source} · {page.count}</span>{plot(page, small=True)}'
                 f'<div class="actions"><a class="btn btn-sm" href="{page.slug}/join.txt">join.txt</a>'
                 f'<a href="{page.slug}/history.html">History</a></div></div>'
             )
     return document("Datasets", "".join(body), index=True)
+
+
+def observation_table(page: Page) -> str:
+    """Preserve printed precision and positions, including every gap in a challenge."""
+    data = page.data
+    count = math.prod(data.shape)
+    if count > 2500 or len(data.shape) > 2:
+        return ""
+    width = data.shape[1] if len(data.shape) == 2 else 1
+    labels = page.labels
+    if labels:
+        if len(labels.columns) != width:
+            raise ValueError("Column labels do not match the observations")
+        headings = (labels.row, *labels.columns)
+    elif width == 1:
+        headings = ("Position", "Value")
+    else:
+        headings = ("Row", *(f"Column {i+1}" for i in range(width)))
+    head = "".join(f'<th scope="col">{escape(name)}</th>' for name in headings)
+    cells = ['<td class="gap">Hidden</td>'] * count
+    for index, value in zip(data.visible, data.target.values, strict=True):
+        text = labels.values[value.text] if labels else value.text
+        cells[index] = f"<td>{escape(text)}</td>"
+    rows = "".join(
+        f'<tr><th scope="row">{i // width + 1}</th>{"".join(cells[i:i+width])}</tr>'
+        for i in range(0, count, width)
+    )
+    table = (
+        '<div class="wrap values" role="region" tabindex="0" aria-label="Observations">'
+        f'<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+    )
+    return table if labels else f"<details><summary>See the values in order</summary>{table}</details>"
 
 
 def start(page: Page) -> str:
@@ -166,7 +201,8 @@ def start(page: Page) -> str:
 <div class="panel">
 <div class="plot"><strong>{summary}</strong>
 <a href="observations.json">Observations (JSON)</a></div>
-{plot(page)}
+{plot(page) if page.labels is None else ""}
+{observation_table(page)}
 <div class="plot meta"><span>{order}</span>
 <span>Range {min(numbers):g} to {max(numbers):g}</span></div>
 </div>

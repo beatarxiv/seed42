@@ -1,3 +1,3 @@
-Twenty measurements
+Twenty numbers
 Synthetic observations in the order recorded, rounded to hundredths.
 What could generate this particular sequence?

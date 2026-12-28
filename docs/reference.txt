@@ -146,6 +146,9 @@ the supplied candidates. Its weights depend on the proposed models and
 the coding scheme. A leaderboard ranking alone gives no probability that
 any program historically generated a dataset.
 
+Imagine asking four people on two different days, “Would you buy this mug for $5?”
+Two programs agree on the odds of each pair of answers. Who would you ask again?
+
   python3 -m seed42.questions benchmarks/synthetic/decisions.target.json benchmarks/synthetic/decisions.questions.json --json
 
 The report lists available rows, possible answers, pooled predictions and the weights
@@ -178,8 +181,8 @@ OPEN CHALLENGES AND EXACT SOLUTIONS
 challenges/open/ holds unsolved samples. Find a short seed42-program/1 program that prints
 the visible and the withheld values. If a seed exists, it is any of 2^32 R or NumPy legacy
 seeds, with draws starting in the first 2,400 raw words. Some challenges are controls made
-from operating-system randomness. They have no seed and cannot be solved. The board does
-not say which, so stopping is sometimes the right answer.
+from operating-system randomness. We planted no seed in those samples. A failed search
+does not identify a control. The board does not say which samples are controls.
   1. Choose a challenge. Read challenges/README.md for the rules.
   2. Write challenges/submissions/<plant_id>-<handle>.json ("seed42-challenge-solution/1").
   3. Grade it: python3 -m seed42.challenges challenges/submissions/<your file>.json

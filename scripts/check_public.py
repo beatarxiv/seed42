@@ -190,12 +190,13 @@ _SOCIAL_IMAGE_META_KEYS: frozenset[str] = frozenset(
 
 
 class _LinkExtractor(HTMLParser):
-    """Extract local href/src links and social-card meta image URLs from HTML."""
+    """Extract link targets, href/src links and social-card image URLs from HTML."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.links: list[tuple[int, str, str]] = []
         self.meta_images: list[tuple[int, str, str]] = []
+        self.anchors: set[str] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._collect(tag, attrs)
@@ -213,6 +214,8 @@ class _LinkExtractor(HTMLParser):
             attr_map[name.lower()] = cleaned
             if name in ("href", "src"):
                 self.links.append((line, name, cleaned))
+            if name == "id" or (tag == "a" and name == "name"):
+                self.anchors.add(value)
         if tag.lower() == "meta":
             meta_key = (attr_map.get("property") or attr_map.get("name") or "").lower()
             content = attr_map.get("content", "")
@@ -495,6 +498,8 @@ def _scan_text_lines(
 def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
     findings: list[Finding] = []
     site_resolved = site_dir.resolve()
+    anchors: dict[Path, set[str]] = {}
+    fragment_links: list[tuple[Path, str, Finding]] = []
 
     for rel_name, require_non_empty in REQUIRED_SITE_FILES:
         target = site_dir / rel_name
@@ -538,6 +543,7 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
         parser = _LinkExtractor()
         parser.feed(content)
         parser.close()
+        anchors[html_path.resolve()] = parser.anchors
 
         html_display = _rel_display(html_path, root)
         for line, attr, raw_url in parser.links:
@@ -546,12 +552,10 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
             parsed = urlsplit(raw_url)
             if parsed.scheme or parsed.netloc:
                 continue
-            if not parsed.path:
-                # Pure in-page fragment (#anchor) or query-only link
-                continue
-
             decoded_path = unquote(parsed.path)
-            if decoded_path.startswith("/"):
+            if not decoded_path:
+                candidate = html_path
+            elif decoded_path.startswith("/"):
                 stripped = decoded_path.lstrip("/")
                 candidate = (
                     site_dir / "index.html" if not stripped else site_dir / stripped
@@ -586,7 +590,8 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                 continue
 
             if resolved_candidate.is_dir():
-                if not (resolved_candidate / "index.html").is_file():
+                resolved_candidate = resolved_candidate / "index.html"
+                if not resolved_candidate.is_file():
                     findings.append(
                         Finding(
                             kind=FindingKind.BROKEN_SITE_LINK,
@@ -598,6 +603,7 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                             ),
                         )
                     )
+                    continue
             elif not resolved_candidate.is_file():
                 findings.append(
                     Finding(
@@ -607,6 +613,7 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                         detail=f"broken local {attr}={raw_url!r} (target does not exist)",
                     )
                 )
+                continue
             elif resolved_candidate.name == "og-card.png" and resolved_candidate.stat().st_size == 0:
                 findings.append(
                     Finding(
@@ -616,6 +623,15 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                         detail=f"referenced {attr}={raw_url!r} is empty",
                     )
                 )
+
+            fragment = unquote(parsed.fragment)
+            if fragment and fragment.casefold() != "top" and resolved_candidate.suffix == ".html":
+                fragment_links.append((resolved_candidate, fragment, Finding(
+                    kind=FindingKind.BROKEN_SITE_LINK,
+                    path=html_display,
+                    line=line,
+                    detail=f"missing HTML anchor for {attr}={raw_url!r}",
+                )))
 
         og_card_checked = False
         for line, meta_key, raw_url in parser.meta_images:
@@ -684,6 +700,10 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                         )
                     )
 
+    # Check forward references only after every page has been parsed.
+    for target_page, fragment, failure in fragment_links:
+        if fragment not in anchors.get(target_page, set()):
+            findings.append(failure)
     return findings
 
 
@@ -753,7 +773,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--check-site",
         action="store_true",
-        help="Also verify required site/ files and local relative links in site/index.html.",
+        help="Also verify the required site files and local links and anchors on every page.",
     )
     parser.add_argument(
         "--site-dir",

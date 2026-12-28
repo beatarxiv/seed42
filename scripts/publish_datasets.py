@@ -34,6 +34,15 @@ class Evidence:
 
 
 @dataclass(frozen=True)
+class TableLabels:
+    """Reader-facing labels for a curated table, independent of its explanations."""
+
+    row: str
+    columns: tuple[str, ...]
+    values: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Credit:
     id: str
     author: str
@@ -65,6 +74,7 @@ class Page:
     evidence: list[Evidence] = field(default_factory=list)
     entries: dict[bytes, Entry] = field(default_factory=dict)
     empirical_file: str | None = None
+    labels: TableLabels | None = None
 
     @property
     def slug(self) -> str:
@@ -248,11 +258,12 @@ def collect_pages(
     pages.extend(target_page(p, t) for p, t in targets)
     decisions = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
     page = target_page(decisions, load_target(decisions), directory="../../data")
+    page.labels = TableLabels("Person", ("Day 1", "Day 2"), {"0": "No", "1": "Yes"})
     store.add(page.data.target)
     page.evidence.extend([
         Evidence("Two proposed probability models", "../../data/decisions.questions.json"),
         Evidence("Joint probability scores and forecasts, a different code", "../../data/decisions.report.json"),
-        Evidence("Which observation would distinguish them?", "../../index.html#questions"),
+        Evidence("Who should we ask a third time?", "../../questions.html"),
     ])
     pages.append(page)
     pages.extend(challenge_page(entry) for entry in board.values())

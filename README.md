@@ -85,7 +85,8 @@ provide the reference for the native comparison tests.
 
 Two programs can agree on every observation made so far. Keep both and
 ask where their predictions differ. In the [worked example](docs/questions.md),
-another pair of answers from a new person gives no information about which
+imagine asking four people on two different days, “Would you buy this mug
+for $5?” Another pair of answers from a new person gives no information about which
 program fits better. A third answer from someone who switched is particularly
 informative.
 

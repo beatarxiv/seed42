@@ -228,6 +228,28 @@ def test_site_integrity_checks(tmp_path: Path) -> None:
     assert len(broken_links) == 2
 
 
+def test_links_follow_moved_sections_across_pages(tmp_path: Path) -> None:
+    repo = _make_clean_repo(tmp_path)
+    site = repo / "site"
+    directory = site / "examples"
+    directory.mkdir()
+    (directory / "index.html").write_text(
+        '<a href="../index.html#questions">Old location</a>\n'
+        '<a href="survey.html?day=3#third%2Danswer">New location</a>\n'
+        '<a id="list" href="#list">Index</a>\n'
+    )
+    (directory / "survey.html").write_text(
+        '<a id="third-answer" href="./#list">Back</a>\n'
+        '<a href="#missing">More</a>\n'
+    )
+    report = check_public.check_public_repo(repo, check_site=True)
+    assert {(issue.path, issue.line) for issue in report.findings
+            if issue.kind is FindingKind.BROKEN_SITE_LINK} == {
+        ("site/examples/index.html", 1),
+        ("site/examples/survey.html", 2),
+    }
+
+
 def test_site_og_card_and_binary_png_handling(tmp_path: Path) -> None:
     repo = _make_clean_repo(tmp_path, with_site=True)
     # Minimal valid binary PNG header + non-UTF-8 bytes in docs/assets/ and site/

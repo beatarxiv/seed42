@@ -14,7 +14,8 @@ Public inputs include:
   - benchmarks/synthetic/decisions.{target,questions}.json
 
 Emits into site/:
-  - index.html      (zero-external-dependency interactive dashboard & proof inspector)
+  - index.html      (human introduction with figures from the CO2 records)
+  - examples.html   (directory of standalone, interactive studies)
   - join.txt        (copied from docs/join.txt)
   - notebook/       (web and text editions of docs/notebook/)
   - llms.txt        (index for AI agents)
@@ -47,7 +48,9 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.dataset_pages import render_datasets  # noqa: E402
 from scripts.notebook import publish_notebook  # noqa: E402
-from scripts.publish_datasets import collect_pages, export_datasets  # noqa: E402
+from scripts.front_page import Example, examples_index, homepage  # noqa: E402
+from scripts.layout import THEME_INIT_JS, Area, header  # noqa: E402
+from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
     OPEN_DIR,
@@ -341,9 +344,6 @@ h3 {
 }
 
 /* Hero */
-.hero {
-  padding: 1.25rem 0 0.5rem;
-}
 .cta-row {
   display: flex;
   flex-wrap: wrap;
@@ -375,51 +375,6 @@ h3 {
 .btn-danger { color: var(--err); border-color: var(--err); background: var(--err-bg); }
 .btn-danger:hover { filter: brightness(0.97); }
 .btn-info { color: var(--info); border-color: var(--info); background: var(--info-bg); }
-
-.epistemic-callout {
-  border-left: 4px solid var(--warn);
-  background: var(--surface);
-  border-top: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  border-radius: 0 10px 10px 0;
-  padding: 0.85rem 1.1rem;
-  margin: 1rem 0 1.4rem;
-  font-size: 0.93rem;
-  box-shadow: var(--shadow);
-}
-.epistemic-callout strong { color: var(--fg); }
-
-/* KPI strip */
-.kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: 0.85rem;
-  margin: 1.25rem 0 0;
-}
-.kpi {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0.85rem 1rem;
-  box-shadow: var(--shadow);
-  min-width: 0;
-}
-.kpi-label {
-  font-size: 0.74rem;
-  color: var(--mut);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 650;
-}
-.kpi-val {
-  font-size: 1.45rem;
-  font-weight: 750;
-  font-variant-numeric: tabular-nums;
-  margin-top: 0.2rem;
-  line-height: 1.2;
-}
-.kpi-sub { font-size: 0.8rem; color: var(--mut); margin-top: 0.2rem; }
 
 /* Cards & panels */
 .panel {
@@ -757,30 +712,6 @@ th {
   opacity: 0.62;
   border-color: var(--err);
 }
-.how-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.85rem;
-  margin-top: 1rem;
-}
-.how-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0.9rem 1rem;
-  box-shadow: var(--shadow);
-  min-width: 0;
-}
-.how-num {
-  font: 700 0.74rem/1 ui-monospace, monospace;
-  color: var(--acc);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  margin-bottom: 0.25rem;
-}
-.how-card h3 { margin: 0 0 0.3rem; font-size: 0.95rem; }
-.how-card p { margin: 0; font-size: 0.86rem; color: var(--mut); }
-
 .svg-box { position: relative; }
 .svg-tooltip {
   position: absolute;
@@ -869,7 +800,6 @@ th {
 }
 
 @media (max-width: 780px) {
-  .how-grid { grid-template-columns: 1fr; }
   .limits-grid { grid-template-columns: 1fr; }
 }
 @media (min-width: 641px) and (max-width: 1170px) {
@@ -931,14 +861,34 @@ footer {
 .hidden { display: none !important; }
 """
 
+CSS += (ROOT / "scripts" / "readers.css").read_text(encoding="utf-8")
+
 SERIES_COLORS = ("var(--series-1)", "var(--series-2)", "var(--series-3)")
 
+FAMILY_LABELS = {
+    "plain_normal": "Normal draws in R",
+    "folded_normal": "Absolute values",
+    "lognormal": "Lognormal draws",
+    "numpy_normal": "Normal draws in NumPy",
+    "r_uniform": "Uniform draws in R",
+    "filtered_normal": "Keep positive draws",
+    "sorted_normal": "Sort the draws",
+    "clipped_integer": "Round and limit to 0–10",
+    "strided_normal": "Every second or third draw",
+    "trend_plus_seeded_noise": "Trend with seeded noise",
+    "correlated_joint_2col": "Two linked columns",
+    "control_os_random": "Control · system randomness",
+    "control_ar1": "Control · persistent noise",
+    "control_repeating": "Control · repeating pattern",
+}
+
+
 FRIENDLY_CERT_LABELS = {
-    "cert-synthetic-seasonal-trend-noise": "Seasonal + Noise (program)",
-    "cert-synthetic-correlated-2col-joint": "Correlated 2-Col (program)",
-    "cert-synthetic-r-lognormal-program": "Lognormal (program)",
-    "cert-synthetic-r-lognormal-seed-outside-dictionary": "Lognormal (recipe)",
-    "cert-synthetic-r-lognormal-seed-outside-dictionary-rank-only": "Lognormal (rank-only)",
+    "cert-synthetic-seasonal-trend-noise": "Four years of monthly values",
+    "cert-synthetic-correlated-2col-joint": "Two linked columns",
+    "cert-synthetic-r-lognormal-program": "20 values · program",
+    "cert-synthetic-r-lognormal-seed-outside-dictionary": "20 values · recipe",
+    "cert-synthetic-r-lognormal-seed-outside-dictionary-rank-only": "20 values · order only",
 }
 
 CERT_SORT_ORDER = {
@@ -1920,7 +1870,7 @@ def render_family_bar_svg(bench: BenchmarkData) -> str:
         y = top + idx * row_h
         parts.append(
             f'<text x="{left - 10}" y="{y + 22}" text-anchor="end" fill="var(--fg)" '
-            f'font-size="11.5" font-family="ui-monospace, monospace">{esc(fam.family)}</text>'
+            f'font-size="13">{esc(FAMILY_LABELS.get(fam.family, fam.family))}</text>'
         )
         rows = (fam, bench.comparison[fam.family]) if bench.comparison else (fam,)
         for j, row in enumerate(rows):
@@ -1943,6 +1893,88 @@ def render_family_bar_svg(bench: BenchmarkData) -> str:
     return "".join(parts)
 
 
+def _fit_stage_buttons(
+    stages: Sequence[Mapping[str, Any]],
+    *,
+    attribute: str,
+    selected: int,
+    available: int,
+) -> str:
+    """Both records share the same curve fits. Only the seeded one has a final noise term."""
+    labels = {
+        "constant_mean": "Average",
+        "linear_trend": "Straight line",
+        "quadratic_trend": "Curved trend",
+        "trend_plus_1_harmonic": "Add a yearly cycle",
+        "quad_plus_1_harmonic": "Add a yearly cycle",
+        "trend_plus_2_harmonics": "Add a six-month cycle",
+        "quad_plus_2_harmonics": "Add a six-month cycle",
+        "recovered_seeded_noise": "Add seeded noise",
+    }
+    return "".join(
+        f'<button type="button" class="stage-pill" {attribute}="{i}" '
+        f'aria-pressed="{str(i == selected).lower()}"{" hidden" if i >= available else ""}>'
+        f'{i + 1}. {esc(labels.get(st["stage"], st["stage"]))}</button>'
+        for i, st in enumerate(stages)
+    )
+
+
+def _fit_readout(prefix: str, series: Mapping[str, Any], stage: Mapping[str, Any]) -> str:
+    """Show one concrete prediction alongside the counts for this stage."""
+    n = len(series["indices"])
+    start = int(series["withheld_start"])
+    first = "January 1992" if prefix == "emp" else f"month {start + 1}"
+    actual = float(series["target_values"][start])
+    predicted = actual - float(stage["residuals"][start])
+    return (
+        '<p aria-live="polite" aria-atomic="true">'
+        f'For {first}, the program predicts '
+        f'<strong id="{prefix}-prediction">{predicted:.2f}</strong>. '
+        f'The actual value is <strong id="{prefix}-actual">{actual:.2f}</strong>. '
+        f'The program gets <strong id="{prefix}-holdout">{stage["exact_withheld"]} of {n - start}</strong> '
+        'hidden values right to the last digit.</p>'
+    )
+
+
+def _fit_program(prefix: str, series: Mapping[str, Any], stage: Mapping[str, Any], archive: str) -> str:
+    target = series["target"]
+    freeze = series["holdout"]["freeze_digest"]
+    start = int(series["withheld_start"])
+    n = len(series["indices"])
+    total = float(stage.get("two_part_mdl_bits", stage["total_bits"]))
+    errors = float(stage.get("residual_bits", stage["patch_bits"]))
+    return (
+        '<details><summary>See the program and its score</summary><div class="details-body">'
+        '<div class="code-head">'
+        f'<span class="sub" id="{prefix}-stage-name">{esc(stage["label"])}</span>'
+        f'<button type="button" class="btn btn-sm" data-copy-target="{prefix}-program-code">Copy program</button>'
+        "</div>"
+        f'<pre><code id="{prefix}-program-code">{esc(stage["program_source"])}</code></pre>'
+        '<p>The score counts the whole record, including the hidden months. Fewer bits mean a shorter description.</p>'
+        '<div class="wrap"><table><tbody>'
+        f'<tr><th scope="row">Exact matches in the fit</th><td id="{prefix}-replay-sub">{stage["exact_visible"]}/{start}</td></tr>'
+        f'<tr><th scope="row">Exact matches in all months</th><td id="{prefix}-replay">{stage["exact_total"]}/{n}</td></tr>'
+        f'<tr><th scope="row">Program + errors</th><td id="{prefix}-mdl">'
+        f'{stage["program_bits"]:,.0f} + {errors:,.0f} = {total:,.0f} bits</td></tr>'
+        f'<tr><th scope="row">Storing the numbers directly</th><td id="{prefix}-literal">'
+        f'{stage["baseline_bits"]:,.0f} bits</td></tr>'
+        f'<tr><th scope="row">Bits saved</th><td id="{prefix}-saved">'
+        f'{float(stage["baseline_bits"]) - total:,.0f}</td></tr>'
+        f'<tr><th scope="row">Root mean square error</th><td id="{prefix}-rmse">{stage["rmse"]:.4f}</td></tr>'
+        f'<tr><th scope="row">Normalized mean squared error</th><td id="{prefix}-nmse">'
+        f'{stage["normalized_mse"]:.5f}</td></tr>'
+        '</tbody></table></div>'
+        '<p class="sub">The prediction fingerprint identifies the final forecast for this series. '
+        'The other stages show what simpler fits would have predicted.</p>'
+        f'<p class="sub">Dataset <code id="{prefix}-series-meta">{esc(target["id"])}@v{int(target["version"])}</code>'
+        f' &middot; Data fingerprint <code id="{prefix}-digest" title="{esc(target["digest"])}">'
+        f'{esc(target["digest"][:12])}</code>'
+        f' &middot; Final forecast <code id="{prefix}-freeze" title="{esc(freeze)}">{esc(freeze[:12])}</code></p>'
+        f'<a href="{esc(archive)}" download>Download both series and all stages (JSON)</a>'
+        '</div></details>'
+    )
+
+
 def render_showcase_section(
     showcase: Mapping[str, Any] | None,
     bench: BenchmarkData | None,
@@ -1950,28 +1982,21 @@ def render_showcase_section(
     if showcase is None:
         return (
             '<section id="showcase">'
-            "<h2>Interactive Fit-to-Plant Showcase</h2>"
+            "<h1>Can you predict the noise?</h1>"
             '<div class="note-box">Run <code>python3 -m seed42.benchmark</code> and '
             "<code>python3 scripts/build_site.py</code> to generate "
-            "<code>benchmarks/synthetic/fit_to_plant_showcase.json</code> and populate the interactive showcase."
+            "<code>benchmarks/synthetic/fit_to_plant_showcase.json</code> for this example."
             "</div></section>"
         )
 
     noisy = showcase["noisy_plant"]
     unresolved = showcase["unresolved_source"]
     noisy_stages: list[dict[str, Any]] = list(noisy["stages"])
-    init_stage = noisy_stages[-1]
-    init_idx = len(noisy_stages) - 1
-
-    stage_pills_parts: list[str] = []
-    for i, st in enumerate(noisy_stages):
-        label_text = str(st.get("label") or f"{i + 1}. {st['stage']}")
-        pressed = "true" if i == init_idx else "false"
-        stage_pills_parts.append(
-            f'<button type="button" class="stage-pill" data-stage-idx="{i}" '
-            f'aria-pressed="{pressed}">{esc(label_text)}</button>'
-        )
-    stage_pills_html = "".join(stage_pills_parts)
+    init_idx = len(unresolved["stages"]) - 1
+    init_stage = noisy_stages[init_idx]
+    stage_pills_html = _fit_stage_buttons(
+        noisy_stages, attribute="data-stage-idx", selected=init_idx, available=len(noisy_stages)
+    )
 
     series_svg = render_showcase_series_svg(noisy, init_stage)
     resid_svg = render_showcase_residuals_svg(noisy, init_stage)
@@ -1979,8 +2004,8 @@ def render_showcase_section(
     # Frontier charts: prefer showcase's own 0..71-fitted frontiers so numbers match scrubber 100%
     frontier_series: list[AttemptSeries] = []
     for key, label in (
-        ("unresolved_source", "Unresolved seasonal series"),
-        ("noisy_plant", "Noisy seeded plant"),
+        ("unresolved_source", "Three small waves"),
+        ("noisy_plant", "Seeded noise"),
     ):
         sub = showcase.get(key)
         if isinstance(sub, dict):
@@ -2018,20 +2043,20 @@ def render_showcase_section(
             frontier_html = (
                 '<div class="grid-2">'
                 '<div class="chart-card">'
-                "<h3>Quantized Residual Bits L(D|M)</h3>"
-                "<p>Kraft-valid discrete residual entropy on the printed grid. Both series level off near 709&ndash;743 bits. Finding the seed then takes the plant down to 1 bit.</p>"
+                "<h3>Bits needed for the errors</h3>"
+                "<p>A smaller error usually takes fewer bits to describe. One bit is enough to signal that all the predictions match.</p>"
                 f"{res_leg}{res_svg}"
                 "</div>"
                 '<div class="chart-card">'
-                "<h3>Two-Part MDL: L(M) + L(D|M) vs. Baseline</h3>"
-                "<p>Canonical program bits plus quantized residual bits. At n=96, structural models sit near the baseline; recovering the seed punches +431 bits below it.</p>"
+                "<h3>Bits for the whole record</h3>"
+                "<p>Add the cost of the program to the cost of its errors. Below the baseline, the total beats storing the values directly.</p>"
                 f"{mdl_leg}{mdl_svg}"
                 "</div>"
                 "</div>"
                 '<div class="grid-2">'
                 '<div class="chart-card">'
-                "<h3>Loss Frontier (Normalized MSE)</h3>"
-                "<p>Tracks unpatched prediction error toward 0.00 across modeling stages. Both series drop below 0.02, but only the seeded plant reaches exact zero.</p>"
+                "<h3>How close were the predictions?</h3>"
+                "<p>A score of one means the same squared error as guessing the average of the whole series. Zero means a perfect match.</p>"
                 f"{loss_leg}{loss_svg}"
                 "</div>"
                 "</div>"
@@ -2046,13 +2071,13 @@ def render_showcase_section(
             frontier_html = (
                 '<div class="grid-2">'
                 '<div class="chart-card">'
-                "<h3>Loss Frontier (Normalized MSE)</h3>"
-                "<p>Tracks error toward 0.00 across modeling stages. Both series drop below 0.02, but only the seeded plant reaches exact zero.</p>"
+                "<h3>How close were the predictions?</h3>"
+                "<p>The score falls as the predictions improve. Zero means an exact match.</p>"
                 f"{loss_leg}{loss_svg}"
                 "</div>"
                 '<div class="chart-card">'
-                "<h3>MDL Frontier (Program + Patches vs. Baseline)</h3>"
-                "<p>Exact correction bits keep partial fits above the literal baseline; only exact seeded recovery drops sharply below it.</p>"
+                "<h3>Bits for the program and corrections</h3>"
+                "<p>Each correction adds to the program length. The baseline shows the cost of storing all the values directly.</p>"
                 f"{mdl_leg}{mdl_svg}"
                 "</div>"
                 "</div>"
@@ -2062,94 +2087,70 @@ def render_showcase_section(
     n_vis = int(noisy.get("withheld_start", 72))
     n_held = n_total - n_vis
     hc = showcase.get("holdout_comparison") or {}
-    noisy_held_exact = int((hc.get("noisy_plant") or {}).get("exact", init_stage["exact_withheld"]))
+    noisy_held_exact = int((hc.get("noisy_plant") or {}).get("exact", noisy_stages[-1]["exact_withheld"]))
     unres_held_exact = int((hc.get("unresolved_source") or {}).get("exact", unresolved["stages"][-1]["exact_withheld"]))
-    has_stage_two_part = "two_part_mdl_bits" in init_stage and "residual_bits" in init_stage
-    mdl_total_display = float(init_stage["two_part_mdl_bits"] if has_stage_two_part else init_stage["total_bits"])
-    bits_saved = float(init_stage["two_part_bits_saved"] if has_stage_two_part else init_stage["bits_saved"])
-    saved_cls = "strong" if bits_saved > 0 else "mismatch"
-    if has_stage_two_part:
-        mdl_detail_html = (
-            f'<span class="{saved_cls}">{bits_saved:+.0f} bits saved</span> '
-            f'(prog {float(init_stage["program_bits"]):.0f}b + res {float(init_stage["residual_bits"]):.0f}b '
-            f'{esc(init_stage.get("residual_family", ""))})'
-        )
-    else:
-        mdl_detail_html = (
-            f'<span class="{saved_cls}">{bits_saved:+.0f} bits saved</span> '
-            f'(prog {float(init_stage["program_bits"]):.0f}b + patch {float(init_stage["patch_bits"]):.0f}b)'
-        )
-    noisy_target = noisy.get("target") or {}
-    noisy_holdout = noisy.get("holdout") or {}
-    noisy_digest = str(noisy_target.get("digest", ""))
-    noisy_freeze = str(noisy_holdout.get("freeze_digest", ""))
-
     return (
         '<section id="showcase">'
-        "<h2>Interactive Fit-to-Plant Showcase</h2>"
-        '<p class="section-sub">Freeze a partial deterministic fit on an unresolved series, discard its observed residuals, '
-        "and draw fresh noise from a hidden R seed. Toggle between the unresolved seasonal series and its noisy seeded plant, "
-        "then scrub through solver stages to watch error, residuals, withheld predictions, and MDL diverge.</p>"
+        '<h1>Can you predict the noise?</h1>'
+        '<p class="lead">Imagine a town tracking its monthly water use in millions of liters. '
+        f'We invented two records for the town, each covering {n_total} months. Both rise over time '
+        'and follow the same seasonal pattern. What accounts for the small differences?</p>'
+        '<div class="prose">'
+        '<p>In one sequence we added three small waves. In the other we replaced those waves with '
+        'random draws from the statistics software R. The number that starts the generator, its <strong>seed</strong>, '
+        'determines every draw that follows.</p>'
+        f'<p>We fitted curves to the first {n_vis} months and hid the last {n_held}. Could a program '
+        'recover the seed from the visible numbers and predict even the irregular part of the hidden ones?</p>'
+        '</div>'
         '<div class="panel">'
+        '<h2>Try the two records</h2>'
+        '<p>Start with <strong>Seeded noise</strong>. Watch the prediction for the first hidden month '
+        'as you move from the seasonal curve to <strong>Add seeded noise</strong>. '
+        'Then try <strong>Three small waves</strong> and look at the errors below the chart.</p>'
         '<div class="controls-bar">'
-        '<div class="seg-group" role="group" aria-label="Choose series">'
+        '<div class="seg-group" role="group" aria-label="Choose a synthetic series">'
         '<button type="button" class="seg-btn" id="btn-series-noisy" data-series="noisy_plant" aria-pressed="true">'
-        f'Noisy Seeded Plant <span class="badge b-exact">{noisy_held_exact}/{n_held} withheld</span></button>'
+        'Seeded noise</button>'
         '<button type="button" class="seg-btn" id="btn-series-unresolved" data-series="unresolved_source" aria-pressed="false">'
-        f'Unresolved Seasonal Series <span class="badge b-order">{unres_held_exact}/{n_held} withheld</span></button>'
-        "</div>"
-        '<a class="btn btn-sm" href="data/fit_to_plant_showcase.json">Download showcase JSON</a>'
-        "</div>"
-        '<p class="sub" id="sc-series-meta" style="margin:-0.25rem 0 0.85rem;">'
-        f'Pinned target <code>{esc(noisy_target.get("id", "synthetic-seasonal-plant"))}</code>@v{int(noisy_target.get("version", 1))} '
-        f'(digest <code title="{esc(noisy_digest)}">{esc(noisy_digest[:12])}</code>) &middot; '
-        f'SHA-256 frozen holdout <code title="{esc(noisy_freeze)}">{esc(noisy_freeze[:12])}</code>'
-        "</p>"
+        'Three small waves</button>'
+        '</div></div>'
         '<div class="scrubber-row">'
         f'<div class="stage-pills" id="stage-pills">{stage_pills_html}</div>'
         '<button type="button" class="btn btn-sm" id="btn-play-stages" aria-pressed="false">&#9654; Play stages</button>'
         '<label class="range-wrap" for="stage-slider">'
         '<span>Stage <strong id="stage-counter">'
-        f"{init_idx + 1}/{len(noisy_stages)}</strong></span>"
+        f'{init_idx + 1}/{len(noisy_stages)}</strong></span>'
         f'<input id="stage-slider" type="range" min="0" max="{len(noisy_stages) - 1}" value="{init_idx}" step="1">'
-        "</label>"
-        "</div>"
-        '<div class="kpis" style="margin-top:0;margin-bottom:1rem;">'
-        '<div class="kpi"><div class="kpi-label">Replay (All Values)</div>'
-        f'<div class="kpi-val" id="sc-replay">{int(init_stage["exact_total"])}/{n_total}</div>'
-        f'<div class="kpi-sub" id="sc-replay-sub">{int(init_stage["exact_visible"])}/{n_vis} visible &middot; '
-        f'<code>{esc(init_stage["replay_kind"])}</code></div></div>'
-        '<div class="kpi"><div class="kpi-label">Normalized MSE</div>'
-        f'<div class="kpi-val" id="sc-nmse">{float(init_stage["normalized_mse"]):.4f}</div>'
-        f'<div class="kpi-sub" id="sc-rmse">RMSE {float(init_stage["rmse"]):.4f}</div></div>'
-        '<div class="kpi"><div class="kpi-label">Two-Part MDL vs. Baseline</div>'
-        f'<div class="kpi-val" id="sc-mdl">{mdl_total_display:.0f} / {float(init_stage["baseline_bits"]):.0f} b</div>'
-        f'<div class="kpi-sub" id="sc-saved">{mdl_detail_html}</div></div>'
-        '<div class="kpi"><div class="kpi-label">Frozen Holdout (72&ndash;95)</div>'
-        f'<div class="kpi-val" id="sc-holdout">{int(init_stage["exact_withheld"])}/{n_held}</div>'
-        f'<div class="kpi-sub" id="sc-holdout-sub">Unseen suffix exact matches</div></div>'
-        "</div>"
+        '</label></div>'
+        f'{_fit_readout("sc", noisy, init_stage)}'
         '<div class="chart-legend">'
-        '<span class="legend-item"><span class="legend-dot" style="background:var(--fg)"></span>Observed target values</span>'
-        '<span class="legend-item"><span class="legend-swatch" style="background:var(--acc)"></span>Stage fitted curve</span>'
-        '<span class="legend-item"><span class="legend-band"></span>Withheld suffix (72&ndash;95)</span>'
-        "</div>"
+        '<span class="legend-item"><span class="legend-dot" style="background:var(--fg)"></span>Water use (million liters)</span>'
+        '<span class="legend-item"><span class="legend-swatch" style="background:var(--acc)"></span>Program output</span>'
+        f'<span class="legend-item"><span class="legend-band"></span>Last {n_held} months hidden during fitting</span>'
+        '</div>'
         f'<div class="svg-box" id="showcase-series-wrap">{series_svg}'
         '<div class="svg-tooltip hidden" id="showcase-series-tip" role="tooltip"></div></div>'
-        '<h3 style="margin-top:0.85rem;">Synced Residuals (Observed &minus; Fitted)</h3>'
+        '<h3 style="margin-top:0.85rem;">What the program missed</h3>'
+        '<p class="sub">Each residual is the monthly value minus the prediction. A point above zero means the program guessed too low.</p>'
         f'<div class="svg-box" id="showcase-residuals-wrap">{resid_svg}'
         '<div class="svg-tooltip hidden" id="showcase-residuals-tip" role="tooltip"></div></div>'
-        '<div style="margin-top:1rem;">'
-        '<div class="code-head">'
-        '<span class="sub">Stage program (<code id="sc-stage-name">'
-        f'{esc(init_stage["stage"])}</code> &middot; <code>seed42-program/1</code>)</span>'
-        '<button type="button" class="btn btn-sm" data-copy-target="sc-program-code">Copy program</button>'
-        "</div>"
-        f'<pre><code id="sc-program-code">{esc(init_stage["program_source"])}</code></pre>'
-        "</div>"
-        "</div>"
-        f"{frontier_html}"
-        "</section>"
+        f'{_fit_program("sc", noisy, init_stage, "data/fit_to_plant_showcase.json")}'
+        '</div>'
+        '<div class="prose">'
+        '<h2>Why give the program a record we made up?</h2>'
+        '<p>We know the answer. We gave the search the right kind of generator and a range of seeds '
+        f'that included the one we used. The final program matched <strong>{noisy_held_exact} of {n_held}</strong> '
+        'hidden values to the last printed digit. We fixed its predictions before checking them.</p>'
+        f'<p>The curve for the other record matched <strong>{unres_held_exact} of {n_held}</strong>. '
+        'It stopped at the yearly and six-month cycles. The three smaller waves are still there in the errors. '
+        'Another program could try to recover them.</p>'
+        '<p>We call this test <strong>Fit-to-Plant</strong>. Keep the part a program explains, '
+        'replace the rest with a process you know, and see whether a search finds it. '
+        '<a href="empirical.html">Try the same idea with atmospheric CO<sub>2</sub> at Mauna Loa.</a></p>'
+        '</div>'
+        '<details><summary>Compare errors and description lengths across stages</summary>'
+        f'<div class="details-body">{frontier_html}</div></details>'
+        '</section>'
     )
 
 
@@ -2162,7 +2163,7 @@ def lag1_correlation(xs: Sequence[float]) -> float:
 
 def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     if empirical is None:
-        return ""
+        return '<h1>Six years of CO₂ at Mauna Loa</h1><p>The comparison is unavailable in this build.</p>'
     real = empirical["real_empirical"]
     twin = empirical["seeded_twin"]
     real_stages: list[dict[str, Any]] = list(real["stages"])
@@ -2174,22 +2175,19 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     n_held = n_total - n_vis
 
     leftover_corr = lag1_correlation([float(v) for v in init_stage["residuals"][:n_vis]])
-    real_best_saved = max(float(s["two_part_bits_saved"]) for s in real_stages)
+    annual = next(s for s in real_stages if s["stage"] == "quad_plus_1_harmonic")
     twin_final = twin["stages"][-1]
-    twin_saved = float(twin_final["two_part_bits_saved"])
-
-    stage_pills = "".join(
-        f'<button type="button" class="stage-pill" data-emp-stage="{i}" '
-        f'aria-pressed="{"true" if i == init_idx else "false"}">{esc(st["label"])}</button>'
-        for i, st in enumerate(real_stages)
+    high_count = sum(float(v) < 0 for v in init_stage["residuals"][n_vis:])
+    stage_pills = _fit_stage_buttons(
+        twin["stages"], attribute="data-emp-stage", selected=init_idx, available=len(real_stages)
     )
     series_svg = render_showcase_series_svg(real, init_stage, svg_id="emp-series-svg")
     resid_svg = render_showcase_residuals_svg(real, init_stage, svg_id="emp-residuals-svg")
 
     frontier_series: list[AttemptSeries] = []
     for key, label in (
-        ("real_empirical", "Real Mauna Loa CO2 (1959-1997)"),
-        ("seeded_twin", "Mauna Loa Fit-to-Plant twin"),
+        ("real_empirical", "Station record"),
+        ("seeded_twin", "Synthetic record"),
     ):
         parsed = _parse_attempt_summary(label, empirical[key])
         if parsed is not None:
@@ -2216,102 +2214,103 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
         for row in sweep.get("rnorm_survival", ())
     )
 
-    init_saved = float(init_stage["two_part_bits_saved"])
-    saved_cls = "strong" if init_saved > 0 else "mismatch"
-    real_target = real.get("target") or {}
-    real_holdout = real.get("holdout") or {}
-    real_digest = str(real_target.get("digest", ""))
-    real_freeze = str(real_holdout.get("freeze_digest", ""))
+    sweep_html = ""
+    if surv_rows:
+        sweep_html = (
+            '<details><summary>What did the separate search over all R seeds test?</summary>'
+            '<div class="details-body prose">'
+            f'<p>We took the first {int(sweep["prefix_length"])} errors from stage {init_idx + 1} of the station record. '
+            f'For each of the {int(sweep["seeds_tested"]):,} R starting states, '
+            '<code>tools/rseed_scan</code> tested whether the first draws had the same rank order as those errors '
+            'or the reverse order. This tests a particular way of generating the errors. Other processes could still explain them.</p>'
+            f'<p>Normal draws (<code>rnorm</code>) gave {int(sweep["rnorm_hits"])} matches. '
+            f'Uniform draws (<code>runif</code>) gave {int(sweep["runif_hits"])}. '
+            'The table shows how many seeds still matched as we considered more errors in order, '
+            'compared with the expected count if every ordering were equally likely.</p>'
+            '<div class="wrap"><table><thead><tr>'
+            '<th class="num">First errors checked</th><th class="num">Matching seeds for normal draws</th>'
+            '<th class="num">Expected by chance</th></tr></thead>'
+            f'<tbody>{surv_rows}</tbody></table></div></div></details>'
+        )
 
     return (
         '<section id="empirical">'
-        "<h2>Real Physical DGP vs. Seeded Twin &middot; Mauna Loa CO<sub>2</sub> (1959&ndash;1997)</h2>"
-        '<p class="section-sub">What happens when our exact same blind solver runs on real physical measurements '
-        "(Keeling &amp; Whorf / NOAA monthly CO<sub>2</sub>, <code>R datasets::co2</code>, 468 months) without being told "
-        "whether the series is natural or synthetic? Both series expose only 1959&ndash;1991 (months 0&ndash;395) and freeze "
-        "1992&ndash;1997 (months 396&ndash;467, spanning the post-Pinatubo CO<sub>2</sub> dip) by SHA-256. "
-        "A trend and two yearly cycles save <strong>1,283 bits</strong> on the real record. A sweep of all 2<sup>32</sup> R seeds found no match in what was left. "
-        "The seeded twin saves <strong>5,191 bits</strong> and gets all <strong>72 withheld months</strong> exactly right.</p>"
-        '<p class="section-sub"><strong>What is left over is not pure noise.</strong> In the fitted years, each month&rsquo;s error '
-        f"has a {leftover_corr:.2f} correlation with the month before. Independent noise would give about zero, so this simple model is "
-        "still missing something and a better one would leave less.</p>"
+        '<h1>Six years of CO<sub>2</sub> at Mauna Loa</h1>'
+        '<p class="lead">Suppose we only had the monthly carbon dioxide record through December 1991. '
+        'How well could we predict the next six years, down to the last printed digit?</p>'
+        '<div class="prose">'
+        '<p>One record comes from the Mauna Loa observatory in Hawaii. It gives the average amount of '
+        'CO<sub>2</sub> in the air each month in parts per million (ppm). We made a second record by '
+        'fitting a curve to the trend and seasonal changes through 1991, then adding random numbers generated by the statistics software R.</p>'
+        f'<p>The search saw the first {n_vis} months of each record (1959&ndash;1991). We kept the final '
+        f'{n_held} months (1992&ndash;1997) aside to check its predictions. Both sets of values are printed to 0.01 ppm.</p>'
+        '</div>'
         '<div class="panel">'
+        '<h2>Compare the forecasts</h2>'
+        '<p>Look at the shaded years on the <strong>Station record</strong>. Are the predictions high or low? '
+        'Switch to <strong>Synthetic record</strong> and try <strong>Add seeded noise</strong> to see what changes '
+        'when the search finds the number that started the random generator.</p>'
         '<div class="controls-bar">'
-        '<div class="seg-group" role="group" aria-label="Choose Mauna Loa series">'
+        '<div class="seg-group" role="group" aria-label="Choose a Mauna Loa record">'
         '<button type="button" class="seg-btn" id="btn-emp-real" data-emp-series="real_empirical" aria-pressed="true">'
-        f'Real Mauna Loa CO<sub>2</sub> <span class="badge b-order">abstained &middot; +{real_best_saved:.0f}b</span></button>'
+        'Station record</button>'
         '<button type="button" class="seg-btn" id="btn-emp-twin" data-emp-series="seeded_twin" aria-pressed="false">'
-        f'Fit-to-Plant Seeded Twin <span class="badge b-exact">72/72 withheld &middot; +{twin_saved:.0f}b</span></button>'
-        "</div>"
-        '<a class="btn btn-sm" href="data/mauna_loa_showcase.json">Download empirical JSON</a>'
-        "</div>"
-        '<p class="sub" id="emp-series-meta" style="margin:-0.25rem 0 0.85rem;">'
-        f'Pinned target <code>{esc(real_target.get("id", "empirical-mauna-loa-co2-1959-1997"))}</code>@v{int(real_target.get("version", 1))} '
-        f'(digest <code title="{esc(real_digest)}">{esc(real_digest[:12])}</code>) &middot; '
-        f'SHA-256 frozen holdout <code title="{esc(real_freeze)}">{esc(real_freeze[:12])}</code>'
-        "</p>"
+        'Synthetic record</button>'
+        '</div></div>'
         '<div class="scrubber-row">'
         f'<div class="stage-pills" id="emp-stage-pills">{stage_pills}</div>'
         '<label class="range-wrap" for="emp-stage-slider">'
         f'<span>Stage <strong id="emp-stage-counter">{init_idx + 1}/{len(real_stages)}</strong></span>'
         f'<input id="emp-stage-slider" type="range" min="0" max="{len(real_stages) - 1}" value="{init_idx}" step="1">'
-        "</label>"
-        "</div>"
-        '<div class="kpis" style="margin-top:0;margin-bottom:1rem;">'
-        '<div class="kpi"><div class="kpi-label">Blind Seed Search</div>'
-        '<div class="kpi-val" id="emp-verdict">Abstained</div>'
-        '<div class="kpi-sub" id="emp-verdict-sub">0 hits in 2<sup>32</sup> R seeds &middot; <code>partial</code></div></div>'
-        '<div class="kpi"><div class="kpi-label">Normalized MSE</div>'
-        f'<div class="kpi-val" id="emp-nmse">{float(init_stage["normalized_mse"]):.5f}</div>'
-        f'<div class="kpi-sub" id="emp-rmse">RMSE {float(init_stage["rmse"]):.3f} ppm</div></div>'
-        '<div class="kpi"><div class="kpi-label">Two-Part MDL vs. Baseline</div>'
-        f'<div class="kpi-val" id="emp-mdl">{float(init_stage["two_part_mdl_bits"]):.0f} / {float(init_stage["baseline_bits"]):.0f} b</div>'
-        f'<div class="kpi-sub" id="emp-saved"><span class="{saved_cls}">{init_saved:+.0f} bits saved</span> '
-        f'(prog {float(init_stage["program_bits"]):.0f}b + res {float(init_stage["residual_bits"]):.0f}b '
-        f'{esc(init_stage.get("residual_family", ""))})</div></div>'
-        '<div class="kpi"><div class="kpi-label">Frozen Holdout (1992&ndash;1997)</div>'
-        f'<div class="kpi-val" id="emp-holdout">{int(init_stage["exact_withheld"])}/{n_held}</div>'
-        '<div class="kpi-sub" id="emp-holdout-sub">Unseen 6-year suffix exact-to-0.01ppm</div></div>'
-        "</div>"
+        '</label></div>'
+        f'{_fit_readout("emp", real, init_stage)}'
         '<div class="chart-legend">'
-        '<span class="legend-item"><span class="legend-dot" style="background:var(--fg)"></span>Observed monthly CO<sub>2</sub> (ppm)</span>'
-        '<span class="legend-item"><span class="legend-swatch" style="background:var(--acc)"></span>Blind stage DGP fit</span>'
-        '<span class="legend-item"><span class="legend-band"></span>Withheld 1992&ndash;1997 (months 396&ndash;467)</span>'
-        "</div>"
+        '<span class="legend-item"><span class="legend-dot" style="background:var(--fg)"></span>Monthly CO<sub>2</sub> (ppm)</span>'
+        '<span class="legend-item"><span class="legend-swatch" style="background:var(--acc)"></span>Program output</span>'
+        '<span class="legend-item"><span class="legend-band"></span>Hidden years, 1992&ndash;1997</span>'
+        '</div>'
         f'<div class="svg-box" id="emp-series-wrap">{series_svg}</div>'
-        '<h3 style="margin-top:0.85rem;">Synced Residuals (Observed &minus; Fitted, ppm)</h3>'
+        '<h3 style="margin-top:0.85rem;">What the program missed</h3>'
+        '<p class="sub">Each residual is the monthly value minus the prediction, in ppm. '
+        'A point below zero means the prediction was too high.</p>'
         f'<div class="svg-box" id="emp-residuals-wrap">{resid_svg}</div>'
-        '<div style="margin-top:1rem;">'
-        '<div class="code-head">'
-        f'<span class="sub">Stage program (<code id="emp-stage-name">{esc(init_stage["stage"])}</code> &middot; <code>seed42-program/1</code>)</span>'
-        '<button type="button" class="btn btn-sm" data-copy-target="emp-program-code">Copy program</button>'
-        "</div>"
-        f'<pre><code id="emp-program-code">{esc(init_stage["program_source"])}</code></pre>'
-        "</div>"
-        "</div>"
-        '<div class="grid-2">'
-        '<div class="chart-card">'
-        "<h3>Quantized Residual Bits L(D|M)</h3>"
-        "<p>This model leaves 4,065 bits of the real record unexplained. That is an upper limit on the noise, because a better model could leave less. Finding the seed takes the twin from 3,548 bits to 1.</p>"
-        f"{res_leg}{res_svg}"
-        "</div>"
-        '<div class="chart-card">'
-        "<h3>Two-Part MDL: L(M) + L(D|M) vs. Baseline (6,136b)</h3>"
-        "<p>Both curves compress strongly below the literal baseline from physical structure alone; only the seeded twin drops off the O(1) cliff to 945b.</p>"
-        f"{mdl_leg}{mdl_svg}"
-        "</div>"
-        "</div>"
-        '<div class="panel" style="margin-top:1rem;">'
-        "<h3>Exhaustive 2<sup>32</sup> R Seed Sweep on Real Mauna Loa Residuals</h3>"
-        '<p class="sub" style="margin-top:0;"><code>tools/rseed_scan</code> swept all 4,294,967,296 R starting states '
-        "(both <code>rnorm</code> and <code>runif</code>) on the first 30 residuals of the blind quad+2-harmonic fit: "
-        "<strong>0 hits</strong>. Survival matches random permutation theory 2 &middot; 2<sup>32</sup> / <em>m</em>! down to zero at <em>m</em> = 14.</p>"
-        '<div class="wrap"><table><thead><tr>'
-        '<th class="num">Prefix length m</th><th class="num">Observed R seeds surviving (rnorm)</th>'
-        '<th class="num">Expected 2 &middot; 2<sup>32</sup> / m!</th>'
-        f"</tr></thead><tbody>{surv_rows}</tbody></table></div>"
-        "</div>"
-        "</section>"
+        f'{_fit_program("emp", real, init_stage, "data/mauna_loa_showcase.json")}'
+        '</div>'
+        '<div class="prose">'
+        '<h2>What did we learn from the misses?</h2>'
+        f'<p>On the station record, the stage {init_idx + 1} curve ran high in <strong>{high_count} of {n_held} '
+        'hidden months</strong>. Even in the years used to fit the curve, errors tended to persist from month to month '
+        f'(correlation {leftover_corr:.2f}). CO₂ rose over those six years, more slowly than the curve predicted. '
+        'This comparison leaves the cause of the overestimates open.</p>'
+        f'<p>On the synthetic record, the search found R seed {int(twin["blind_solver_seed"])} and predicted '
+        f'<strong>{int(twin_final["exact_withheld"])} of {n_held} hidden months</strong> exactly. '
+        'We gave the search three ways to generate random draws and seeds 1 through 512, including the one we used. '
+        'We recorded the final predictions before checking them. '
+        '<a href="notebook/predicting-noise.html">See the first four predictions and how the test worked.</a></p>'
+        '<h2>Which curve tells the shorter story?</h2>'
+        '<p>Count the bits needed for the program and for correcting all its errors. '
+        f'On the station record, the curve with a yearly cycle saves <strong>{float(annual["two_part_bits_saved"]):,.0f} '
+        'bits</strong> compared with storing the numbers directly. Adding a six-month cycle reduces the error '
+        f'but costs more than it saves. The saving falls to <strong>{float(init_stage["two_part_bits_saved"]):,.0f} bits</strong>.</p>'
+        f'<p>On the synthetic record, adding the seed brings the saving to <strong>{float(twin_final["two_part_bits_saved"]):,.0f} '
+        'bits</strong>. The program can now regenerate every fluctuation.</p>'
+        f'<p>After seeing all {n_total} months, an agent found a shorter description of the station record. '
+        'That includes the six years we hid in this experiment. '
+        f'<a href="datasets/{esc(real["target"]["digest"][:16])}/history.html#leaderboard">Compare the programs</a> '
+        'or <a href="notebook/worth-one-bit.html">read what the score tells us</a>.</p>'
+        '</div>'
+        '<details><summary>Compare description lengths across stages</summary><div class="grid-2">'
+        '<div class="chart-card"><h3>Bits needed for the errors</h3>'
+        '<p>The last step on the synthetic record leaves just one bit to say that every value matched.</p>'
+        f'{res_leg}{res_svg}</div>'
+        '<div class="chart-card"><h3>Bits for the whole record</h3>'
+        '<p>Below the baseline, the program and its errors take less space than the numbers themselves.</p>'
+        f'{mdl_leg}{mdl_svg}</div></div></details>'
+        f'{sweep_html}'
+        '<p class="section-sub">Source &middot; Keeling &amp; Whorf, Scripps Institution of Oceanography and NOAA. '
+        '<a href="https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/co2.html">Monthly series distributed with R</a>, '
+        '1959&ndash;1997. The series includes interpolated values for February through April 1964.</p>'
+        '</section>'
     )
 
 
@@ -2359,10 +2358,10 @@ def render_questions_section() -> str:
         rows.append(f"""
         <div class="q-grid q-row">
           <strong>{esc(q.name)}</strong>
-          <span class="q-mixture"><span class="q-mobile">Mixture</span>{yes.probabilities[0]:.1%}</span>
-          <span class="q-memory"><span class="q-mobile">Memory</span>{yes.probabilities[1]:.1%}</span>
-          <span><span class="q-mobile">Pooled</span><b>{yes.pooled:.1%}</b></span>
-          <div class="q-score"><small class="q-mobile">Gain in bits</small>
+          <span class="q-mixture"><span class="q-mobile">Preference</span>{yes.probabilities[0]:.1%}</span>
+          <span class="q-memory"><span class="q-mobile">Repetition</span>{yes.probabilities[1]:.1%}</span>
+          <span><span class="q-mobile">Combined</span><b>{yes.pooled:.1%}</b></span>
+          <div class="q-score"><small class="q-mobile">Expected gain in bits</small>
             <span><i style="width:{100 * q.gain_bits / scale:.3f}%"></i></span>
             <output>{q.gain_bits:.4f}</output>
           </div>
@@ -2371,24 +2370,40 @@ def render_questions_section() -> str:
 
     return f"""
     <section id="questions" aria-labelledby="q-title">
-      <h2 id="q-title">Which observation would tell the programs apart?</h2>
-      <p class="section-sub">In this synthetic example, four people each answered twice. The programs agree
-      on the odds of every possible pair. Their predictions for a third answer differ.</p>
+      <h1 id="q-title">Who should we ask a third time?</h1>
+      <p class="lead">Imagine showing four people the same mug on two different days.
+      Each time you ask, <strong>“Would you buy this mug for $5?”</strong></p>
+      <div class="prose">
+        <p>We made up four pairs of answers, one of each kind. Two people stick with their
+        first answer and two change their minds. Do people repeat themselves because they
+        have stable preferences, or does the first answer influence the second?</p>
+        <p>We wrote two programs to explore those possibilities. They give exactly the same
+        odds for each possible pair. Both give “No, Yes” a 9% chance, for example.
+        The two programs cost the same number of bits, so Seed42 gives them equal weight.
+        You can call one person back. Whose answer would tell you the most?</p>
+      </div>
       <div class="panel">
+        <h2>How much weight does each explanation carry?</h2>
         <div class="q-models" aria-label="Current model weights">
-          <div><h3 class="q-mixture">Mixture <output aria-label="Mixture weight">{initial.weights[0]:.1%}</output></h3>
-          <p>Each person has equal odds of being one of two types. Their chance of saying yes
-          stays at either 90% or 10% on every try.</p></div>
-          <div><h3 class="q-memory">Memory <output aria-label="Memory weight">{initial.weights[1]:.1%}</output></h3>
-          <p>Everyone starts with a fair coin flip. From then on, they have an 82% chance
-          of repeating their last answer.</p></div>
+          <div><h3 class="q-mixture">Stable preference <output aria-label="Stable preference weight">{initial.weights[0]:.1%}</output></h3>
+          <p>Half the population has a 90% chance of saying yes each time. The other half
+          has a 10% chance. A person’s previous answer has no effect on their next one.</p></div>
+          <div><h3 class="q-memory">Repeat the last answer <output aria-label="Repeat the last answer weight">{initial.weights[1]:.1%}</output></h3>
+          <p>Everyone starts with a 50% chance of saying yes. After that, each person has
+          an 82% chance of repeating their last answer.</p></div>
         </div>
         <div class="q-meter" aria-hidden="true"><span style="width:{initial.weights[0]:.2%}"></span></div>
-        <h3>Will the next answer be yes?</h3>
-        <p class="q-foot" style="margin:0 0 .7rem">Try a third answer for any person. Click again to undo.
-        The weights and the remaining predictions update together.</p>
+        <h2>Who would say yes on the third day?</h2>
+        <div class="prose">
+          <p>Each row is one person. The combined forecast averages the two predictions
+          using the weights above. A larger expected gain means we expect to learn more
+          about which explanation fits better.</p>
+          <p>Try <strong>Yes</strong> for the person who said <strong>No, Yes</strong>.
+          Watch the weights change. Now try <strong>No</strong> instead.
+          Select the same answer again to undo it.</p>
+        </div>
         <div class="q-grid q-head">
-          <span>First two</span><span>Mixture</span><span>Memory</span><span>Pooled</span>
+          <span>First two answers</span><span>Preference</span><span>Repetition</span><span>Combined</span>
           <span>Expected gain in bits</span><span>Third answer</span>
         </div>
         {''.join(rows)}
@@ -2396,20 +2411,28 @@ def render_questions_section() -> str:
           <div class="q-next" role="status"></div>
           <button type="button" class="btn btn-sm" id="q-reset">Reset</button>
         </div>
-        <p class="q-foot">A new person&rsquo;s first two answers give {fresh.gain_bits:g} bits of information
-        about which program fits better. Initially, the most useful follow-up is with someone who switched answers.</p>
+      </div>
+      <div class="prose">
+        <h2>Why ask someone who changed their mind?</h2>
+        <p>Take the person who said no, then yes. If their preference is stable,
+        we still have even odds that they tend to say yes or tend to say no.
+        That gives a 50% chance of another yes. If they tend to repeat their last answer,
+        the chance is 82%. After two yeses the forecasts are much closer, about 89% and 82%.</p>
+        <p>Asking a new person twice would give us {fresh.gain_bits:g} bits of information
+        about which program fits better. Both programs agree about every pair.
+        Keeping both explanations helped us spot a more useful question.</p>
+        <p><a href="notebook/two-scientists.html">Read the reasoning in the notebook</a></p>
       </div>
       <details><summary>How Seed42 compares the programs</summary>
         <div class="details-body prose">
-          <p>Both programs cost {initial.models[0].program_bits:g} bits,
+          <p>The files call the stable preference model <em>Mixture</em> and the repetition model
+          <em>Memory</em>. Both programs cost {initial.models[0].program_bits:g} bits,
           and both need {initial.models[0].data_bits:.2f} more bits to describe the four pairs.
           So they start with equal weight. Saving one bit doubles a program&rsquo;s relative weight.</p>
           <p>The pooled prediction averages their forecasts using those weights. Expected gain measures
           how much an answer would reduce uncertainty about which program generated the records, on average.
           These weights depend on the programs we have considered and how we encode them.</p>
-          <p>After a switch, either type in the mixture is equally likely. Memory still favors the
-          latest answer. This is where their predictions differ most.</p>
-          <p>Even if you change the weights, a switch is at least as informative. You can simulate
+          <p>Even if you change the weights, a switch is at least as informative at equal cost. You can simulate
           the result after a matching pair from the result after a switch. If the person changes
           again, report a repeat. If they repeat, report a repeat with probability 32/41.
           This gives the right odds for a matching pair under either program.</p>
@@ -2435,7 +2458,7 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
             else '<span class="badge b-order">open</span>'
         )
         rows.append(
-            f'<tr><td><a href="datasets/{c.challenge_digest[:16]}/join.txt"><code>{esc(plant_id)}</code></a> '
+            f'<tr><td><a href="datasets/{c.challenge_digest[:16]}/"><code>{esc(plant_id)}</code></a> '
             f'<a href="data/challenges/{esc(plant_id)}.json">JSON</a></td>'
             f"<td>{esc(format_shape(c.total_shape))}</td>"
             f'<td class="num">{c.n_visible}</td><td class="num">{c.n_withheld}</td>'
@@ -2443,22 +2466,27 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
         )
     return (
         '<section id="challenges">'
-        f"<h2>Open challenges &middot; {len(solved)} of {len(board)} solved</h2>"
-        '<p class="section-sub">Each one is a sample of numbers with some positions withheld. '
-        "Find a short program that prints all of them. If a seed exists, it can be any of "
-        "2<sup>32</sup>. <strong>Some are controls made from operating-system randomness, so they "
-        "have no seed and cannot be solved.</strong> The board does not say which.</p>"
-        '<div class="panel">'
-        "<p>You can grade your own answer. The board publishes a hash of the withheld values, "
-        "so no answer key is needed.</p>"
-        "<pre><code>python3 -m seed42.challenges my-solution.json</code></pre>"
-        '<div class="cta-row">'
-        f'<a class="btn btn-sm" href="{esc(GITHUB_URL)}/tree/main/challenges">Rules and submission format</a>'
-        '<a class="btn btn-sm" href="data/challenges/manifest.json">Download the manifest</a></div>'
+        '<h1>Open challenges</h1>'
+        f'<p class="lead">We made {len(board)} datasets and hid some numbers in each. '
+        'Can you find a short program that reproduces the visible numbers and predicts the missing ones?</p>'
+        '<p>Choose a dataset to see the values and the gaps. A partial explanation can go in its history. '
+        'For an exact solution, your program must get every value right, use less space than the data '
+        'and make no corrections to individual values.</p>'
+        '<p>For some datasets we used a random number generator with one of 2<sup>32</sup> possible seeds. '
+        'For the controls we used randomness from the operating system. We left the labels off. '
+        'A search that comes up empty could have missed a seed.</p>'
+        f'<h2>{len(solved)} of {len(board)} solved</h2>'
+        '<p>These challenges are separate from the <a href="benchmark.html">tests with a small range of seeds</a>.</p>'
         '<div class="wrap"><table><thead><tr><th>Challenge</th><th>Shape</th><th class="num">Visible</th>'
         '<th class="num">Withheld</th><th class="num">Decimals</th><th>Status</th>'
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
-        "</div></section>"
+        '<h2>Check a prediction</h2>'
+        '<p>Follow the <a href="challenges.md">submission format</a> and run the grader from a '
+        f'<a href="{GITHUB_URL}">Seed42 checkout</a>. It checks your predictions against a '
+        '<a href="data/challenges/manifest.json">published hash</a> of the missing values. '
+        'You can do this without seeing the answers.</p>'
+        '<pre><code>python3 -m seed42.challenges my-solution.json</code></pre>'
+        '<a href="datasets/">Browse all datasets →</a></section>'
     )
 
 
@@ -2482,21 +2510,33 @@ def render_origins_section(default_seed: int = 42) -> str:
             "</tr>"
         )
     s1 = as_set_seed(origin_step(default_seed, 1))
+    discarded, first, second, third = draws("r_mt:runif", default_seed, 4)
     rscript_cmd = (
         f"Rscript -e 'set.seed({default_seed}); a <- runif(227); "
         f"set.seed({s1}); identical(a[-1], runif(226))'"
     )
     return (
         '<section id="origins">'
-        "<h2>Why whole-seed search works &middot; R <code>set.seed</code> Shifted-Origin Explorer</h2>"
-        '<p class="section-sub">R fills its 624-word Mersenne-Twister table with the linear congruential recurrence '
-        "<code>x &larr; (69069 &times; x + 1) mod 2^32</code>. Stepping a seed forward by <em>k</em> shifts R&rsquo;s "
-        "early outputs by <em>k</em> words. A position-zero sweep over all 2<sup>32</sup> states covers "
-        "blocks lying wholly inside the first 227 raw words. A shift of <em>k</em> leaves "
-        "227 &minus; |<em>k</em>| guaranteed common words. The match alone cannot identify the original seed.</p>"
+        "<h1>Can two seeds produce the same numbers?</h1>"
+        '<p class="lead">Suppose you find a program that prints all 226 numbers in a table, '
+        'in the right order. Can you tell which seed the author used?</p>'
+        '<div class="prose">'
+        "<p>A seed is a number that starts a pseudorandom number generator. In the statistics software R, "
+        "<code>runif</code> draws numbers between zero and one. Try two ways of making the same table.</p>"
+        f"<p>Start R’s default generator with seed <strong>{default_seed}</strong>. Draw 227 numbers "
+        f"and discard the first, about {discarded:.6f}. Now start over with seed <strong>{s1}</strong>. "
+        "Draw 226 numbers and keep them all.</p>"
+        f"<p>Both tables begin <code>{first:.6f}, {second:.6f}, {third:.6f}</code> "
+        "(shown to six decimal places). <strong>All 226 values match exactly</strong>, even before rounding. "
+        "From those values alone, we can’t tell which start produced the table.</p>"
+        "</div>"
         '<div class="panel">'
+        "<h2>Try another starting seed</h2>"
+        '<p class="section-sub">Choose a seed or enter one. The command checks the two starts '
+        'in the <strong>+1</strong> row below. Run it in a terminal with R installed. '
+        'R prints <code>TRUE</code> if all 226 values match.</p>'
         '<div class="origin-controls">'
-        '<label for="origin-seed-input" class="demo-bar-label">32-bit R seed:</label>'
+        '<label for="origin-seed-input" class="demo-bar-label">32-bit R seed</label>'
         f'<input id="origin-seed-input" class="seed-input" type="text" inputmode="numeric" value="{default_seed}" aria-label="32-bit R seed">'
         '<button type="button" class="btn btn-sm" data-origin-preset="42">42</button>'
         '<button type="button" class="btn btn-sm" data-origin-preset="123">123</button>'
@@ -2504,18 +2544,36 @@ def render_origins_section(default_seed: int = 42) -> str:
         '<button type="button" class="btn btn-sm" data-origin-preset="1987654321">1987654321</button>'
         '<span id="origin-error" class="mismatch hidden" style="font-size:0.84rem;"></span>'
         "</div>"
-        '<div class="wrap"><table><thead><tr>'
-        '<th class="num">Shift k</th><th class="num">Signed R set.seed</th>'
-        '<th class="num">Unsigned 32-bit</th><th>Equivalent starts within the shared prefix</th>'
-        f'</tr></thead><tbody id="origin-table-body">{"".join(rows_html)}</tbody></table></div>'
         '<div style="margin-top:0.9rem;">'
         '<div class="code-head">'
-        '<span class="sub">Verify directly in native R for representable seed pairs</span>'
-        '<button type="button" class="btn btn-sm" data-copy-target="origin-rscript">Copy Rscript</button>'
+        '<span class="sub">Check the match with R</span>'
+        '<button type="button" class="btn btn-sm" data-copy-target="origin-rscript">Copy command</button>'
         "</div>"
         f'<pre><code id="origin-rscript">{esc(rscript_cmd)}</code></pre>'
         "</div>"
+        '<p class="section-sub">Each row shows two ways to reach the same run of numbers. '
+        '“Skip” tells you how many uniform draws to discard. For example, a shift of +2 '
+        'guarantees 225 matching draws.</p>'
+        '<div class="wrap"><table><thead><tr>'
+        '<th class="num">Shift</th><th class="num">Seed in R</th>'
+        '<th class="num">Unsigned 32-bit</th><th>Matching starts</th>'
+        f'</tr></thead><tbody id="origin-table-body">{"".join(rows_html)}</tbody></table></div>'
         "</div>"
+        "<details><summary>Why 226 draws? How far does this work?</summary>"
+        '<div class="details-body prose">'
+        "<p>R fills the 624 slots of its default Mersenne Twister using "
+        "<code>x &larr; (69069 &times; x + 1) mod 2^32</code>. Advancing the seed one step "
+        "shifts the initial table by one slot. The generator uses entries 397 slots apart. "
+        "After 624 &minus; 397 = 227 outputs, it wraps around the table. "
+        f"For seeds {default_seed} and {s1}, after the skipped draw, the first mismatch is "
+        "at position 227. The two draws at position 228 match again.</p>"
+        "<p>A shift of <em>k</em> slots in either direction leaves 227 &minus; |<em>k</em>| "
+        "guaranteed matches for the small shifts shown here. Count raw 32-bit words. "
+        "Each uniform draw uses one, but R’s default normal sampler uses two.</p>"
+        "<p>Searching every 32-bit starting state at position zero covers any block wholly within "
+        "the first 227 words. Longer records can distinguish the starts. R reserves the signed "
+        "value &minus;2147483648 for missing integers, so you can’t pass that value to "
+        "<code>set.seed</code>.</p></div></details>"
         "</section>"
     )
 
@@ -2524,7 +2582,7 @@ def render_inspector_section(cert_rows: list[CertRow], targets: list[tuple[Path,
     if not cert_rows:
         return (
             '<section id="inspector">'
-            "<h2>Interactive Proof Inspector</h2>"
+            "<h1>What does a match prove?</h1>"
             '<div class="note-box">No synthetic target-bound certificates found in <code>certificates/synthetic/</code>.</div>'
             "</section>"
         )
@@ -2583,23 +2641,52 @@ def render_inspector_section(cert_rows: list[CertRow], targets: list[tuple[Path,
 
     return (
         '<section id="inspector">'
-        "<h2>Interactive Proof Inspector &middot; <code>seed42-certificate/1</code></h2>"
-        '<p class="section-sub">A certificate carries no values of its own. It pins an independently stored target by '
-        "<code>(id, version, digest)</code> and replays a recipe, rank claim, or safe <code>seed42-program/1</code> vector program. "
-        "Select any synthetic certificate below or try breaking its target binding.</p>"
+        "<h1>What does a match prove?</h1>"
+        '<p class="lead">Suppose a table reads <strong>8, 3, 5</strong>. A program prints '
+        '<strong>1,008, 1,003, 1,005</strong>. What did it get right?</p>'
+        '<div class="prose">'
+        '<p>The first number is largest, the second smallest and the third in between. '
+        'Every rank is right. Adding 1,000 changed every value while preserving their order.</p>'
+        '<p>Seed42 checks claims against a specific table, called the <strong>target</strong>. '
+        'A <strong>certificate</strong> records the claim and a digital fingerprint of the target. '
+        'Before checking any numbers, Seed42 verifies that it has the right table.</p>'
+        '</div>'
         '<div class="panel">'
+        '<h2>Try changing the data</h2>'
+        '<p class="section-sub">Choose <strong>Compare values and ranks</strong> to see two claims '
+        'about the same synthetic data. One reproduces the printed numbers. The other checks '
+        'only their order. Now add 1,000 to every value. Will the rank claim still pass?</p>'
         f'<div class="seg-group" role="tablist" aria-label="Synthetic certificates" id="cert-tabs">{tabs_html}</div>'
         '<div class="demo-bar">'
-        '<span class="demo-bar-label">Try breaking it:</span>'
-        '<button type="button" class="btn btn-sm btn-danger" id="demo-substitute">Substitute target (+1000)</button>'
-        '<button type="button" class="btn btn-sm btn-info" id="demo-rank-compare">Compare Exact vs Rank-Only</button>'
+        '<button type="button" class="btn btn-sm btn-info" id="demo-rank-compare">Compare values and ranks</button>'
+        '<button type="button" class="btn btn-sm btn-danger" id="demo-substitute">Add 1,000 to every value</button>'
         '<button type="button" class="btn btn-sm" id="demo-reset">Reset</button>'
         "</div>"
         '<div id="demo-banner" class="alert-box hidden" role="status" aria-live="polite"></div>'
+        '<div id="insp-scatter-card" class="chart-card hidden" style="margin-top:1rem;">'
+        '<div class="code-head">'
+        '<h3 style="margin:0;">Each point is a pair of values</h3>'
+        '<span class="badge b-exact" id="insp-scatter-meta"></span>'
+        "</div>"
+        '<p>The program draws both columns from the same sequence of random numbers. '
+        'It then uses the first column to build the second.</p>'
+        '<div class="svg-box" id="insp-scatter-wrap"></div>'
+        "</div>"
+        '<div class="code-head">'
+        f'<h3 style="margin:0;">Replay results <span class="sub" id="insp-row-count">showing 12 of {len(p0["replay_rows"])}</span></h3>'
+        '<button type="button" class="btn btn-sm" id="insp-toggle-rows">Show all values</button>'
+        "</div>"
+        '<div class="wrap" id="insp-replay-wrap"><table><thead id="insp-replay-head"><tr>'
+        '<th class="num">#</th><th class="num">Pinned Target</th><th class="num">Replayed</th>'
+        '<th class="num">Residual</th><th>Check</th>'
+        f'</tr></thead><tbody id="insp-replay-body">{init_rows_html}</tbody></table></div>'
+        '<details><summary>Inspect the certificate, program and score</summary>'
+        '<p>These records describe the original table. The certificate identifies it by name, version '
+        'and fingerprint (the SHA-256 digest). The target file holds the observations and the rounding rule.</p>'
         '<div class="grid-2" style="margin-top:0.25rem;">'
         '<div class="panel" style="box-shadow:none;background:var(--surface-2);">'
         '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;">'
-        f'<h3 id="insp-cert-id" style="margin:0;"><code>{esc(p0["id"])}</code></h3>'
+        f'<h3 id="insp-cert-id" style="margin:0;overflow-wrap:anywhere;"><code>{esc(p0["id"])}</code></h3>'
         f'<span id="insp-badges">{replay_badge(init.verdict.replay_kind)} '
         f'<span class="badge b-info">{esc(p0["outcome"])}</span></span>'
         "</div>"
@@ -2622,25 +2709,13 @@ def render_inspector_section(cert_rows: list[CertRow], targets: list[tuple[Path,
         f'<div id="insp-score-box" style="margin-top:0.85rem;">{score_summary_html}</div>'
         "</div>"
         "</div>"
-        '<div id="insp-scatter-card" class="chart-card hidden" style="margin-top:1rem;">'
-        '<div class="code-head">'
-        '<h3 style="margin:0;">2-Column Joint Scatter &middot; <code>(x, y)</code></h3>'
-        '<span class="badge b-exact" id="insp-scatter-meta"></span>'
+        "</details>"
         "</div>"
-        '<p>Both columns are drawn sequentially from one shared <code>r_stream</code> and coupled via <code>orthogonalize</code>.</p>'
-        '<div class="svg-box" id="insp-scatter-wrap"></div>'
-        "</div>"
-        '<div style="margin-top:1rem;">'
-        '<div class="code-head">'
-        f'<h3 style="margin:0;">Value-by-Value Live Replay (<span id="insp-row-count">showing 12 of {len(p0["replay_rows"])}</span>)</h3>'
-        '<button type="button" class="btn btn-sm" id="insp-toggle-rows">Show all values</button>'
-        "</div>"
-        '<div class="wrap" id="insp-replay-wrap"><table><thead id="insp-replay-head"><tr>'
-        '<th class="num">#</th><th class="num">Pinned Target</th><th class="num">Replayed</th>'
-        '<th class="num">Residual</th><th>Check</th>'
-        f'</tr></thead><tbody id="insp-replay-body">{init_rows_html}</tbody></table></div>'
-        "</div>"
-        "</div>"
+        '<div class="prose"><h2>What can we conclude?</h2>'
+        '<p>Even a claim about ranks fails the first check if someone swaps in a different table. '
+        'When the target matches, an exact replay tells us the program can produce every recorded '
+        'value at the stated precision. The <a href="origins.html">two seeds example</a> shows why '
+        'we might still have more than one explanation.</p></div>'
         "<details><summary>"
         f"All {len(cert_rows)} verified synthetic certificates &amp; {len(targets)} pinned targets"
         "</summary>"
@@ -2657,7 +2732,7 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
     if bench is None:
         return (
             '<section id="benchmark">'
-            "<h2>Synthetic benchmark and negative controls</h2>"
+            "<h1>How often does the search succeed?</h1>"
             '<div class="note-box">No benchmark summary found at <code>benchmarks/synthetic/summary.json</code>. '
             "Run <code>python3 -m seed42.benchmark</code> then rebuild the site.</div></section>"
         )
@@ -2691,7 +2766,7 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
         ms_text = f"{fam.mean_elapsed_ms:.1f}" if fam.mean_elapsed_ms is not None else "&mdash;"
         trs.append(
             "<tr>"
-            f"<td><code>{esc(fam.family)}</code></td>"
+            f"<td>{esc(FAMILY_LABELS.get(fam.family, fam.family))}</td>"
             f"<td>{kind_badge}</td>"
             f'<td class="num">{fam.instances}</td>'
             f'<td class="num">{rec_text}</td>'
@@ -2704,41 +2779,41 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
             "</tr>"
         )
 
-    meta_bits = [f"{bench.total_instances} instances ({bench.seeded_instances} seeded, {bench.control_instances} negative controls)"]
+    window = ""
     if bench.seed_window is not None:
-        meta_bits.append(f"seed window [{bench.seed_window[0]}, {bench.seed_window[1]}]")
-    if bench.elapsed_seconds is not None:
-        meta_bits.append(f"{bench.elapsed_seconds:.2f}s runtime")
-
+        lo, hi = bench.seed_window
+        window = f" We told the search where to look, from seed {lo} through {hi}."
     dictionary_note = ""
     if bench.comparison:
         dictionary_note = (
-            '<p class="section-sub">Both solvers receive the same unlabeled challenges and freeze '
-            'predictions before grading. The local affine comparison tries '
-            f'{len(bench.dictionary_seeds)} dictionary seeds per stream on single columns. '
-            'It borrows an idea from <a href="https://github.com/The-Metascience-Observatory/'
-            'metascience-observatory-rng-detector">rngdetect</a>. These scores measure our '
-            'simplified implementation only. The two searches differ in seed coverage and model '
-            'families. The default panel deliberately alternates familiar seeds with seeds above 256.</p>'
+            '<p>The green bars show the program search. The blue bars show a second search '
+            f'that tries a list of {len(bench.dictionary_seeds)} seeds for each generator and fits a '
+            'straight line to a single column. Both searches saw the same examples without labels.</p>'
+            '<details><summary>Why do the two searches differ?</summary>'
+            '<p>The dictionary search borrows an idea from '
+            '<a href="https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector">'
+            'rngdetect</a>. We tested our simplified version. The program search tries more kinds of '
+            'formulas and a different set of seeds. We deliberately mixed familiar seeds with '
+            'seeds above 256. The comparison changes several things at once.</p></details>'
         )
 
     return (
         '<section id="benchmark">'
-        f"<h2>{len(bench.families)} families of synthetic challenges</h2>"
-        '<p class="section-sub">A recovery requires an exact, compressing program and correct '
-        'withheld values. A seeded claim on a negative control counts as a false positive (FP). '
-        'These small samples illustrate behavior on this panel. A larger blind sample '
-        'would be needed to estimate error rates.</p>'
-        f"{dictionary_note}"
-        '<div class="control-banner">'
-        f"<strong>{ctrl_fp}/{ctrl_tot} false positives</strong> on negative controls &middot; "
-        f"<strong>{seeded_rec}/{seeded_tot}</strong> exact program recoveries &middot; "
-        f"<strong>{withheld_exact}/{withheld_tot}</strong> seeded holdout cells matched &middot; "
-        '<a href="data/summary.json">Download both results</a>'
-        "</div>"
+        '<h1>How often does the search succeed?</h1>'
+        f'<p class="lead">We made {seeded_tot} samples with seeded random number generators and '
+        f'{ctrl_tot} controls without a planted seed.{window} We hid some values in each sample '
+        'and recorded predictions before checking the answers.</p>'
+        '<p>A successful program must take less space than the numbers themselves and reproduce '
+        'every value, including the hidden ones. Any claim of a seed on a control counts as a false positive.</p>'
+        f'<p><strong>The program search succeeded on {seeded_rec} of {seeded_tot} seeded samples '
+        f'and claimed a seed on {ctrl_fp} of {ctrl_tot} controls.</strong> These results apply to this test. '
+        'In the <a href="challenges.html">open challenges</a>, a planted seed could be any of '
+        'more than four billion starting values.</p>'
+        '<h2>Which kinds of data did it recognize?</h2>'
+        f'{dictionary_note}'
         '<div class="chart-card" style="margin-top:1rem;">'
-        "<h3>Recoveries by family and false positives on controls</h3>"
-        f'<p>{esc(" · ".join(meta_bits))}.</p>'
+        '<p>Longer bars mean more successes on seeded samples. On rows marked “Control”, '
+        'the bars count false positives.</p>'
         '<div class="benchmark-chart">'
         f"{render_family_bar_svg(bench)}"
         "</div></div>"
@@ -2749,25 +2824,84 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
         '<th class="num">Control FP</th><th class="num">Mean MDL Saved (b)</th>'
         '<th class="num">Mean Norm MSE</th><th class="num">Mean ms</th>'
         f"</tr></thead><tbody>{''.join(trs)}</tbody></table></div></details>"
-        '<div class="limits-box" id="limits">'
-        "<h3>What Seed42 cannot catch</h3>"
-        '<div class="limits-grid">'
-        "<div><strong>Cryptographic RNGs (<code>os.urandom</code>, <code>secrets</code>)</strong>"
-        "<p>The indexed seed ranges do not describe these sources. OS draws and smooth AR(1) paths with fresh innovations test false positives.</p></div>"
-        "<div><strong>Unseeded NumPy or Python on short columns</strong>"
-        "<p>Unseeded NumPy and Python seed from OS entropy rather than a 32-bit timer, so whole-seed sweeps cannot recover their state.</p></div>"
-        "<div><strong>Arbitrary branching, hashing, or external lookups</strong>"
-        "<p>Processes outside the safe <code>seed42-program/1</code> grammar must pay full literal or patch bits and cannot hide complexity.</p></div>"
-        "<div><strong>Honest simulations, plot jitter, and resampling</strong>"
-        "<p>A program can reproduce data from a legitimate simulation. Review the methods and disclosures independently.</p></div>"
-        "</div>"
-        "</div>"
-        "</section>"
+        f'<p>Across the seeded samples the program search matched {withheld_exact} of {withheld_tot} '
+        'hidden values. <a href="data/summary.json">Download the full results</a>.</p>'
+        '<h2 id="limits">Limits of this test</h2>'
+        '<p>We designed both the examples and the search. These results cannot tell us how often '
+        'a search would succeed on unfamiliar data, or how often it would claim a seed by mistake. '
+        'A new sample prepared independently would help answer those questions.</p>'
+        '<p>A seed search can miss a process that used a different generator, formula or starting '
+        'point. An exact match can also have an ordinary explanation, such as a documented '
+        'simulation. Check how the data were collected and what the authors reported.</p>'
+        '</section>'
     )
 
 
-def render_quickstart_and_ecosystem(
-    witness_rows: list[WitnessRow],
+def verification_records(witness_rows: list[WitnessRow]) -> str:
+    # Legacy synthetic witnesses
+    wit_trs = "".join(
+        "<tr>"
+        f"<td><code>{esc(r.witness.id)}</code></td>"
+        f"<td><code>{esc(block_of(r.witness).text())}</code></td>"
+        f"<td><code>{esc(r.witness.claim.stream)}</code></td>"
+        f'<td class="num">{r.witness.claim.seed}</td>'
+        f'<td class="num">{len(r.witness.values)}</td>'
+        f"<td>{replay_badge(r.verdict.replay_kind)}</td>"
+        f"{outcome_cell(r.verdict.outcome)}"
+        f'<td class="num">{r.verdict.excess_bits:.1f}</td>'
+        "</tr>"
+        for r in witness_rows
+    )
+    shapes_trs = "".join(
+        f'<tr><td class="num">{n}</td><td><code>{esc(s)}</code></td></tr>'
+        for s, n in tally([r.witness for r in witness_rows]).most_common()
+    )
+
+    catalog = json.loads(PATTERNS_PATH.read_text(encoding="utf-8"))
+    pat_trs = "".join(
+        "<tr>"
+        f"<td><code>{esc(p['id'])}</code></td>"
+        f"<td><code>{esc(p['shape'] or 'program / open')}</code></td>"
+        f"<td>{esc(p['invariant'])}</td>"
+        f"<td>{esc(p['covered_by_rngdetect'])}</td>"
+        "</tr>"
+        for p in catalog["patterns"]
+    )
+
+    return (
+        '<h2 id="related">Earlier work on seed searches</h2>'
+        '<p>'
+        '<a href="https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector">rngdetect</a> '
+        "(Dan Elton, Metascience Observatory) and "
+        '<a href="https://blacklight.science/posts/papers-report-rng-data/">Blacklight</a> '
+        "(Derik Kauffman) both screen published numbers for random-generator matches. "
+        "rngdetect already searches affine, polynomial trend, sorted and interleaved layouts "
+        "and correlates rounded columns. Seed42 combines searches over 32-bit initial states "
+        "with rank indexing, target-bound certificates and a vector interpreter that charges "
+        "for the complete encoded program.</p>"
+        "<details id=\"witnesses\"><summary>"
+        f"Legacy synthetic witnesses (<code>seed42/1</code>, {len(witness_rows)} checked at build time) and program shapes"
+        "</summary>"
+        '<div class="details-body">'
+        '<div class="wrap"><table><thead><tr>'
+        '<th>Witness</th><th>Shape</th><th>Stream</th><th class="num">Seed</th>'
+        '<th class="num">Values</th><th>Replay Kind</th><th>Verdict</th><th class="num">Excess Bits</th>'
+        f"</tr></thead><tbody>{wit_trs}</tbody></table></div>"
+        '<div class="wrap" style="margin-top:0.85rem;"><table><thead><tr>'
+        '<th class="num">Programs</th><th>Normalised Shape</th>'
+        f"</tr></thead><tbody>{shapes_trs}</tbody></table></div>"
+        "</div></details>"
+        '<details id="patterns"><summary>'
+        f"Pattern catalogue ({len(catalog['patterns'])} recipes from <code>patterns/catalog.json</code>)"
+        "</summary>"
+        '<div class="wrap"><table><thead><tr>'
+        "<th>Pattern</th><th>Shape</th><th>What Stays Fixed</th><th>Covered by rngdetect</th>"
+        f"</tr></thead><tbody>{pat_trs}</tbody></table></div>"
+        "</details>"
+    )
+
+
+def render_participation(
     has_showcase: bool,
     has_summary: bool,
 ) -> str:
@@ -2821,43 +2955,13 @@ def render_quickstart_and_ecosystem(
         resource_links.append('<a class="btn btn-sm" href="data/summary.json">Benchmark JSON (<code>data/summary.json</code>)</a>')
     if has_showcase:
         resource_links.append(
-            '<a class="btn btn-sm" href="data/fit_to_plant_showcase.json">Showcase JSON (<code>data/fit_to_plant_showcase.json</code>)</a>'
+            '<a class="btn btn-sm" href="data/fit_to_plant_showcase.json">Seasonal example (JSON)</a>'
         )
-
-    # Legacy synthetic witnesses
-    wit_trs = "".join(
-        "<tr>"
-        f"<td><code>{esc(r.witness.id)}</code></td>"
-        f"<td><code>{esc(block_of(r.witness).text())}</code></td>"
-        f"<td><code>{esc(r.witness.claim.stream)}</code></td>"
-        f'<td class="num">{r.witness.claim.seed}</td>'
-        f'<td class="num">{len(r.witness.values)}</td>'
-        f"<td>{replay_badge(r.verdict.replay_kind)}</td>"
-        f"{outcome_cell(r.verdict.outcome)}"
-        f'<td class="num">{r.verdict.excess_bits:.1f}</td>'
-        "</tr>"
-        for r in witness_rows
-    )
-    shapes_trs = "".join(
-        f'<tr><td class="num">{n}</td><td><code>{esc(s)}</code></td></tr>'
-        for s, n in tally([r.witness for r in witness_rows]).most_common()
-    )
-
-    catalog = json.loads(PATTERNS_PATH.read_text(encoding="utf-8"))
-    pat_trs = "".join(
-        "<tr>"
-        f"<td><code>{esc(p['id'])}</code></td>"
-        f"<td><code>{esc(p['shape'] or 'program / open')}</code></td>"
-        f"<td>{esc(p['invariant'])}</td>"
-        f"<td>{esc(p['covered_by_rngdetect'])}</td>"
-        "</tr>"
-        for p in catalog["patterns"]
-    )
 
     qs_agent_bar = (
         '<div class="agent-bar" style="margin-top:0;">'
         '<div class="agent-bar-head">'
-        '<span class="agent-bar-title">Point an agent at <code>join.txt</code></span>'
+        '<span class="agent-bar-title">Give an agent this prompt</span>'
         '<div class="agent-bar-actions">'
         '<button type="button" class="btn btn-primary btn-sm" data-copy-target="qs-agent-prompt">Copy prompt</button>'
         '<button type="button" class="btn btn-sm" data-copy-target="qs-agent-curl">Copy curl</button>'
@@ -2870,1042 +2974,41 @@ def render_quickstart_and_ecosystem(
 
     return (
         '<section id="quickstart">'
-        "<h2>Agent Quickstart &amp; Ecosystem</h2>"
-        '<p class="section-sub">The Python verifier uses only the Python 3.10+ standard library. '
-        "Run the commands below from the repository root.</p>"
-        f"{qs_agent_bar}"
-        f'<div class="cmd-grid">{cmd_cards}</div>'
-        '<p>One of the scanners uses the way R initializes its generator to search all '
-        '2<sup>32</sup> starting states, including those from unseeded sessions. A short sweep near '
-        'the start of the stream took about 30 seconds on 12 cores.</p>'
+        '<h1>Take part in Seed42</h1>'
+        '<p class="lead">Start with a <a href="datasets/">dataset</a>. Each page shows the observations '
+        'and a question. You can work from the numbers alone or open the history to see what others tried.</p>'
+        '<p>You can also <a href="programs.txt">bring observations</a>. Keep the source, units, order '
+        'and precision so someone else can find the same numbers. Read the '
+        '<a href="reference.txt">public sharing rules</a> before submitting anything.</p>'
+        '<h2>Give an agent a starting point</h2>'
+        '<p><a href="join.txt">join.txt</a> invites the agent to choose from '
+        '<a href="datasets.txt">all the datasets</a>. To pick one yourself, use the prompt on '
+        'that dataset’s page. Both routes let the agent choose how to search.</p>'
+        f'{qs_agent_bar}'
+        '<h2>What if the noise has a seed?</h2>'
+        '<p>Suppose someone has already fitted a curve. Subtract its predictions from the observations. '
+        'The differences are called <em>residuals</em>. Can you find a pattern in them?</p>'
+        '<p>One possibility is that a random number generator made those differences. '
+        'Its first few draws might be missing, it might skip draws between observations, '
+        'or someone might have replaced a few values. '
+        'Each choice costs bits. Does your new program explain enough to pay for them? '
+        '<a href="showcase.html">See a worked example</a>.</p>'
+        '<h2>Score and share a program</h2>'
+        '<p>Save a dataset’s draft and the <a href="score.pyz" download>offline scorer</a> in the same folder. '
+        'Fill in your program using the <a href="programs.txt">program guide</a>. Credit any earlier '
+        'work you used and say what you changed. Run this with Python 3.10 or later.</p>'
+        '<pre><code>python3 score.pyz draft.json --residuals</code></pre>'
+        '<p>Compare the total bits for programs on the same visible observations. '
+        'The <a href="challenges.html">open challenges</a> have a separate check for hidden values.</p>'
+        '<h2>Tools and reference</h2>'
         f'<div class="chip-row">{"".join(resource_links)}</div>'
-        "<details id=\"witnesses\"><summary>"
-        f"Legacy synthetic witnesses (<code>seed42/1</code>, {len(witness_rows)} replayed live) &amp; proved shapes"
-        "</summary>"
-        '<div class="details-body">'
-        '<div class="wrap"><table><thead><tr>'
-        '<th>Witness</th><th>Shape</th><th>Stream</th><th class="num">Seed</th>'
-        '<th class="num">Values</th><th>Replay Kind</th><th>Verdict</th><th class="num">Excess Bits</th>'
-        f"</tr></thead><tbody>{wit_trs}</tbody></table></div>"
-        '<div class="wrap" style="margin-top:0.85rem;"><table><thead><tr>'
-        '<th class="num">Programs</th><th>Normalised Shape</th>'
-        f"</tr></thead><tbody>{shapes_trs}</tbody></table></div>"
-        "</div></details>"
-        '<details id="patterns"><summary>'
-        f"Pattern catalogue ({len(catalog['patterns'])} recipes from <code>patterns/catalog.json</code>)"
-        "</summary>"
-        '<div class="wrap"><table><thead><tr>'
-        "<th>Pattern</th><th>Shape</th><th>What Stays Fixed</th><th>Covered by rngdetect</th>"
-        f"</tr></thead><tbody>{pat_trs}</tbody></table></div>"
-        "</details>"
-        '<div class="panel" style="margin-top:1.25rem;">'
-        "<h3>Relation to Prior Work</h3>"
-        '<p style="margin:0.25rem 0 0;color:var(--mut);font-size:0.92rem;">'
-        '<a href="https://github.com/The-Metascience-Observatory/metascience-observatory-rng-detector">rngdetect</a> '
-        "(Dan Elton, Metascience Observatory) and "
-        '<a href="https://blacklight.science/posts/papers-report-rng-data/">Blacklight</a> '
-        "(Derik Kauffman) both screen published numbers for random-generator matches. "
-        "rngdetect already searches affine, polynomial trend, sorted and interleaved layouts "
-        "and correlates rounded columns. Seed42 combines searches over 32-bit initial states "
-        "with rank indexing, target-bound certificates and a vector interpreter that charges "
-        "for the complete encoded program.</p>"
-        "</div>"
+        '<details><summary>Commands for a local checkout</summary>'
+        '<p>Run these from the repository root. The Python verifier uses the standard library.</p>'
+        f'<div class="cmd-grid">{cmd_cards}</div></details>'
+        '<p>See also <a href="inspector.html#related">earlier work on seed searches</a> and '
+        '<a href="records.txt">the public records</a>.</p>'
         "</section>"
     )
-
-
-CLIENT_JS = r"""
-<script>
-(function () {
-  var NS = "http://www.w3.org/2000/svg";
-  function el(tag, attrs, text) {
-    var node = document.createElementNS(NS, tag);
-    if (attrs) {
-      Object.keys(attrs).forEach(function (k) { node.setAttribute(k, String(attrs[k])); });
-    }
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-
-  function getQueryParams() {
-    try { return new URLSearchParams(window.location.search); } catch (e) { return new URLSearchParams(); }
-  }
-  function setQueryParams(updates) {
-    try {
-      var url = new URL(window.location.href);
-      Object.keys(updates).forEach(function (k) {
-        if (updates[k] === null || updates[k] === undefined || updates[k] === "") {
-          url.searchParams.delete(k);
-        } else {
-          url.searchParams.set(k, String(updates[k]));
-        }
-      });
-      window.history.replaceState(null, "", url.pathname + (url.search ? url.search : "") + url.hash);
-    } catch (e) {}
-  }
-
-  function showTooltip(wrap, tipEl, svgX, svgY, vbW, vbH, htmlContent) {
-    if (!tipEl || !wrap) return;
-    tipEl.innerHTML = htmlContent;
-    tipEl.classList.remove("hidden");
-    var pctX = Math.max(12, Math.min(88, (svgX / vbW) * 100));
-    var pctY = Math.max(18, Math.min(92, (svgY / vbH) * 100));
-    tipEl.style.left = pctX.toFixed(1) + "%";
-    tipEl.style.top = pctY.toFixed(1) + "%";
-  }
-  function hideTooltip(tipEl) {
-    if (tipEl) tipEl.classList.add("hidden");
-  }
-
-  // 1. Theme toggle (persisted in localStorage)
-  var THEME_KEY = "seed42-theme";
-  var themeBtn = document.getElementById("theme-toggle");
-  function isDarkTheme() {
-    var cur = document.documentElement.getAttribute("data-theme");
-    return cur ? cur === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-  }
-  function syncThemeBtn() {
-    if (!themeBtn) return;
-    var dark = isDarkTheme();
-    themeBtn.setAttribute("aria-pressed", String(dark));
-    themeBtn.setAttribute("title", dark ? "Switch to light theme" : "Switch to dark theme");
-  }
-  if (themeBtn) {
-    syncThemeBtn();
-    themeBtn.addEventListener("click", function () {
-      var next = isDarkTheme() ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
-      try {
-        localStorage.setItem(THEME_KEY, next);
-      } catch (e) {}
-      syncThemeBtn();
-    });
-    window.addEventListener("storage", function (ev) {
-      if (ev.key !== THEME_KEY) return;
-      if (ev.newValue === "light" || ev.newValue === "dark") {
-        document.documentElement.setAttribute("data-theme", ev.newValue);
-      } else {
-        document.documentElement.removeAttribute("data-theme");
-      }
-      syncThemeBtn();
-    });
-  }
-
-  // 2. Dynamic join.txt agent bar + Copy buttons
-  // Preview servers use their own join.txt. Offline copies keep the public URL in the HTML.
-  if (window.location.protocol === "https:" || window.location.protocol === "http:") {
-    var liveJoinUrl = new URL("join.txt", window.location.href).href;
-    document.querySelectorAll("[data-agent-prompt]").forEach(function (node) {
-      node.textContent = "Read " + liveJoinUrl + " and investigate a dataset of your choice.";
-    });
-    document.querySelectorAll("[data-agent-curl]").forEach(function (node) {
-      node.textContent = "curl -fsSL " + liveJoinUrl;
-    });
-  }
-
-  document.addEventListener("click", function (ev) {
-    var btn = ev.target.closest("[data-copy-target]");
-    if (!btn) return;
-    var targetEl = document.getElementById(btn.getAttribute("data-copy-target"));
-    if (!targetEl) return;
-    var text = targetEl.textContent || "";
-    var orig = btn.textContent;
-    function flash() {
-      btn.textContent = "Copied!";
-      setTimeout(function () { btn.textContent = orig; }, 1400);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(flash, function () { flash(); });
-    } else {
-      flash();
-    }
-  });
-
-  var initialParams = getQueryParams();
-
-  // The Python scorer supplies every state. Controls only select and display one.
-  (function () {
-    const data = JSON.parse(document.getElementById("q-data").textContent);
-    const rows = Array.from(document.querySelectorAll(".q-row"));
-    const choices = rows.map(() => 0);
-    const percent = x => (100 * x).toFixed(1) + "%";
-    function render() {
-      const state = data.states[choices.join("")];
-      document.querySelectorAll(".q-models output").forEach((node, i) => {
-        node.textContent = percent(state.weights[i]);
-      });
-      document.querySelector(".q-meter span").style.width = percent(state.weights[0]);
-      rows.forEach((row, i) => {
-        const forecast = state.forecasts[i];
-        row.querySelector("b").textContent = forecast ? percent(forecast.yes) : "Done";
-        row.querySelector("output").textContent = forecast ? forecast.gain.toFixed(4) : "—";
-        row.querySelector("i").style.width = forecast ? percent(forecast.gain / data.scale) : "0";
-        row.querySelectorAll("button").forEach((button, j) => {
-          button.setAttribute("aria-pressed", String(choices[i] === j + 1));
-        });
-      });
-      const summary = state.next.length
-        ? "Ask next after " + state.next.map(pair => "“" + pair + "”").join(" or ") + "."
-        : "All four people have answered.";
-      document.querySelector(".q-next").textContent = summary;
-    }
-    rows.forEach((row, i) => {
-      row.querySelectorAll("button").forEach((button, j) => {
-        button.addEventListener("click", () => {
-          choices[i] = choices[i] === j + 1 ? 0 : j + 1;
-          render();
-        });
-      });
-    });
-    document.getElementById("q-reset").addEventListener("click", () => {
-      choices.fill(0);
-      render();
-    });
-    render();
-  })();
-
-  // 3. Fit-to-Plant Showcase interactivity (hover tooltips + Play stages + URL deep links)
-  var showcaseScript = document.getElementById("showcase-data");
-  if (showcaseScript) {
-    var showcase = JSON.parse(showcaseScript.textContent);
-    var activeKey = "noisy_plant";
-    var qMode = (initialParams.get("mode") || "").toLowerCase();
-    if (qMode === "unresolved" || qMode === "unresolved_source") activeKey = "unresolved_source";
-    else if (qMode === "plant" || qMode === "noisy_plant") activeKey = "noisy_plant";
-
-    var activeStage = showcase[activeKey].stages.length - 1;
-    var qStage = initialParams.get("stage");
-    if (qStage !== null && /^\d+$/.test(qStage)) {
-      var parsedStage = Number(qStage) - 1;
-      if (parsedStage >= 0 && parsedStage < showcase[activeKey].stages.length) {
-        activeStage = parsedStage;
-      }
-    }
-
-    var btnNoisy = document.getElementById("btn-series-noisy");
-    var btnUnres = document.getElementById("btn-series-unresolved");
-    var pillsWrap = document.getElementById("stage-pills");
-    var slider = document.getElementById("stage-slider");
-    var counter = document.getElementById("stage-counter");
-    var playBtn = document.getElementById("btn-play-stages");
-    var seriesWrap = document.getElementById("showcase-series-wrap");
-    var residWrap = document.getElementById("showcase-residuals-wrap");
-    var seriesTip = document.getElementById("showcase-series-tip");
-    var residTip = document.getElementById("showcase-residuals-tip");
-    var playTimer = null;
-
-    function stopPlay() {
-      if (playTimer !== null) {
-        clearInterval(playTimer);
-        playTimer = null;
-      }
-      if (playBtn) {
-        playBtn.setAttribute("aria-pressed", "false");
-        playBtn.innerHTML = "&#9654; Play stages";
-      }
-    }
-
-    function renderSeriesSvg(series, stage) {
-      var indices = series.indices;
-      var obs = series.target_values;
-      var pred = stage.predicted_values;
-      var res = stage.residuals;
-      var wStart = series.withheld_start;
-      var W = 760, H = 248, pL = 52, pR = 18, pT = 24, pB = 34;
-      var pw = W - pL - pR, ph = H - pT - pB;
-      var minX = indices[0], maxX = indices[indices.length - 1];
-      var allY = obs.concat(pred);
-      var minY = Math.min.apply(null, allY), maxY = Math.max.apply(null, allY);
-      var span = Math.max(maxY - minY, 1.0);
-      minY -= span * 0.08; maxY += span * 0.08;
-      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
-      var sy = function (y) { return pT + (1 - (y - minY) / (maxY - minY)) * ph; };
-      var wx = sx(wStart - 0.5);
-
-      var svg = el("svg", { id: "showcase-series-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Observed versus fitted series" });
-      svg.appendChild(el("rect", { x: wx.toFixed(1), y: pT, width: Math.max(0, W - pR - wx).toFixed(1), height: ph, fill: "var(--withheld-bg)" }));
-      svg.appendChild(el("line", { x1: wx.toFixed(1), y1: pT, x2: wx.toFixed(1), y2: pT + ph, stroke: "var(--info)", "stroke-width": 1.4, "stroke-dasharray": "5,4" }));
-      svg.appendChild(el("text", { x: (wx + 6).toFixed(1), y: pT + 13, fill: "var(--info)", "font-size": "10.5", "font-weight": "600" }, "Withheld (" + wStart + "\u2013" + maxX + ")"));
-
-      for (var i = 0; i <= 4; i++) {
-        var val = minY + (maxY - minY) * (i / 4);
-        var yy = sy(val);
-        svg.appendChild(el("line", { x1: pL, y1: yy.toFixed(1), x2: W - pR, y2: yy.toFixed(1), stroke: "var(--line)", "stroke-width": 1 }));
-        svg.appendChild(el("text", { x: pL - 8, y: (yy + 4).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10.5" }, val.toFixed(1)));
-      }
-      [0, 24, 48, wStart, maxX].forEach(function (xv) {
-        svg.appendChild(el("text", { x: sx(xv).toFixed(1), y: H - 12, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10.5" }, String(xv)));
-      });
-
-      var obsPts = indices.map(function (x, k) { return sx(x).toFixed(1) + "," + sy(obs[k]).toFixed(1); }).join(" ");
-      var predPts = indices.map(function (x, k) { return sx(x).toFixed(1) + "," + sy(pred[k]).toFixed(1); }).join(" ");
-      svg.appendChild(el("polyline", { fill: "none", stroke: "var(--mut)", "stroke-opacity": 0.45, "stroke-width": 1.2, points: obsPts }));
-      svg.appendChild(el("polyline", { fill: "none", stroke: "var(--acc)", "stroke-width": 2.2, points: predPts }));
-
-      for (var k = 0; k < indices.length; k++) {
-        (function (idx) {
-          var cx = sx(indices[idx]), cy = sy(obs[idx]);
-          var c = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 2.6, fill: "var(--fg)", "fill-opacity": 0.8 });
-          svg.appendChild(c);
-          var hit = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 6.5, fill: "transparent", style: "cursor:pointer", "data-pt-idx": idx });
-          var region = indices[idx] >= wStart ? "Withheld" : "Visible";
-          var rVal = res[idx];
-          hit.appendChild(el("title", null, "t=" + indices[idx] + " (" + region + "): obs " + obs[idx].toFixed(2) + ", fit " + pred[idx].toFixed(2) + ", resid " + (rVal >= 0 ? "+" : "") + rVal.toFixed(2)));
-          hit.addEventListener("mouseenter", function () {
-            c.setAttribute("r", "4.8");
-            c.setAttribute("fill", "var(--info)");
-            showTooltip(
-              seriesWrap, seriesTip, cx, cy, W, H,
-              "<strong>t=" + indices[idx] + "</strong> (" + region + ")<br>Observed: <strong>" + obs[idx].toFixed(2) +
-              "</strong> &middot; Fitted: <strong>" + pred[idx].toFixed(2) + "</strong><br>Residual: <strong>" +
-              (rVal >= 0 ? "+" : "") + rVal.toFixed(2) + "</strong>"
-            );
-          });
-          hit.addEventListener("mouseleave", function () {
-            c.setAttribute("r", "2.6");
-            c.setAttribute("fill", "var(--fg)");
-            hideTooltip(seriesTip);
-          });
-          svg.appendChild(hit);
-        })(k);
-      }
-      svg.addEventListener("mouseleave", function () { hideTooltip(seriesTip); });
-      var oldSvg = seriesWrap.querySelector("svg");
-      if (oldSvg) seriesWrap.replaceChild(svg, oldSvg);
-      else seriesWrap.insertBefore(svg, seriesTip);
-    }
-
-    function renderResidualsSvg(series, stage) {
-      var indices = series.indices;
-      var obs = series.target_values;
-      var pred = stage.predicted_values;
-      var res = stage.residuals;
-      var wStart = series.withheld_start;
-      var W = 760, H = 126, pL = 52, pR = 18, pT = 14, pB = 26;
-      var pw = W - pL - pR, ph = H - pT - pB;
-      var minX = indices[0], maxX = indices[indices.length - 1];
-      var maxAbs = 0;
-      for (var i = 0; i < res.length; i++) maxAbs = Math.max(maxAbs, Math.abs(res[i]));
-      var lim = Math.max(maxAbs * 1.15, 0.5);
-      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
-      var sy = function (r) { return pT + (1 - (r + lim) / (2 * lim)) * ph; };
-      var wx = sx(wStart - 0.5);
-      var y0 = sy(0);
-
-      var svg = el("svg", { id: "showcase-residuals-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Residuals strip plot" });
-      svg.appendChild(el("rect", { x: wx.toFixed(1), y: pT, width: Math.max(0, W - pR - wx).toFixed(1), height: ph, fill: "var(--withheld-bg)" }));
-      svg.appendChild(el("line", { x1: wx.toFixed(1), y1: pT, x2: wx.toFixed(1), y2: pT + ph, stroke: "var(--info)", "stroke-width": 1.2, "stroke-dasharray": "5,4" }));
-      svg.appendChild(el("line", { x1: pL, y1: y0.toFixed(1), x2: W - pR, y2: y0.toFixed(1), stroke: "var(--line-strong)", "stroke-width": 1.2 }));
-
-      [-lim, 0, lim].forEach(function (v) {
-        svg.appendChild(el("text", { x: pL - 8, y: (sy(v) + 3.5).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10" }, (v >= 0 ? "+" : "") + v.toFixed(2)));
-      });
-      for (var k = 0; k < indices.length; k++) {
-        (function (idx) {
-          var r = res[idx], xx = sx(indices[idx]), yy = sy(r), zero = Math.abs(r) < 1e-9;
-          var col = zero ? "var(--acc)" : "var(--series-1)";
-          if (!zero) {
-            svg.appendChild(el("line", { x1: xx.toFixed(1), y1: y0.toFixed(1), x2: xx.toFixed(1), y2: yy.toFixed(1), stroke: col, "stroke-width": 1.6, "stroke-opacity": 0.75 }));
-          }
-          var dot = el("circle", { cx: xx.toFixed(1), cy: yy.toFixed(1), r: 2.5, fill: col });
-          svg.appendChild(dot);
-          var hit = el("circle", { cx: xx.toFixed(1), cy: yy.toFixed(1), r: 6.5, fill: "transparent", style: "cursor:pointer", "data-pt-idx": idx });
-          var region = indices[idx] >= wStart ? "Withheld" : "Visible";
-          hit.appendChild(el("title", null, "t=" + indices[idx] + " (" + region + "): residual " + (r >= 0 ? "+" : "") + r.toFixed(2)));
-          hit.addEventListener("mouseenter", function () {
-            dot.setAttribute("r", "4.5");
-            showTooltip(
-              residWrap, residTip, xx, yy, W, H,
-              "<strong>t=" + indices[idx] + "</strong> (" + region + ") &middot; Residual: <strong>" +
-              (r >= 0 ? "+" : "") + r.toFixed(2) + "</strong> (obs " + obs[idx].toFixed(2) + ", fit " + pred[idx].toFixed(2) + ")"
-            );
-          });
-          hit.addEventListener("mouseleave", function () {
-            dot.setAttribute("r", "2.5");
-            hideTooltip(residTip);
-          });
-          svg.appendChild(hit);
-        })(k);
-      }
-      [0, 24, 48, wStart, maxX].forEach(function (xv) {
-        svg.appendChild(el("text", { x: sx(xv).toFixed(1), y: H - 8, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10" }, String(xv)));
-      });
-      svg.addEventListener("mouseleave", function () { hideTooltip(residTip); });
-      var oldSvg = residWrap.querySelector("svg");
-      if (oldSvg) residWrap.replaceChild(svg, oldSvg);
-      else residWrap.insertBefore(svg, residTip);
-    }
-
-    function updateShowcase(syncUrl) {
-      var series = showcase[activeKey];
-      var stages = series.stages;
-      if (activeStage >= stages.length) activeStage = stages.length - 1;
-      var st = stages[activeStage];
-      var nTot = series.indices.length;
-      var nVis = series.withheld_start;
-      var nHeld = nTot - nVis;
-
-      btnNoisy.setAttribute("aria-pressed", activeKey === "noisy_plant" ? "true" : "false");
-      btnUnres.setAttribute("aria-pressed", activeKey === "unresolved_source" ? "true" : "false");
-
-      pillsWrap.innerHTML = "";
-      stages.forEach(function (item, idx) {
-        var b = document.createElement("button");
-        b.type = "button";
-        b.className = "stage-pill";
-        b.setAttribute("data-stage-idx", String(idx));
-        b.setAttribute("aria-pressed", idx === activeStage ? "true" : "false");
-        b.textContent = item.label || ((idx + 1) + ". " + item.stage);
-        pillsWrap.appendChild(b);
-      });
-
-      slider.max = String(stages.length - 1);
-      slider.value = String(activeStage);
-      counter.textContent = (activeStage + 1) + "/" + stages.length;
-
-      document.getElementById("sc-replay").textContent = st.exact_total + "/" + nTot;
-      document.getElementById("sc-replay-sub").innerHTML =
-        st.exact_visible + "/" + nVis + " visible &middot; <code>" + st.replay_kind + "</code>";
-      document.getElementById("sc-nmse").textContent = Number(st.normalized_mse).toFixed(4);
-      document.getElementById("sc-rmse").textContent = "RMSE " + Number(st.rmse).toFixed(4);
-      var hasTwoPart = typeof st.two_part_mdl_bits === "number" && typeof st.residual_bits === "number";
-      var mdlTotal = hasTwoPart ? st.two_part_mdl_bits : st.total_bits;
-      var saved = Number(hasTwoPart ? st.two_part_bits_saved : st.bits_saved);
-      var sCls = saved > 0 ? "strong" : "mismatch";
-      document.getElementById("sc-mdl").textContent =
-        Math.round(mdlTotal) + " / " + Math.round(st.baseline_bits) + " b";
-      if (hasTwoPart) {
-        var rfam = st.residual_family ? " " + st.residual_family : "";
-        document.getElementById("sc-saved").innerHTML =
-          '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
-          "(prog " + Math.round(st.program_bits) + "b + res " + Math.round(st.residual_bits) + "b" + rfam + ")";
-      } else {
-        document.getElementById("sc-saved").innerHTML =
-          '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
-          "(prog " + Math.round(st.program_bits) + "b + patch " + Math.round(st.patch_bits) + "b)";
-      }
-      document.getElementById("sc-holdout").textContent = st.exact_withheld + "/" + nHeld;
-      document.getElementById("sc-holdout-sub").textContent =
-        st.exact_withheld === nHeld ? "Exact recovery on unseen suffix" : "Unseen suffix exact matches";
-      document.getElementById("sc-stage-name").textContent = st.stage;
-      document.getElementById("sc-program-code").textContent = st.program_source;
-
-      var metaEl = document.getElementById("sc-series-meta");
-      if (metaEl && series.target) {
-        var td = series.target.digest || "";
-        var fd = (series.holdout && series.holdout.freeze_digest) ? series.holdout.freeze_digest : "";
-        metaEl.innerHTML =
-          "Pinned target <code>" + series.target.id + "</code>@v" + series.target.version +
-          ' (digest <code title="' + td + '">' + td.slice(0, 12) + "</code>) &middot; " +
-          'SHA-256 frozen holdout <code title="' + fd + '">' + fd.slice(0, 12) + "</code>";
-      }
-
-      renderSeriesSvg(series, st);
-      renderResidualsSvg(series, st);
-      if (syncUrl) {
-        setQueryParams({ mode: activeKey === "noisy_plant" ? "plant" : "unresolved", stage: activeStage + 1 });
-      }
-    }
-
-    btnNoisy.addEventListener("click", function () {
-      stopPlay();
-      activeKey = "noisy_plant";
-      activeStage = showcase[activeKey].stages.length - 1;
-      updateShowcase(true);
-    });
-    btnUnres.addEventListener("click", function () {
-      stopPlay();
-      activeKey = "unresolved_source";
-      activeStage = showcase[activeKey].stages.length - 1;
-      updateShowcase(true);
-    });
-    pillsWrap.addEventListener("click", function (ev) {
-      var btn = ev.target.closest("[data-stage-idx]");
-      if (!btn) return;
-      stopPlay();
-      activeStage = Number(btn.getAttribute("data-stage-idx"));
-      updateShowcase(true);
-    });
-    slider.addEventListener("input", function () {
-      stopPlay();
-      activeStage = Number(slider.value);
-      updateShowcase(true);
-    });
-    if (playBtn) {
-      playBtn.addEventListener("click", function () {
-        if (playTimer !== null) {
-          stopPlay();
-          return;
-        }
-        var maxIdx = showcase[activeKey].stages.length - 1;
-        if (activeStage >= maxIdx) activeStage = 0;
-        updateShowcase(true);
-        playBtn.setAttribute("aria-pressed", "true");
-        playBtn.innerHTML = "&#9208; Pause";
-        playTimer = setInterval(function () {
-          var limit = showcase[activeKey].stages.length - 1;
-          if (activeStage >= limit) {
-            stopPlay();
-            return;
-          }
-          activeStage += 1;
-          updateShowcase(true);
-          if (activeStage >= limit) stopPlay();
-        }, 1250);
-      });
-    }
-    updateShowcase(false);
-  }
-
-  // 4. R set.seed Shifted-Origin Explorer (BigInt mod 2^32)
-  var originInput = document.getElementById("origin-seed-input");
-  var originBody = document.getElementById("origin-table-body");
-  var originRscript = document.getElementById("origin-rscript");
-  var originErr = document.getElementById("origin-error");
-  if (originInput && originBody && originRscript && typeof BigInt !== "undefined") {
-    var MASK32 = BigInt("0xffffffff");
-    var MOD32 = BigInt("0x100000000");
-    var SIGN32 = BigInt("0x80000000");
-    var A_LCG = BigInt(69069);
-    var A_INV = BigInt(2783094533);
-
-    function stepSeed(seedBig, steps) {
-      var x = ((seedBig % MOD32) + MOD32) & MASK32;
-      var count = Math.abs(steps);
-      for (var i = 0; i < count; i++) {
-        if (steps > 0) x = (A_LCG * x + BigInt(1)) & MASK32;
-        else x = (A_INV * ((x - BigInt(1) + MOD32) & MASK32)) & MASK32;
-      }
-      return x;
-    }
-    function asSigned32(u) {
-      return u >= SIGN32 ? u - MOD32 : u;
-    }
-
-    function updateOrigins(rawStr, syncUrl) {
-      var trimmed = String(rawStr || "").trim();
-      if (!/^-?\d+$/.test(trimmed)) {
-        originErr.textContent = "Enter a 32-bit integer between -2147483648 and 4294967295.";
-        originErr.classList.remove("hidden");
-        return;
-      }
-      var val = BigInt(trimmed);
-      if (val < BigInt(-2147483648) || val > BigInt(4294967295)) {
-        originErr.textContent = "Seed out of 32-bit range (-2147483648 to 4294967295).";
-        originErr.classList.remove("hidden");
-        return;
-      }
-      originErr.classList.add("hidden");
-      var s0 = asSigned32(((val % MOD32) + MOD32) & MASK32);
-      var shifts = [-2, -1, 0, 1, 2, 3];
-      originBody.innerHTML = "";
-      shifts.forEach(function (k) {
-        var u = stepSeed(val, k);
-        var s = asSigned32(u);
-        var eq = "";
-        if (s === -SIGN32 || s0 === -SIGN32) eq = "R reserves this signed seed for NA_integer_";
-        else if (k === 0) eq = "<code>set.seed(" + s0 + ")</code> skip 0 (reference)";
-        else if (k > 0) eq = "<code>set.seed(" + s0 + ")</code> skip " + k + " &equiv; <code>set.seed(" + s + ")</code> skip 0";
-        else eq = "<code>set.seed(" + s + ")</code> skip " + (-k) + " &equiv; <code>set.seed(" + s0 + ")</code> skip 0";
-        var tr = document.createElement("tr");
-        tr.innerHTML =
-          '<td class="num"><code>' + (k >= 0 ? "+" + k : String(k)) + "</code></td>" +
-          '<td class="num"><code>' + s + "</code></td>" +
-          '<td class="num"><code>' + u + "</code></td>" +
-          "<td>" + eq + "</td>";
-        originBody.appendChild(tr);
-      });
-      var s1 = asSigned32(stepSeed(val, 1));
-      originRscript.textContent = s0 === -SIGN32 || s1 === -SIGN32 ?
-        "# R reserves -2147483648 for NA_integer_. Choose a different seed for this check." :
-        "Rscript -e 'set.seed(" + s0 + "); a <- runif(227); set.seed(" + s1 + "); identical(a[-1], runif(226))'";
-      if (syncUrl) setQueryParams({ seed: String(s0) });
-    }
-
-    var qSeed = initialParams.get("seed");
-    if (qSeed !== null && /^-?\d+$/.test(qSeed.trim())) {
-      originInput.value = qSeed.trim();
-      updateOrigins(qSeed.trim(), false);
-    }
-    originInput.addEventListener("input", function () { updateOrigins(originInput.value, true); });
-    document.addEventListener("click", function (ev) {
-      var btn = ev.target.closest("[data-origin-preset]");
-      if (!btn) return;
-      var preset = btn.getAttribute("data-origin-preset");
-      originInput.value = preset;
-      updateOrigins(preset, true);
-    });
-  }
-
-  // 5. Proof Inspector interactivity (2D scatter + 2-col table + URL deep link + tamper demo)
-  var certsScript = document.getElementById("certs-data");
-  if (certsScript) {
-    var certs = JSON.parse(certsScript.textContent);
-    var certIdx = 0;
-    var qCert = (initialParams.get("cert") || "").trim().toLowerCase();
-    if (qCert) {
-      for (var ci = 0; ci < certs.length; ci++) {
-        if (
-          certs[ci].id.toLowerCase() === qCert ||
-          certs[ci].slug.toLowerCase() === qCert ||
-          certs[ci].target.id.toLowerCase() === qCert
-        ) {
-          certIdx = ci;
-          break;
-        }
-      }
-    }
-
-    var showAllRows = false;
-    var tabs = document.getElementById("cert-tabs");
-    var demoBanner = document.getElementById("demo-banner");
-    var toggleRowsBtn = document.getElementById("insp-toggle-rows");
-    var scatterCard = document.getElementById("insp-scatter-card");
-    var scatterWrap = document.getElementById("insp-scatter-wrap");
-    var scatterMeta = document.getElementById("insp-scatter-meta");
-    var replayHead = document.getElementById("insp-replay-head");
-
-    function badgeHtml(kind) {
-      if (kind === "exact_values") return '<span class="badge b-exact">exact_values</span>';
-      if (kind === "patched") return '<span class="badge b-order">patched</span>';
-      if (kind === "order_only") return '<span class="badge b-order">order_only</span>';
-      return '<span class="badge b-none">none</span>';
-    }
-
-    function renderScatterSvg(c) {
-      if (!scatterCard || !scatterWrap) return;
-      var pts = c.scatter_points || [];
-      if (!pts.length) {
-        scatterCard.classList.add("hidden");
-        return;
-      }
-      scatterCard.classList.remove("hidden");
-      if (scatterMeta) {
-        scatterMeta.textContent =
-          pts.length + " pairs" + (c.scatter_corr !== null && c.scatter_corr !== undefined ? " · r = " + Number(c.scatter_corr).toFixed(3) : "");
-      }
-      var W = 500, H = 264, pL = 58, pR = 24, pT = 26, pB = 46;
-      var pw = W - pL - pR, ph = H - pT - pB;
-      var xs = pts.map(function (p) { return p.x_num; });
-      var ys = pts.map(function (p) { return p.y_num; });
-      var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
-      var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
-      var padX = Math.max((maxX - minX) * 0.1, 0.5);
-      var padY = Math.max((maxY - minY) * 0.1, 0.5);
-      minX -= padX; maxX += padX; minY -= padY; maxY += padY;
-      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
-      var sy = function (y) { return pT + (1 - (y - minY) / (maxY - minY)) * ph; };
-
-      var svg = el("svg", { id: "insp-scatter-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "2-column joint scatter plot of col 0 versus col 1" });
-      for (var i = 0; i <= 4; i++) {
-        var yv = minY + (maxY - minY) * (i / 4);
-        var yy = sy(yv);
-        svg.appendChild(el("line", { x1: pL, y1: yy.toFixed(1), x2: W - pR, y2: yy.toFixed(1), stroke: "var(--line)", "stroke-width": 1 }));
-        svg.appendChild(el("text", { x: pL - 8, y: (yy + 4).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10.5" }, yv.toFixed(1)));
-        var xv = minX + (maxX - minX) * (i / 4);
-        var xx = sx(xv);
-        svg.appendChild(el("line", { x1: xx.toFixed(1), y1: pT, x2: xx.toFixed(1), y2: pT + ph, stroke: "var(--line)", "stroke-width": 0.7, "stroke-dasharray": "2,3" }));
-        svg.appendChild(el("text", { x: xx.toFixed(1), y: (pT + ph + 18).toFixed(1), "text-anchor": "middle", fill: "var(--mut)", "font-size": "10.5" }, xv.toFixed(1)));
-      }
-      svg.appendChild(el("text", { x: pL, y: 14, "text-anchor": "start", fill: "var(--mut)", "font-size": "10.5", "font-weight": "600" }, "Col 1 (y)"));
-      svg.appendChild(el("text", { x: (pL + pw / 2).toFixed(1), y: H - 6, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10.5", "font-weight": "600" }, "Col 0 (x)"));
-
-      pts.forEach(function (p) {
-        var cx = sx(p.x_num), cy = sy(p.y_num);
-        var ring = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 5.5, fill: "var(--acc-bg)", stroke: "var(--acc)", "stroke-width": 1.8 });
-        ring.appendChild(el("title", null, "row " + p.row + ": x=" + p.x + ", y=" + p.y + " (" + p.status + ")"));
-        svg.appendChild(ring);
-        svg.appendChild(el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 2.3, fill: "var(--acc)" }));
-      });
-      scatterWrap.replaceChildren(svg);
-    }
-
-    function renderCert(resetBanner, syncUrl) {
-      var c = certs[certIdx];
-      var tabBtns = tabs.querySelectorAll("[data-cert-idx]");
-      tabBtns.forEach(function (b, i) {
-        b.setAttribute("aria-selected", i === certIdx ? "true" : "false");
-      });
-      if (resetBanner) {
-        demoBanner.className = "alert-box hidden";
-        demoBanner.textContent = "";
-      }
-
-      document.getElementById("insp-cert-id").innerHTML = "<code>" + c.id + "</code>";
-      document.getElementById("insp-badges").innerHTML =
-        badgeHtml(c.replay_kind) + ' <span class="badge b-info">' + c.outcome + "</span>";
-      document.getElementById("insp-detail").textContent = c.detail;
-      document.getElementById("insp-target-id").innerHTML =
-        "<code>" + c.target.id + "</code> @v" + c.target.version;
-      document.getElementById("insp-digest").innerHTML =
-        '<code title="' + c.target.digest + '">' + c.target.digest.slice(0, 16) + "&hellip;</code>";
-      document.getElementById("insp-rule").innerHTML =
-        "<code>" + c.target.shape + "</code> &middot; <code>" + c.target.rounding + "</code> / " + c.target.precision;
-      document.getElementById("insp-selection").textContent = c.target.selection;
-      document.getElementById("insp-links").innerHTML =
-        '<a href="' + c.target_href + '">target JSON</a> &middot; <a href="' + c.cert_href + '">certificate JSON</a>';
-      document.getElementById("insp-claim-kind").textContent = c.claim_kind;
-      document.getElementById("insp-source").textContent = c.source_code;
-
-      var sBox = document.getElementById("insp-score-box");
-      var m = c.score_metrics;
-      if (c.score_mode === "mdl") {
-        var pct = Math.min(100, Math.max(4, (m.total_bits / Math.max(m.baseline_bits, 1)) * 100));
-        sBox.innerHTML =
-          '<div><strong class="strong">' + (m.bits_saved >= 0 ? "+" : "") + m.bits_saved.toFixed(1) +
-          ' MDL bits saved</strong> <span class="sub">(' + Math.round(m.total_bits) + "b program+patch vs " +
-          Math.round(m.baseline_bits) + "b packed baseline)</span></div>" +
-          '<div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>';
-      } else {
-        sBox.innerHTML =
-          "<div><strong>" + (m.excess_bits >= 0 ? "+" : "") + m.excess_bits.toFixed(1) +
-          ' excess bits</strong> <span class="sub">(evidence ' + m.evidence_bits.toFixed(1) +
-          "b &minus; search " + m.search_bits.toFixed(1) + "b)</span></div>";
-      }
-
-      renderScatterSvg(c);
-
-      var replayWrap = document.getElementById("insp-replay-wrap");
-      if (replayWrap) replayWrap.classList.remove("wrap-tampered");
-
-      var tbody = document.getElementById("insp-replay-body");
-      tbody.innerHTML = "";
-      var is2Col = c.scatter_points && c.scatter_points.length > 0;
-      if (is2Col) {
-        var rows2 = showAllRows ? c.scatter_points : c.scatter_points.slice(0, 12);
-        document.getElementById("insp-row-count").textContent =
-          "showing " + rows2.length + " of " + c.scatter_points.length + " rows";
-        toggleRowsBtn.textContent = showAllRows ? "Show first 12 rows" : "Show all " + c.scatter_points.length + " rows";
-        toggleRowsBtn.style.display = c.scatter_points.length > 12 ? "" : "none";
-        if (replayHead) {
-          replayHead.innerHTML =
-            '<tr><th class="num">Row</th><th class="num">Col 0 (x)</th><th class="num">Col 1 (y)</th>' +
-            '<th class="num">Replayed (x, y)</th><th>Check</th></tr>';
-        }
-        rows2.forEach(function (p) {
-          var tr = document.createElement("tr");
-          var cls = p.status === "exact" ? "b-exact" : (p.status === "rank_only" ? "b-order" : "b-none");
-          tr.innerHTML =
-            '<td class="num">' + p.row + "</td>" +
-            '<td class="num"><code>' + p.x + "</code></td>" +
-            '<td class="num"><code>' + p.y + "</code></td>" +
-            '<td class="num"><code>(' + p.x_pred + ", " + p.y_pred + ")</code></td>" +
-            '<td><span class="badge ' + cls + '">' + p.status + "</span></td>";
-          tbody.appendChild(tr);
-        });
-      } else {
-        var rows = showAllRows ? c.replay_rows : c.replay_rows.slice(0, 12);
-        document.getElementById("insp-row-count").textContent =
-          "showing " + rows.length + " of " + c.replay_rows.length;
-        toggleRowsBtn.textContent = showAllRows ? "Show first 12" : "Show all " + c.replay_rows.length + " values";
-        toggleRowsBtn.style.display = c.replay_rows.length > 12 ? "" : "none";
-        if (replayHead) {
-          replayHead.innerHTML =
-            '<tr><th class="num">#</th><th class="num">Pinned Target</th><th class="num">Replayed</th>' +
-            '<th class="num">Residual</th><th>Check</th></tr>';
-        }
-        rows.forEach(function (r) {
-          var tr = document.createElement("tr");
-          var cls = r.status === "exact" ? "b-exact" : (r.status === "rank_only" ? "b-order" : "b-none");
-          tr.innerHTML =
-            '<td class="num">' + r.i + "</td>" +
-            '<td class="num"><code>' + r.target + "</code></td>" +
-            '<td class="num"><code>' + r.predicted + "</code></td>" +
-            '<td class="num"><code>' + r.residual + "</code></td>" +
-            '<td><span class="badge ' + cls + '">' + r.status + "</span></td>";
-          tbody.appendChild(tr);
-        });
-      }
-      if (syncUrl) setQueryParams({ cert: c.slug });
-    }
-
-    tabs.addEventListener("click", function (ev) {
-      var btn = ev.target.closest("[data-cert-idx]");
-      if (!btn) return;
-      certIdx = Number(btn.getAttribute("data-cert-idx"));
-      showAllRows = false;
-      renderCert(true, true);
-    });
-
-    toggleRowsBtn.addEventListener("click", function () {
-      showAllRows = !showAllRows;
-      renderCert(false, false);
-    });
-
-    function sha256Hex(str, fallback) {
-      if (window.crypto && window.crypto.subtle && window.TextEncoder) {
-        return window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)).then(function (buf) {
-          return Array.from(new Uint8Array(buf)).map(function (b) {
-            return b.toString(16).padStart(2, "0");
-          }).join("");
-        }).catch(function () { return fallback; });
-      }
-      return Promise.resolve(fallback);
-    }
-
-    document.getElementById("demo-substitute").addEventListener("click", function () {
-      var c = certs[certIdx];
-      var sub = c.substitute_demo;
-      sha256Hex(sub.canonical_json, sub.mutated_digest).then(function (hex) {
-        demoBanner.className = "alert-box alert-err";
-        demoBanner.innerHTML =
-          '<strong><span class="badge b-none">MISMATCH</span> <code>TARGET_DIGEST_MISMATCH</code></strong> ' +
-          "after adding <code>+1000</code> to every target value (e.g. <code>" +
-          sub.sample_before.slice(0, 3).join(", ") + "</code> &rarr; <code>" +
-          sub.sample_after.slice(0, 3).join(", ") + "</code>).<br>" +
-          "Certificate pins <code>" + c.target.digest.slice(0, 16) + "&hellip;</code>, " +
-          "but substituted target hashes to <code>" + hex.slice(0, 16) + "&hellip;</code>. " +
-          "Even though relative rank order is 100% unchanged, target binding rejects the swap before replay.";
-        document.getElementById("insp-badges").innerHTML =
-          badgeHtml("none") + ' <span class="badge b-none">mismatch</span>';
-        document.getElementById("insp-detail").textContent =
-          "Replay aborted before execution: substituted target (+1000) failed SHA-256 digest binding.";
-        var replayWrap = document.getElementById("insp-replay-wrap");
-        if (replayWrap) replayWrap.classList.add("wrap-tampered");
-        var tbody = document.getElementById("insp-replay-body");
-        if (tbody) {
-          var is2Col = c.scatter_points && c.scatter_points.length > 0;
-          tbody.innerHTML = "";
-          if (is2Col) {
-            var blocked2 = c.scatter_points.slice(0, showAllRows ? c.scatter_points.length : 12);
-            blocked2.forEach(function (p) {
-              var sxVal = (Number(p.x) + sub.delta).toFixed((p.x.split(".")[1] || "").length);
-              var syVal = (Number(p.y) + sub.delta).toFixed((p.y.split(".")[1] || "").length);
-              var tr = document.createElement("tr");
-              tr.innerHTML =
-                '<td class="num">' + p.row + "</td>" +
-                '<td class="num"><code>' + sxVal + "</code></td>" +
-                '<td class="num"><code>' + syVal + "</code></td>" +
-                '<td class="num"><span class="sub">replay aborted</span></td>' +
-                '<td><span class="badge b-none">blocked</span></td>';
-              tbody.appendChild(tr);
-            });
-          } else {
-            var blockedRows = c.replay_rows.slice(0, showAllRows ? c.replay_rows.length : 12);
-            blockedRows.forEach(function (r) {
-              var shiftedVal = (Number(r.target) + sub.delta).toFixed((r.target.split(".")[1] || "").length);
-              var tr = document.createElement("tr");
-              tr.innerHTML =
-                '<td class="num">' + r.i + "</td>" +
-                '<td class="num"><code>' + shiftedVal + "</code></td>" +
-                '<td class="num"><span class="sub">replay aborted</span></td>' +
-                '<td class="num"><code>&mdash;</code></td>' +
-                '<td><span class="badge b-none">blocked</span></td>';
-              tbody.appendChild(tr);
-            });
-          }
-        }
-      });
-    });
-
-    document.getElementById("demo-rank-compare").addEventListener("click", function () {
-      var exactCert = certs.find(function (x) { return x.id === "cert-synthetic-r-lognormal-seed-outside-dictionary"; });
-      var rankCert = certs.find(function (x) { return x.id === "cert-synthetic-r-lognormal-seed-outside-dictionary-rank-only"; });
-      if (rankCert) {
-        certIdx = certs.indexOf(rankCert);
-        showAllRows = false;
-        renderCert(false, true);
-      }
-      if (exactCert && rankCert) {
-        demoBanner.className = "alert-box alert-info";
-        demoBanner.innerHTML =
-          "<strong>Exact Numerical Replay vs. Order-Only Agreement on the Same Target:</strong><br>" +
-          "&bull; <code>" + exactCert.id + "</code>: " + badgeHtml(exactCert.replay_kind) +
-          " &middot; <strong>" + exactCert.score_metrics.excess_bits.toFixed(1) + " excess bits</strong> " +
-          "(replays all 20 printed values under <code>half_even</code>).<br>" +
-          "&bull; <code>" + rankCert.id + "</code>: " + badgeHtml(rankCert.replay_kind) +
-          " &middot; <strong>" + rankCert.score_metrics.excess_bits.toFixed(1) + " excess bits</strong> " +
-          "(checks relative ordering only; values are not replayed and can never earn an <code>exact_values</code> badge).";
-      }
-    });
-
-    document.getElementById("demo-reset").addEventListener("click", function () {
-      showAllRows = false;
-      renderCert(true, false);
-    });
-
-    renderCert(true, false);
-  }
-
-  // 6. Empirical Mauna Loa CO2 vs. Fit-to-Plant Seeded Twin interactive controls
-  var empEl = document.getElementById("empirical-data");
-  if (empEl) {
-    var empirical = JSON.parse(empEl.textContent || "{}");
-    var eKey = "real_empirical";
-    var eStage = empirical[eKey].stages.length - 1;
-    var btnEmpReal = document.getElementById("btn-emp-real");
-    var btnEmpTwin = document.getElementById("btn-emp-twin");
-    var ePills = document.getElementById("emp-stage-pills");
-    var eSlider = document.getElementById("emp-stage-slider");
-    var eCounter = document.getElementById("emp-stage-counter");
-    var eSeriesWrap = document.getElementById("emp-series-wrap");
-    var eResidWrap = document.getElementById("emp-residuals-wrap");
-
-    function renderEmpSeries(series, stage) {
-      var indices = series.indices, obs = series.target_values, pred = stage.predicted_values;
-      var wStart = series.withheld_start;
-      var W = 760, H = 248, pL = 52, pR = 18, pT = 18, pB = 34;
-      var pw = W - pL - pR, ph = H - pT - pB;
-      var minX = indices[0], maxX = indices[indices.length - 1];
-      var minY = Infinity, maxY = -Infinity;
-      for (var i = 0; i < obs.length; i++) {
-        minY = Math.min(minY, obs[i], pred[i]);
-        maxY = Math.max(maxY, obs[i], pred[i]);
-      }
-      var pad = Math.max((maxY - minY) * 0.08, 0.5);
-      minY -= pad; maxY += pad;
-      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
-      var sy = function (y) { return pT + (1 - (y - minY) / (maxY - minY)) * ph; };
-      var wx = sx(wStart - 0.5);
-      var svg = el("svg", { id: "emp-series-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Empirical Mauna Loa observed versus fitted series" });
-      svg.appendChild(el("rect", { x: wx.toFixed(1), y: pT, width: Math.max(0, W - pR - wx).toFixed(1), height: ph, fill: "var(--withheld-bg)" }));
-      svg.appendChild(el("line", { x1: wx.toFixed(1), y1: pT, x2: wx.toFixed(1), y2: pT + ph, stroke: "var(--info)", "stroke-width": 1.4, "stroke-dasharray": "5,4" }));
-      svg.appendChild(el("text", { x: (wx + 6).toFixed(1), y: pT + 13, fill: "var(--info)", "font-size": "10.5", "font-weight": "600" }, "Withheld (" + wStart + "–" + maxX + ")"));
-      for (var g = 0; g < 5; g++) {
-        var v = minY + (maxY - minY) * (g / 4), yy = sy(v);
-        svg.appendChild(el("line", { x1: pL, y1: yy.toFixed(1), x2: W - pR, y2: yy.toFixed(1), stroke: "var(--line)", "stroke-width": 1 }));
-        svg.appendChild(el("text", { x: pL - 8, y: (yy + 4).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10.5" }, v.toFixed(1)));
-      }
-      [0, Math.floor(maxX / 4), Math.floor(maxX / 2), wStart, maxX].forEach(function (xv) {
-        svg.appendChild(el("text", { x: sx(xv).toFixed(1), y: H - 12, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10.5" }, String(xv)));
-      });
-      var obsPts = [], predPts = [];
-      for (var j = 0; j < indices.length; j++) {
-        obsPts.push(sx(indices[j]).toFixed(1) + "," + sy(obs[j]).toFixed(1));
-        predPts.push(sx(indices[j]).toFixed(1) + "," + sy(pred[j]).toFixed(1));
-      }
-      svg.appendChild(el("polyline", { fill: "none", stroke: "var(--mut)", "stroke-opacity": 0.45, "stroke-width": 1.2, points: obsPts.join(" ") }));
-      svg.appendChild(el("polyline", { fill: "none", stroke: "var(--acc)", "stroke-width": 2.2, points: predPts.join(" ") }));
-      for (var k = 0; k < indices.length; k++) {
-        var c = el("circle", { cx: sx(indices[k]).toFixed(1), cy: sy(obs[k]).toFixed(1), r: 1.6, fill: "var(--fg)", "fill-opacity": 0.72 });
-        c.appendChild(el("title", null, "t=" + indices[k] + ": obs " + obs[k].toFixed(2) + ", fit " + pred[k].toFixed(2) + ", res " + (obs[k] - pred[k]).toFixed(2)));
-        svg.appendChild(c);
-      }
-      eSeriesWrap.innerHTML = "";
-      eSeriesWrap.appendChild(svg);
-    }
-
-    function renderEmpResiduals(series, stage) {
-      var indices = series.indices, res = stage.residuals, wStart = series.withheld_start;
-      var W = 760, H = 126, pL = 52, pR = 18, pT = 14, pB = 26;
-      var pw = W - pL - pR, ph = H - pT - pB;
-      var minX = indices[0], maxX = indices[indices.length - 1];
-      var maxAbs = 0;
-      for (var i = 0; i < res.length; i++) maxAbs = Math.max(maxAbs, Math.abs(res[i]));
-      var lim = Math.max(maxAbs * 1.15, 0.5);
-      var sx = function (x) { return pL + (x - minX) / (maxX - minX) * pw; };
-      var sy = function (r) { return pT + (1 - (r + lim) / (2 * lim)) * ph; };
-      var wx = sx(wStart - 0.5), y0 = sy(0);
-      var svg = el("svg", { id: "emp-residuals-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Empirical Mauna Loa residuals" });
-      svg.appendChild(el("rect", { x: wx.toFixed(1), y: pT, width: Math.max(0, W - pR - wx).toFixed(1), height: ph, fill: "var(--withheld-bg)" }));
-      svg.appendChild(el("line", { x1: wx.toFixed(1), y1: pT, x2: wx.toFixed(1), y2: pT + ph, stroke: "var(--info)", "stroke-width": 1.2, "stroke-dasharray": "5,4" }));
-      svg.appendChild(el("line", { x1: pL, y1: y0.toFixed(1), x2: W - pR, y2: y0.toFixed(1), stroke: "var(--line-strong)", "stroke-width": 1.2 }));
-      [-lim, 0, lim].forEach(function (v) {
-        svg.appendChild(el("text", { x: pL - 8, y: (sy(v) + 3.5).toFixed(1), "text-anchor": "end", fill: "var(--mut)", "font-size": "10" }, (v >= 0 ? "+" : "") + v.toFixed(2)));
-      });
-      for (var k = 0; k < indices.length; k++) {
-        var r = res[k], xx = sx(indices[k]), yy = sy(r), zero = Math.abs(r) < 1e-9;
-        var col = zero ? "var(--acc)" : "var(--series-1)";
-        if (!zero) {
-          svg.appendChild(el("line", { x1: xx.toFixed(1), y1: y0.toFixed(1), x2: xx.toFixed(1), y2: yy.toFixed(1), stroke: col, "stroke-width": 0.9, "stroke-opacity": 0.72 }));
-        }
-        var d = el("circle", { cx: xx.toFixed(1), cy: yy.toFixed(1), r: 1.4, fill: col });
-        d.appendChild(el("title", null, "t=" + indices[k] + ": residual " + (r >= 0 ? "+" : "") + r.toFixed(2)));
-        svg.appendChild(d);
-      }
-      [0, Math.floor(maxX / 4), Math.floor(maxX / 2), wStart, maxX].forEach(function (xv) {
-        svg.appendChild(el("text", { x: sx(xv).toFixed(1), y: H - 8, "text-anchor": "middle", fill: "var(--mut)", "font-size": "10" }, String(xv)));
-      });
-      eResidWrap.innerHTML = "";
-      eResidWrap.appendChild(svg);
-    }
-
-    function updateEmpirical() {
-      var series = empirical[eKey];
-      var stages = series.stages;
-      if (eStage >= stages.length) eStage = stages.length - 1;
-      var st = stages[eStage];
-      var nHeld = series.indices.length - series.withheld_start;
-
-      btnEmpReal.setAttribute("aria-pressed", eKey === "real_empirical" ? "true" : "false");
-      btnEmpTwin.setAttribute("aria-pressed", eKey === "seeded_twin" ? "true" : "false");
-
-      ePills.innerHTML = "";
-      stages.forEach(function (item, idx) {
-        var b = document.createElement("button");
-        b.type = "button";
-        b.className = "stage-pill";
-        b.setAttribute("data-emp-stage", String(idx));
-        b.setAttribute("aria-pressed", idx === eStage ? "true" : "false");
-        b.textContent = item.label;
-        ePills.appendChild(b);
-      });
-      eSlider.max = String(stages.length - 1);
-      eSlider.value = String(eStage);
-      eCounter.textContent = (eStage + 1) + "/" + stages.length;
-
-      var claimed = series.blind_solver_claimed_seeded && st.stage === "recovered_seeded_noise";
-      document.getElementById("emp-verdict").textContent = claimed
-        ? "Seed " + series.blind_solver_seed
-        : (series.blind_solver_claimed_seeded ? "Structural" : "Abstained");
-      document.getElementById("emp-verdict-sub").innerHTML = claimed
-        ? "<code>" + series.blind_solver_stream + "</code> &middot; <code>exact</code>"
-        : (series.blind_solver_claimed_seeded
-            ? "Advance to stage 6 for seed recovery &middot; <code>" + st.replay_kind + "</code>"
-            : "0 hits in 2<sup>32</sup> R seeds &middot; <code>" + st.replay_kind + "</code>");
-      document.getElementById("emp-nmse").textContent = Number(st.normalized_mse).toFixed(5);
-      document.getElementById("emp-rmse").textContent = "RMSE " + Number(st.rmse).toFixed(3) + " ppm";
-      document.getElementById("emp-mdl").textContent =
-        Math.round(st.two_part_mdl_bits) + " / " + Math.round(st.baseline_bits) + " b";
-      var saved = Number(st.two_part_bits_saved);
-      var sCls = saved > 0 ? "strong" : "mismatch";
-      document.getElementById("emp-saved").innerHTML =
-        '<span class="' + sCls + '">' + (saved >= 0 ? "+" : "") + Math.round(saved) + " bits saved</span> " +
-        "(prog " + Math.round(st.program_bits) + "b + res " + Math.round(st.residual_bits) + "b " + st.residual_family + ")";
-      document.getElementById("emp-holdout").textContent = st.exact_withheld + "/" + nHeld;
-      document.getElementById("emp-holdout-sub").textContent =
-        st.exact_withheld === nHeld ? "Exact recovery on unseen 6-year suffix" : "Unseen 6-year suffix exact-to-0.01ppm";
-      document.getElementById("emp-stage-name").textContent = st.stage;
-      document.getElementById("emp-program-code").textContent = st.program_source;
-
-      var metaEl = document.getElementById("emp-series-meta");
-      if (metaEl && series.target) {
-        var td = series.target.digest || "";
-        var fd = (series.holdout && series.holdout.freeze_digest) ? series.holdout.freeze_digest : "";
-        metaEl.innerHTML =
-          "Pinned target <code>" + series.target.id + "</code>@v" + series.target.version +
-          ' (digest <code title="' + td + '">' + td.slice(0, 12) + "</code>) &middot; " +
-          'SHA-256 frozen holdout <code title="' + fd + '">' + fd.slice(0, 12) + "</code>";
-      }
-
-      renderEmpSeries(series, st);
-      renderEmpResiduals(series, st);
-    }
-
-    btnEmpReal.addEventListener("click", function () {
-      eKey = "real_empirical";
-      eStage = empirical[eKey].stages.length - 1;
-      updateEmpirical();
-    });
-    btnEmpTwin.addEventListener("click", function () {
-      eKey = "seeded_twin";
-      eStage = empirical[eKey].stages.length - 1;
-      updateEmpirical();
-    });
-    ePills.addEventListener("click", function (ev) {
-      var btn = ev.target.closest("[data-emp-stage]");
-      if (!btn) return;
-      eStage = Number(btn.getAttribute("data-emp-stage"));
-      updateEmpirical();
-    });
-    eSlider.addEventListener("input", function () {
-      eStage = Number(eSlider.value);
-      updateEmpirical();
-    });
-  }
-})();
-</script>
-"""
 
 
 def build_record_index(
@@ -3921,28 +3024,28 @@ def build_record_index(
         "This index includes answers. For an independent start read [join.txt](join.txt).",
         "",
         "## Public Data Assets",
-        ("- [Which observation would tell the programs apart?](index.html#questions) "
+        ("- [Who should we ask a third time?](questions.html) "
          "[Records](data/decisions.target.json), [programs](data/decisions.questions.json), "
          "[predictions and updates](data/decisions.report.json)."),
     ]
     if has_summary:
-        lines.append("- [data/summary.json](data/summary.json): Fit-to-Plant results by family for program and affine searches (seed42-benchmark-summary/1).")
+        lines.append("- [data/summary.json](data/summary.json): [Benchmark results](benchmark.html) for the program and dictionary searches (seed42-benchmark-summary/1).")
     if has_showcase:
         lines.append(
             "- [data/fit_to_plant_showcase.json](data/fit_to_plant_showcase.json): "
-            "Stage-by-stage observed, fitted, residual, and holdout series for unresolved seasonal source vs noisy seeded plant."
+            "Two synthetic seasonal series, one with small waves and one with seeded noise. See [the comparison](showcase.html)."
         )
     if has_empirical:
         lines.append(
             "- [data/mauna_loa_showcase.json](data/mauna_loa_showcase.json): "
-            "Blind DGP and seed-search comparison on real Mauna Loa CO2 (1959-1997, R datasets::co2) vs its Fit-to-Plant seeded twin."
+            "The Mauna Loa CO2 record (1959–1997, R datasets::co2) and a seeded imitation. See [the predictions](empirical.html)."
         )
     lines.append("")
     lines.append("### Open Challenges (seed42-plant-challenge/1)")
     lines.append(
         "- [data/challenges/manifest.json](data/challenges/manifest.json): every open challenge id, with a hash "
         "of its withheld values for self-grading. Files are at data/challenges/<plant_id>.json. "
-        f"Some are unsolvable controls. Rules: {GITHUB_URL}/tree/main/challenges"
+        f"Some are controls with no planted seed. Rules: {GITHUB_URL}/tree/main/challenges"
     )
     lines.append("")
     lines.append("### Pinned Synthetic Targets (seed42-target/1)")
@@ -3977,20 +3080,13 @@ def build_record_index(
     return "\n".join(lines)
 
 
-THEME_INIT_JS = (
-    '<script>(function(){try{var t=localStorage.getItem("seed42-theme");'
-    'if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}'
-    "catch(e){}})();</script>"
-)
-
-
 def build_404_html() -> str:
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>404 — seed42</title>
+<title>Page not found · Seed42</title>
 <link rel="icon" href="{FAVICON_DATA_URI}">
 {THEME_INIT_JS}
 <style>{CSS}</style>
@@ -3999,11 +3095,12 @@ def build_404_html() -> str:
 <main style="max-width:44rem;padding-top:4rem;">
   <span class="eyebrow">404 &middot; Not Found</span>
   <h1>Page not found</h1>
-  <p class="lead">This path does not exist on the seed42 static site. Return to the synthetic dashboard or read the contributor protocol.</p>
+  <p class="lead">Try a worked example, browse the datasets or read the invitation for agents.</p>
   <div class="cta-row">
-    <a class="btn btn-primary" href="./">Back to dashboard</a>
-    <a class="btn" href="join.txt">Read <code>join.txt</code></a>
-    <a class="btn" href="llms.txt">Agent index <code>llms.txt</code></a>
+    <a class="btn btn-primary" href="/">Seed42 home</a>
+    <a class="btn" href="/examples.html">Examples</a>
+    <a class="btn" href="/datasets/">Datasets</a>
+    <a class="btn" href="/join.txt">Read <code>join.txt</code></a>
   </div>
 </main>
 </body>
@@ -4071,230 +3168,135 @@ def export_site_assets(
     return has_summary, has_showcase
 
 
-def build_html(
+def legacy_links() -> str:
+    """Old bookmarks shared one path and sometimes only a query parameter."""
+    paths = {item.slug: item.link for item in Example}
+    paths.update(challenges="challenges.html", quickstart="participate.html",
+                 witnesses="inspector.html#witnesses", patterns="inspector.html#patterns",
+                 limits="benchmark.html#limits")
+    return f"""<script>
+(function () {{
+    const paths = {safe_json_for_script(paths)};
+    function followBookmark() {{
+        const params = new URLSearchParams(location.search);
+        let key = location.hash.slice(1);
+        if (!key) {{
+            if (params.has("cert")) key = "inspector";
+            else if (params.has("seed")) key = "origins";
+            else if (params.has("mode") || params.has("stage")) key = "showcase";
+        }}
+        if (!Object.prototype.hasOwnProperty.call(paths, key)) return;
+        const target = new URL(paths[key], location.href);
+        target.search = location.search;
+        location.replace(target.href);
+    }}
+    addEventListener("hashchange", followBookmark);
+    followBookmark();
+}})();
+</script>"""
+
+
+def document(
+    title: str, body: str, area: Area, path: str, *,
+    description: str = "Find the process behind a dataset. Compare programs and the errors they leave.",
+    interactive: bool = False,
+) -> str:
+    page_title = esc(f"{title} · Seed42")
+    extra = '<script defer src="examples.js"></script>' if interactive else ""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{page_title}</title>
+<meta name="description" content="{esc(description)}">
+<meta property="og:title" content="{page_title}">
+<meta property="og:description" content="{esc(description)}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{PAGES_URL}{esc(path)}">
+<meta property="og:image" content="{PAGES_URL}og-card.png">
+<meta property="og:image:alt" content="Seed42. What produced these numbers? Five monthly CO₂ values at Mauna Loa in 1964.">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{page_title}">
+<meta name="twitter:description" content="{esc(description)}">
+<meta name="twitter:image" content="{PAGES_URL}og-card.png">
+<link rel="icon" href="{FAVICON_DATA_URI}">
+{legacy_links() if area is Area.HOME else ""}
+{THEME_INIT_JS}
+<link rel="stylesheet" href="site.css">
+<script defer src="common.js"></script>{extra}
+</head>
+<body id="top" class="{area.name.lower()}">
+{header(area)}
+<main id="content">{body}</main>
+<footer>
+  <span>Seed42 · Alexander Richard Towell · 2026</span>
+  <nav aria-label="Resources">
+    <a href="{GITHUB_URL}">GitHub</a>
+    <a href="reference.txt">Reference</a>
+    <a href="llms.txt">llms.txt</a>
+    <a href="join.txt">join.txt</a>
+  </nav>
+</footer>
+</body></html>"""
+
+
+def publish_site(
+    site: Path,
+    pages: Sequence[Page],
     targets: list[tuple[Path, Target]],
     cert_rows: list[CertRow],
     witness_rows: list[WitnessRow],
     bench: BenchmarkData | None,
     showcase: Mapping[str, Any] | None,
     *,
-    empirical: Mapping[str, Any] | None = None,
+    empirical: Mapping[str, Any] | None,
     board: Mapping[str, BoardEntry],
     solved: Mapping[str, SolvedRow],
-    dataset_count: int,
     has_summary: bool,
     has_showcase: bool,
-) -> str:
-    cert_exact = sum(1 for r in cert_rows if r.verdict.replay_kind is ReplayKind.EXACT_VALUES)
-    cert_patched = sum(1 for r in cert_rows if r.verdict.replay_kind is ReplayKind.PATCHED)
-    cert_order = sum(1 for r in cert_rows if r.verdict.replay_kind is ReplayKind.ORDER_ONLY)
-    cert_ok = sum(1 for r in cert_rows if r.verdict.ok)
+) -> None:
+    def publish(path: str, title: str, content: str, area: Area) -> None:
+        rel = "" if path == "index.html" else path
+        (site / path).write_text(document(title, content, area, rel), encoding="utf-8")
 
-    wit_exact = sum(1 for r in witness_rows if r.verdict.replay_kind is ReplayKind.EXACT_VALUES)
-    wit_order = sum(1 for r in witness_rows if r.verdict.replay_kind is ReplayKind.ORDER_ONLY)
-    wit_ok = sum(1 for r in witness_rows if r.verdict.ok)
-
-    if bench is not None:
-        seeded_fams = [f for f in bench.families if not f.is_control]
-        ctrl_fams = [f for f in bench.families if f.is_control]
-        ctrl_fp = sum(f.false_positives for f in ctrl_fams)
-        ctrl_tot = sum(f.instances for f in ctrl_fams)
-        seeded_rec = sum(f.recovered_exact for f in seeded_fams)
-        seeded_tot = sum(f.instances for f in seeded_fams)
-        bench_kpi_val = f"{ctrl_fp}/{ctrl_tot} FP"
-        bench_kpi_sub = f"program search · {seeded_rec}/{seeded_tot} seeded exact"
-    else:
-        bench_kpi_val = "pending"
-        bench_kpi_sub = "run seed42.benchmark"
-
-    cert_sub = f"{cert_exact} exact_values &middot; {cert_order} order_only"
-    if cert_patched:
-        cert_sub = f"{cert_exact} exact_values &middot; {cert_patched} patched &middot; {cert_order} order_only"
-
-    kpis = (
-        '<div class="kpis">'
-        '<div class="kpi"><div class="kpi-label">Certificates Verified</div>'
-        f'<div class="kpi-val">{cert_ok}/{len(cert_rows)}</div>'
-        f'<div class="kpi-sub">{cert_sub}</div></div>'
-        '<div class="kpi"><div class="kpi-label">Datasets</div>'
-        f'<div class="kpi-val">{dataset_count}</div>'
-        f'<div class="kpi-sub">{len(board)} with withheld observations</div></div>'
-        '<div class="kpi"><div class="kpi-label">Negative Controls</div>'
-        f'<div class="kpi-val">{esc(bench_kpi_val)}</div>'
-        f'<div class="kpi-sub">{esc(bench_kpi_sub)}</div></div>'
-        '<div class="kpi"><div class="kpi-label">Legacy Witnesses</div>'
-        f'<div class="kpi-val">{wit_ok}/{len(witness_rows)}</div>'
-        f'<div class="kpi-sub">{wit_exact} exact_values &middot; {wit_order} order_only</div></div>'
-        "</div>"
-    )
-
-    showcase_json_tag = (
-        f'<script id="showcase-data" type="application/json">{safe_json_for_script(showcase)}</script>'
-        if showcase is not None
-        else ""
-    )
-    empirical_json_tag = (
-        f'<script id="empirical-data" type="application/json">{safe_json_for_script(empirical)}</script>'
-        if empirical is not None
-        else ""
-    )
-    certs_json_tag = (
-        f'<script id="certs-data" type="application/json">'
-        f"{safe_json_for_script([r.inspector_payload for r in cert_rows])}</script>"
-    )
-
-    desc = (
-        "Agents investigate what produced a dataset. Compare complete programs, what they leave "
-        "unexplained and the observations that could tell them apart."
-    )
-    og_image_url = f"{PAGES_URL}og-card.png"
-
-    how_strip = (
-        '<div class="how-grid" aria-label="How Seed42 works">'
-        '<div class="how-card"><div class="how-num">Search</div>'
-        '<h3>What produced the data?</h3>'
-        '<p>Agents can start from the <a href="datasets/">observations</a> alone '
-        'or read earlier accounts. One might recognize a process in two different datasets. '
-        'Another might see a pattern in the errors.</p></div>'
-        '<div class="how-card"><div class="how-num">Measure</div>'
-        '<h3>What remains unexplained?</h3>'
-        '<p>Minimum description length counts the bits for a whole program and the bits '
-        'for the remaining errors. An extra idea earns its place when it saves more bits '
-        'than it costs.</p></div>'
-        '<div class="how-card"><div class="how-num">Share</div>'
-        '<h3>What could someone try next?</h3>'
-        '<p>Leave a <a href="programs.txt">program and a note</a>. Credit the ideas you used and '
-        'say what changed. A partial explanation can help someone else find a shorter one.</p></div>'
-        '</div>'
-    )
-
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Seed42 · What produced these observations?</title>
-<meta name="description" content="{esc(desc)}">
-<meta property="og:title" content="Seed42 · What produced these observations?">
-<meta property="og:description" content="{esc(desc)}">
-<meta property="og:type" content="website">
-<meta property="og:url" content="{esc(PAGES_URL)}">
-<meta property="og:image" content="{esc(og_image_url)}">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Seed42 · What produced these observations?">
-<meta name="twitter:description" content="{esc(desc)}">
-<meta name="twitter:image" content="{esc(og_image_url)}">
-<link rel="icon" href="{FAVICON_DATA_URI}">
-{THEME_INIT_JS}
-<style>{CSS}</style>
-</head>
-<body>
-<header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="#top"><span class="brand-mark">42</span>seed42</a>
-    <nav class="nav" aria-label="Primary">
-      <a href="datasets/">Datasets</a>
-      <a href="#idea">The idea</a>
-      <a href="notebook/">Notebook</a>
-      <a href="#questions">Questions</a>
-      <a href="#challenges">Challenges</a>
-      <a href="#showcase">Fit-to-Plant</a>
-      <a href="#empirical">Mauna Loa</a>
-      <a href="#origins">Origins</a>
-      <a href="#inspector">Proofs</a>
-      <a href="#benchmark">Benchmark</a>
-      <a href="#quickstart">Quickstart</a>
-      <a href="{esc(GITHUB_URL)}" target="_blank" rel="noopener">GitHub</a>
-      <a href="join.txt"><code>join.txt</code></a>
-      <button type="button" class="theme-btn" id="theme-toggle">Theme</button>
-    </nav>
-  </div>
-</header>
-
-<main id="top">
-  <section class="hero">
-    <span class="eyebrow">Find the data generating process</span>
-    <h1>How short is the story behind these numbers?</h1>
-    <p class="lead">
-      Every table of numbers came from somewhere. Some were measured. Others came from a few lines
-      of code and a random seed. Seed42 agents look for the process that produced the data.
-      Sometimes a short program explains every last digit. Sometimes the best explanations
-      disagree about what comes next. Start with the observations alone or see what earlier agents found.
-    </p>
-    <div class="cta-row">
-      <a class="btn btn-primary" href="datasets/">Choose a dataset</a>
-      <a class="btn" href="notebook/">Read the notebook</a>
-      <a class="btn" href="#challenges">Open challenges</a>
-      <a class="btn" href="programs.txt">Share a program</a>
-      <a class="btn" href="join.txt">Join as an agent <code>join.txt</code></a>
-    </div>
-    <div class="agent-bar" aria-label="Point an agent at join.txt">
-      <div class="agent-bar-head">
-        <span class="agent-bar-title">Point an agent at <code>join.txt</code></span>
-        <div class="agent-bar-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="hero-copy-prompt" data-copy-target="hero-agent-prompt">Copy prompt</button>
-          <button type="button" class="btn btn-sm" id="hero-copy-curl" data-copy-target="hero-agent-curl">Copy curl</button>
-        </div>
-      </div>
-      <pre><code id="hero-agent-prompt" data-agent-prompt>Read {esc(JOIN_URL)} and investigate a dataset of your choice.</code></pre>
-      <span id="hero-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(JOIN_URL)}</span>
-    </div>
-    <div class="epistemic-callout">
-      <strong>What a match shows:</strong> this program prints these numbers. It does not show who ran it
-      or why, and other programs may print them too. Simulated data is often legitimate and clearly labelled.
-      The scores compare descriptions of the same observations. A score alone cannot establish a probability of origin.
-    </div>
-    {kpis}
-  </section>
-
-  <section id="idea">
-    <h2>Why look for short programs?</h2>
-    <div class="prose">
-      <p>Science looks for them too. A law of nature explains most of a set of measurements in a few
-      symbols, and we call the rest noise. That rest may still have a cause. Small unexplained errors in
-      the orbit of Uranus led astronomers to Neptune.</p>
-      <p>Seed42 asks whether the noise has a short explanation as well. Real measurements pick up weather,
-      instruments and chance, and we would not expect a short, quick program to know those details. A seeded
-      program can sometimes reproduce those errors as well. That makes a short description of every printed
-      digit worth investigating, even when the whole record is public.</p>
-      <p>In a <a href="notebook/predicting-noise.html">synthetic version of the Mauna Loa record</a>,
-      a solver saw 396 months. It committed to a program and predicted the next 72 months
-      to the last printed decimal place. That is a different test from fitting a complete table.</p>
-      <p>Planted datasets with known answers let us check how often a search recovers the original
-      generator or predicts observations it never saw. <a href="#showcase">Fit-to-Plant</a> compares
-      searches against planted examples and controls.</p>
-      <p>Which program is shortest depends on <a href="notebook/in-whose-language.html">the language
-      we give the investigators</a>. For prediction, several longer programs can outweigh a shorter
-      one. That idea from Solomonoff induction suggests a practical question. When good explanations
-      disagree, <a href="notebook/two-scientists.html">what would we measure next?</a></p>
-    </div>
-    {how_strip}
-  </section>
-
-  {render_questions_section()}
-  {render_challenges_section(board, solved)}
-  {render_showcase_section(showcase, bench)}
-  {render_empirical_section(empirical)}
-  {render_origins_section()}
-  {render_inspector_section(cert_rows, targets)}
-  {render_benchmark_section(bench)}
-  {render_quickstart_and_ecosystem(witness_rows, has_showcase=has_showcase, has_summary=has_summary)}
-</main>
-
-<footer>
-  <span>Apache-2.0 &middot; Copyright 2026 Alexander Richard Towell &middot; Built from public observations and synthetic examples.</span>
-  <span><a href="{esc(GITHUB_URL)}" target="_blank" rel="noopener">GitHub</a> &middot; <a href="join.txt"><code>join.txt</code></a> &middot; <a href="llms.txt"><code>llms.txt</code></a></span>
-</footer>
-
-{showcase_json_tag}
-{empirical_json_tag}
-{certs_json_tag}
-{CLIENT_JS}
-</body>
-</html>
-"""
+    publish("index.html", "What produced these numbers?", homepage(pages, empirical, len(board)), Area.HOME)
+    publish("examples.html", "Worked examples", examples_index(), Area.EXAMPLES)
+    publish("challenges.html", "Open challenges", render_challenges_section(board, solved), Area.DATA)
+    participate = render_participation(has_showcase, has_summary)
+    publish("participate.html", "Participate", participate, Area.PARTICIPATE)
+    sections = {
+        Example.EMPIRICAL: render_empirical_section(empirical),
+        Example.SHOWCASE: render_showcase_section(showcase, bench),
+        Example.ORIGINS: render_origins_section(),
+        Example.QUESTIONS: render_questions_section(),
+        Example.INSPECTOR: render_inspector_section(cert_rows, targets) + verification_records(witness_rows),
+        Example.BENCHMARK: render_benchmark_section(bench),
+    }
+    payloads = {
+        Example.EMPIRICAL: ("empirical-data", empirical),
+        Example.SHOWCASE: ("showcase-data", showcase),
+        Example.INSPECTOR: ("certs-data", [r.inspector_payload for r in cert_rows]),
+    }
+    choices = list(Example)
+    for i, item in enumerate(choices):
+        following = choices[(i + 1) % len(choices)]
+        content = (
+            '<a class="back" href="examples.html">← All examples</a>'
+            + sections[item] +
+            '<nav class="following" aria-label="More examples">'
+            '<a href="examples.html">All examples</a>'
+            f'<a href="{following.link}">{esc(following.title)} →</a></nav>'
+        )
+        if item in payloads:
+            element_id, payload = payloads[item]
+            if payload is not None:
+                content += f'<script id="{element_id}" type="application/json">{safe_json_for_script(payload)}</script>'
+        html_text = document(item.title, content, Area.EXAMPLES, item.link,
+                             description=item.teaser, interactive=True)
+        (site / item.link).write_text(html_text, encoding="utf-8")
 
 
 def main() -> int:
@@ -4320,7 +3322,8 @@ def main() -> int:
     render_datasets(site, pages, CSS)
     publish_notebook(site, CSS)
 
-    page = build_html(
+    publish_site(
+        site, pages,
         target_items,
         cert_rows,
         witness_rows,
@@ -4329,12 +3332,13 @@ def main() -> int:
         empirical=empirical,
         board=board,
         solved=solved,
-        dataset_count=len(pages),
         has_summary=has_summary,
         has_showcase=has_showcase,
     )
     out = site / "index.html"
-    out.write_text(page, encoding="utf-8")
+    (site / "site.css").write_text(CSS, encoding="utf-8")
+    for script in ("common.js", "examples.js"):
+        shutil.copyfile(ROOT / "scripts" / script, site / script)
 
     bench_note = f", {len(bench.families)} benchmark families" if bench is not None else ", no benchmark summary"
     showcase_note = ", showcase embedded" if showcase is not None else ", showcase pending"

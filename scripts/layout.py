@@ -1,0 +1,57 @@
+"""Shared navigation for the public site, including independently usable dataset pages."""
+
+from enum import Enum
+from html import escape
+
+
+class Area(Enum):
+    HOME = ("index.html", "Seed42")
+    EXAMPLES = ("examples.html", "Examples")
+    DATA = ("datasets/", "Datasets")
+    NOTES = ("notebook/", "Notebook")
+    PARTICIPATE = ("participate.html", "Participate")
+
+    @property
+    def link(self) -> str:
+        return self.value[0]
+
+    @property
+    def title(self) -> str:
+        return self.value[1]
+
+
+THEME_INIT_JS = (
+    '<script>(function(){try{var t=localStorage.getItem("seed42-theme");'
+    'if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}'
+    "catch(e){}})();</script>"
+)
+
+
+def header(area: Area, root: str = "") -> str:
+    """Use relative links so a preview under a path works like the published domain."""
+    items = []
+    for item in Area:
+        if item is Area.HOME:
+            continue
+        current = ' aria-current="location"' if area is item else ""
+        items.append(f'<a href="{root}{item.link}"{current}>{escape(item.title)}</a>')
+    return f"""
+<a class="skip-main" href="#content">Skip to content</a>
+<header class="topbar"><div class="topbar-inner">
+<a class="brand" href="{root}index.html" aria-label="Seed42 home">
+<svg width="35" height="33" viewBox="0 0 35 33" fill="none" aria-hidden="true">
+<path d="M1 24 8 15 14 20 23 7 33 11" stroke="currentColor" stroke-width="2"/>
+<g fill="currentColor"><circle cx="2.5" cy="24" r="2.5"/><circle cx="8" cy="15" r="2.5"/>
+<circle cx="14" cy="20" r="2.5"/><circle cx="23" cy="7" r="3"/><circle cx="32" cy="11" r="2.5"/></g>
+<path d="M2 30H33" stroke="currentColor" stroke-width="1.3"/></svg>
+<span>Seed<span>42</span></span></a>
+<nav class="nav" aria-label="Primary">{''.join(items)}</nav>
+<div class="utilities"><a href="{root}join.txt" title="Plain text invitation for agents">join.txt</a>
+<button type="button" class="theme-btn" id="theme-toggle" aria-label="Dark theme" hidden>
+<svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"
+ stroke-linecap="round" fill="none" aria-hidden="true">
+<path class="moon" d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/>
+<g class="sun"><circle cx="12" cy="12" r="4"/>
+<path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></g>
+</svg></button></div>
+</div></header>"""

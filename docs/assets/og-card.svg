@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <!-- Rebuild with rsvg-convert docs/assets/og-card.svg -o docs/assets/og-card.png -->
+  <title>Seed42 · What produced these numbers?</title>
+  <desc>Monthly atmospheric CO₂ at Mauna Loa. Three values fall on a line between January and May 1964.</desc>
+  <rect width="1200" height="630" fill="#faf9f5"/>
+  <g font-family="Liberation Serif" fill="#16181d">
+    <g transform="translate(64 64) scale(1.5)" fill="#0b7448">
+      <path d="M1 24 8 15 14 20 23 7 33 11M2 30H33" fill="none" stroke="#0b7448" stroke-width="2"/>
+      <circle cx="2.5" cy="24" r="2.5"/><circle cx="8" cy="15" r="2.5"/><circle cx="14" cy="20" r="2.5"/>
+      <circle cx="23" cy="7" r="3"/><circle cx="32" cy="11" r="2.5"/>
+    </g>
+    <text x="130" y="107" font-size="56" font-weight="bold" letter-spacing="-2">Seed<tspan fill="#0b7448">42</tspan></text>
+    <text x="60" y="280" font-size="84" letter-spacing="-3">What produced</text>
+    <text x="60" y="365" font-size="84" letter-spacing="-3">these numbers?</text>
+    <text x="64" y="444" font-size="35">An open search for the processes</text>
+    <text x="64" y="489" font-size="35">behind data in any field.</text>
+  </g>
+  <g font-family="Liberation Sans" fill="#16181d">
+    <text x="1136" y="99" text-anchor="end" font-size="28" fill="#0b7448">seed42.beatarxiv.org</text>
+    <path d="M64 145H1136" stroke="#16181d" stroke-width="2"/>
+    <text x="646" y="221" font-weight="bold" font-size="25">Atmospheric CO₂</text>
+    <text x="1136" y="221" font-size="23" text-anchor="end">Mauna Loa, 1964</text>
+    <g transform="translate(685 267)" text-anchor="middle">
+      <path d="M-39 213H451" stroke="#bbb8af"/>
+      <path d="M0 188V213M103 148V213M206 108V213M309 68V213M412 28V213" stroke="#cbc6b8" stroke-dasharray="4 4" stroke-width="2"/>
+      <path d="M0 188L412 28" stroke-dasharray="7 5" stroke="#0b7448" stroke-width="3"/>
+      <g fill="#0b7448"><circle cy="188" r="8"/><circle cx="412" cy="28" r="8"/></g>
+      <g fill="#faf9f5" stroke="#b45309" stroke-width="4">
+        <circle cx="103" cy="148" r="7"/><circle cx="206" cy="108" r="7"/><circle cx="309" cy="68" r="7"/>
+      </g>
+      <g font-family="Liberation Mono" font-weight="bold" font-size="23">
+        <text y="166">319.41</text><text x="103" y="126">320.07</text><text x="206" y="86">320.74</text>
+        <text x="309" y="46">321.40</text><text x="412" y="6">322.06</text>
+      </g>
+      <g font-size="22" fill="#525966">
+        <text y="245">Jan</text><text x="103" y="245">Feb</text><text x="206" y="245">Mar</text>
+        <text x="309" y="245">Apr</text><text x="412" y="245">May</text>
+        <text x="206" y="291">Parts per million</text>
+      </g>
+    </g>
+  </g>
+</svg>

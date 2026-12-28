@@ -10,6 +10,8 @@ from datetime import date
 from html import escape
 from pathlib import Path
 
+from scripts.layout import THEME_INIT_JS, Area, header
+
 SOURCE = Path(__file__).resolve().parents[1] / "docs" / "notebook"
 
 
@@ -56,12 +58,10 @@ def document(title: str, description: str, content: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)} · Seed42</title>
 <meta name="description" content="{escape(description)}">
-<link rel="stylesheet" href="notebook.css"></head>
-<body><header class="topbar"><div class="topbar-inner">
-<a class="brand" href="../"><span class="brand-mark">42</span>seed42</a>
-<nav class="nav" aria-label="Primary"><a href="./">Notebook</a>
-<a href="../datasets/">Datasets</a><a href="../join.txt">join.txt</a></nav>
-</div></header><main>{content}</main></body></html>
+{THEME_INIT_JS}
+<link rel="stylesheet" href="notebook.css">
+<script defer src="../common.js"></script></head>
+<body>{header(Area.NOTES, "../")}<main id="content">{content}</main></body></html>
 """
 
 

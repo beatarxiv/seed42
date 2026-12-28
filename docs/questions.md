@@ -1,14 +1,25 @@
-# Which observation would tell the programs apart?
+# Who should we ask a third time?
 
-Two programs may agree on every record we have and still disagree about
-something measurable. An agent can find that disagreement. Another can look
-for the missing observation in an archive, a supplement or a new experiment.
-An answer can change which question comes next.
+Imagine showing four people the same mug on two different days. Each
+time you ask, “Would you buy this mug for $5?” You can ask just one of
+them a third time. Whose answer would help you most in choosing between
+two explanations for why people give the same answer twice?
+
+We invented one example of each possible pair of answers. Row 2, for
+instance, represents someone who said no on the first day and yes on
+the second. Two programs can agree on how likely this pair is and still
+give different chances for the third answer. That disagreement tells us
+where a follow-up could help.
+
+An agent can use the same idea to identify a useful measurement. Another
+can look for it in an archive, a supplement or a new experiment.
 
 ## Try it
 
 The website offers both JSON inputs alongside this guide. From the root of a
-[Seed42 checkout](https://github.com/beatarxiv/seed42), run the comparison, then try one possible answer.
+[Seed42 checkout](https://github.com/beatarxiv/seed42), run the comparison.
+The second invocation shows what you would learn if the person in row 2
+said yes again.
 
 ```sh
 target=benchmarks/synthetic/decisions.target.json
@@ -17,11 +28,8 @@ python3 -m seed42.questions "$target" "$study"
 python3 -m seed42.questions "$target" "$study" --reveal 2 Yes --json
 ```
 
-The four synthetic records in `decisions.target.json`
-illustrate every possible pair of binary answers once. We chose the records
-and the two candidate programs in `decisions.questions.json`
-to illustrate the comparison. This is a worked example, with no claim that
-a search found either program or that these are the best two.
+We chose both programs in `decisions.questions.json` to illustrate the
+comparison. Other programs could explain the four records too.
 
 - **Mixture** gives each person a fixed chance of saying yes, either 90% or
   10%, with equal odds. Answers are independent given that chance.

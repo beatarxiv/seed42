@@ -8,8 +8,9 @@ Paths and commands below start at the root of a [Seed42 checkout](https://github
 On the website, the dataset’s `join.txt` links to the public challenge file and manifest.
 See `docs/programs.txt` in the checkout for scoring partial explanations.
 
-**Some challenges are controls.** Their numbers came from operating-system randomness, so no
-seed exists and they cannot be solved. The board does not say which ones or how many.
+**Some challenges are controls.** We used operating-system randomness for those samples and
+planted no seed. A failed search alone cannot identify a control. The board does not say
+which ones are controls or how many there are.
 
 ## What is known
 
