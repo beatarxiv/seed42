@@ -24,7 +24,7 @@ import json
 import math
 import sys
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP
+from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 
@@ -47,6 +47,7 @@ from .program import (
     parse_program,
     run_program,
 )
+from .score import matches_target_value
 from .target import RoundingRule, Target, TargetError, TargetStore
 from .transforms import TRANSFORMS
 from .witness import SCHEMA as WITNESS_SCHEMA
@@ -113,20 +114,24 @@ def search_bits(claim: CertificateClaim) -> float:
 
 
 def _matches_value(predicted: float, value: Value, rounding: RoundingRule) -> bool:
-    if not math.isfinite(predicted):
-        return False
-    if rounding is RoundingRule.INTERVAL:
-        slack = value.half_width * (1.0 + _RELATIVE_SLACK) + abs(value.number) * 1e-12
-        return abs(predicted - value.number) <= slack
-    if abs(predicted - value.number) > max(value.half_width * 2.0, 1.0):
-        return False
-    mode = ROUND_HALF_EVEN if rounding is RoundingRule.HALF_EVEN else ROUND_HALF_UP
-    quantum = Decimal(1).scaleb(value.exponent)
-    try:
-        rounded = Decimal.from_float(predicted).quantize(quantum, rounding=mode)
-    except InvalidOperation:
-        return False
-    return rounded == value.decimal
+    return matches_target_value(predicted, value, rounding)
+
+
+def _interval_width(transform_name: str, value: Value) -> float:
+    """Linear-scale width of `value`'s rounding bin without float64 `y + h` cancellation."""
+    if transform_name == "affine":
+        return 2.0 * value.half_width
+    if transform_name == "exp_affine":
+        if value.decimal <= Decimal("0.5").scaleb(value.exponent):
+            raise ValueError("log of a non-positive value")
+        r = value.half_width / value.number
+        if r >= 1.0:
+            raise ValueError("log of a non-positive value")
+        return math.log1p(r) - math.log1p(-r)
+    transform = TRANSFORMS[transform_name]
+    return transform.inverse(value.number + value.half_width) - transform.inverse(
+        value.number - value.half_width
+    )
 
 
 def _recipe(
@@ -148,13 +153,17 @@ def _recipe(
         # Chance that an unrelated draw falls in this value's rounding interval, seen on the
         # linear scale a + b*z: interval width times the largest density of b*z.
         try:
-            width = transform.inverse(value.number + value.half_width) - transform.inverse(
-                value.number - value.half_width
-            )
+            width = _interval_width(claim.transform, value)
         except ValueError:
             bits.append(0.0)  # interval leaves the transform's range: count no evidence
             continue
+        if not math.isfinite(width) or width <= 0.0:
+            bits.append(0.0)
+            continue
         chance = min(1.0, abs(width) * peak / abs(claim.b))
+        if not math.isfinite(chance) or chance <= 0.0:
+            bits.append(0.0)
+            continue
         bits.append(-math.log2(chance))
     # The fitted parameters could always be made to hit two points: drop the two best.
     kept = sorted(bits)[: max(0, len(bits) - FITTED_PARAMETERS)]
@@ -168,6 +177,8 @@ def _rank(values: tuple[Value, ...], z: list[float]) -> tuple[float, tuple[int, 
     for i, value in enumerate(values):
         groups.setdefault(value.number, []).append(i)
     ordered = [groups[key] for key in sorted(groups)]
+    if len(ordered) < 2:
+        return 0.0, tuple(range(n))
     violations: dict[int, set[int]] = {+1: set(), -1: set()}
     for direction in (+1, -1):
         # Every draw of a lower group must sit below every draw of the next group up.
@@ -267,9 +278,7 @@ def _verify_program_claim(target: Target, claim: ProgramClaim, target_label: str
         )
 
     n = len(target.values)
-    if len(output.values) != n or (
-        len(output.shape) > 1 and len(target.shape) > 1 and output.shape != target.shape
-    ):
+    if output.shape not in (target.shape, (n,)):
         return Verdict(
             outcome=Outcome.MISMATCH,
             evidence_bits=0.0,

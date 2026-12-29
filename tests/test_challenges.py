@@ -106,6 +106,34 @@ def test_revealed_key_must_match_its_commitment(tmp_path: Path) -> None:
         check_reveal(public, {**record, "is_control": True, "control_kind": "os_random_normal"}, "s" * 32)
 
 
+def test_grader_rejects_mismatched_2d_shape_and_accepts_flat_or_exact_shape() -> None:
+    spec = PlantSpec(
+        plant_id="open-shape-2d",
+        family="hidden",
+        total_shape=(20, 2),
+        precision=Precision(PrecisionKind.FIXED_DECIMALS, 2),
+        withheld_indices=(36, 37, 38, 39),
+    )
+    challenge, key = make_plant_from_program(
+        spec, "columns(arange(0, 40, 2) / 10, arange(1, 41, 2) / 10)"
+    )
+    entry = BoardEntry(
+        challenge=challenge,
+        withheld_sha256=withheld_digest(challenge.challenge_digest, key.withheld_values),
+        key_commitment="0" * 64,
+    )
+    cases = {
+        "columns(arange(0, 40, 2) / 10, arange(1, 41, 2) / 10)": None,
+        "arange(40) / 10": None,
+        "rows(arange(0, 10) / 10, arange(10, 20) / 10, arange(20, 30) / 10, arange(30, 40) / 10)": Rejection.WRONG_SHAPE,
+    }
+    got = {
+        src: grade_solution(entry, Solution(challenge.plant_id, challenge.challenge_digest, "t", src)).rejection
+        for src in cases
+    }
+    assert got == cases
+
+
 def test_published_board_and_submissions_are_valid() -> None:
     board = load_board()
     assert board

@@ -187,12 +187,14 @@ def _broken(mutate) -> dict:
         lambda r: r.update(values=[1.0, 2.0, 3.0]),
         lambda r: r.update(values=["1.0", "x", "3.0"]),
         lambda r: r.update(values=["1.0", "NaN", "3.0"]),
+        lambda r: r.update(values=["1e400", "1.0", "2.0"]),
         lambda r: r.update(values=["1.0", "2.0"]),
         lambda r: r["claim"].update(stream="nope"),
         lambda r: r["claim"].update(kind="guess"),
         lambda r: r["claim"].update(seed=2**40),
         lambda r: r["claim"].update(seed=True),
         lambda r: r["claim"].update(skip_words=-1),
+        lambda r: r["claim"].update(skip_words=10**12),
         lambda r: r["claim"].update(kind="rank"),
         lambda r: r["claim"]["transform"].update(kind="sqrt"),
         lambda r: r["claim"]["transform"].update(b=0),
@@ -738,3 +740,68 @@ def test_a_constant_cannot_replay_coin_flips_through_interval_rounding() -> None
         "claim": {"kind": "program", "source": "repeat(0.5, 512)"},
     })
     assert not verify_certificate(cert, TargetStore([target])).ok
+
+
+def test_verify_certificate_rejects_2d_output_for_1d_target() -> None:
+    target = parse_target({
+        "schema": "seed42-target/1", "id": "shape-1d", "version": 1,
+        "source": {"kind": "synthetic", "citation": "shape test", "locator": "none"},
+        "shape": [20], "selection": "all",
+        "precision": {"kind": "fixed_decimals", "decimals": 2},
+        "rounding": "half_even",
+        "values": [f"{i / 10:.2f}" for i in range(20)],
+    })
+    cert = parse_certificate({
+        "schema": "seed42-certificate/1", "id": "shape-2d-on-1d",
+        "target": {"id": target.id, "version": 1, "digest": target.digest},
+        "claim": {"kind": "program", "source": "rows(arange(0, 10) / 10, arange(10, 20) / 10)"},
+    })
+    verdict = verify_certificate(cert, TargetStore([target]))
+    assert verdict.outcome is Outcome.MISMATCH
+    assert verdict.replay_kind is ReplayKind.NONE
+    assert verdict.failure_reason is FailureReason.SHAPE_MISMATCH
+
+
+def test_verify_recipe_handles_large_magnitude_values_without_domain_error() -> None:
+    record = raw("synthetic-r-unseeded-session")
+    record["values"] = ["100000000000000000"] * 5
+    record["claim"]["transform"] = {"kind": "affine", "a": 1e17, "b": 1e-5}
+    verdict = verify(parse_witness(record))
+    assert verdict.outcome is Outcome.WEAK
+    assert verdict.replay_kind is ReplayKind.EXACT_VALUES
+    assert verdict.mismatches == ()
+    assert verdict.evidence_bits == 0.0
+
+
+def test_verify_and_score_agree_beyond_default_decimal_precision() -> None:
+    from seed42.score import ReplayKind as ScoreReplayKind, compute_replay
+
+    big = 2**90
+    target = parse_target({
+        "schema": "seed42-target/1", "id": "big-decimal", "version": 1,
+        "source": {"kind": "synthetic", "citation": "precision test", "locator": "none"},
+        "shape": [4], "selection": "all",
+        "precision": {"kind": "fixed_decimals", "decimals": 2},
+        "rounding": "half_even",
+        "values": [f"{big}.00"] * 4,
+    })
+    cert = parse_certificate({
+        "schema": "seed42-certificate/1", "id": "big-decimal-cert",
+        "target": {"id": target.id, "version": 1, "digest": target.digest},
+        "claim": {"kind": "program", "source": "repeat(2 ** 90, 4)"},
+    })
+    verdict = verify_certificate(cert, TargetStore([target]))
+    assert verdict.replay_kind is ReplayKind.EXACT_VALUES
+    assert verdict.mismatches == ()
+    assert compute_replay([float(big)] * 4, target).replay_kind is ScoreReplayKind.EXACT
+
+
+def test_rank_claim_rejects_constant_target() -> None:
+    record = raw("synthetic-r-unseeded-session-rank-only")
+    record["values"] = ["5.0"] * 5
+    verdict = verify(parse_witness(record))
+    assert verdict.outcome is Outcome.MISMATCH
+    assert verdict.replay_kind is ReplayKind.NONE
+    assert verdict.failure_reason is FailureReason.ORDER_MISMATCH
+    assert verdict.evidence_bits == 0.0
+    assert verdict.mismatches == (0, 1, 2, 3, 4)

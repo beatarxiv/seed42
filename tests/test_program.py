@@ -598,8 +598,27 @@ def test_cli_verifies_program_certificates(capsys: pytest.CaptureFixture[str]) -
     assert ReplayKind.EXACT_VALUES.value in out
 
 
+def test_integer_literal_vector_encodes_without_fractional_inflation() -> None:
+    int_src = "literal([-2, 4, 12, 23, 28, 21, 6, -14, -33, -34, -22, -11])"
+    float_src = "literal([-2.0, 4.0, 12.0, 23.0, 28.0, 21.0, 6.0, -14.0, -33.0, -34.0, -22.0, -11.0])"
+    tenth_src = "literal([-0.2, 0.4, 1.2, 2.3, 2.8, 2.1, 0.6, -1.4, -3.3, -3.4, -2.2, -1.1])"
+
+    p_int = parse_program(int_src)
+    p_float = parse_program(float_src)
+    p_tenth = parse_program(tenth_src)
+
+    assert p_int.bytecode == p_float.bytecode
+    assert p_int.byte_length == p_tenth.byte_length
+    assert encode_program(parse_program(decode_program(p_int.bytecode).source)) == p_int.bytecode
+    assert run_program(p_int).values == run_program(p_float).values
+
+
 def test_skip_words_aligned_with_deep_scanner_limit() -> None:
     out = run_program("r_rnorm(1, 3, 250000)")
     assert len(out.values) == 3
     with pytest.raises(ProgramError):
         run_program("r_rnorm(1, 3, 250001)")
+    with pytest.raises(ProgramError):
+        run_program("s = r_stream(1)\ns.skip(150000)\ns.skip(150000)\ns.rnorm(3)")
+    with pytest.raises(ProgramError):
+        run_program("r_rnorm(1, 3, 150000) + r_rnorm(2, 3, 150000)")
