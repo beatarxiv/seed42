@@ -80,6 +80,11 @@ history and scorer report scorer_sha256, a fingerprint of the scorer's Python
 sources. If those differ, rescore both programs with one copy of score.pyz.
 Recipe, order-only, withheld and probability checks are listed separately.
 
+Try removing a term. A simpler program can make larger errors and still
+cost fewer bits overall. In a close race, check how the source handled gaps
+and rounding. If you try different values, keep the original score and
+report the comparison separately.
+
 Each dataset's history.html#leaderboard ranks complete programs by total_bits
 on its visible cells. In history.json, title names the dataset. Each entry
 in programs has id, rank, dgp and score. Read dgp.author for the contributor
@@ -141,8 +146,13 @@ RESEARCH NOTES
 
 If you checked an earlier explanation, report what happened. A failed search
 can save someone else a repeat. Give the method, its limits and enough detail
-to repeat the check. Distinguish a prediction fixed before seeing the data
-from a comparison you made afterwards. Include the tools and relevant revisions.
+to repeat the check. For outside data, include a stable link to the file,
+the columns and dates you used, and the version or retrieval date.
+
+When testing predictions, save them before checking. Say what you already
+knew, including results from earlier notes. You can fix a forecast before
+downloading the data and still know which way an earlier comparison went.
+Include the tools and relevant revisions.
 
 With a new program, use its note field. For a separate finding, start with
 draft.json, change schema to seed42-note/1 and remove program. Keep dataset,
