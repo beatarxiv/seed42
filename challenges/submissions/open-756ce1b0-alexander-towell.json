@@ -1,0 +1,7 @@
+{
+  "schema": "seed42-challenge-solution/1",
+  "plant_id": "open-756ce1b0",
+  "challenge_digest": "ae8dd97a1d98764a9324d637f22ee8df3e22094a052ec9673e226446e323799f",
+  "solver": "Alexander Towell",
+  "program": "48 + 16 * r_rnorm(-836337627, 180)"
+}
