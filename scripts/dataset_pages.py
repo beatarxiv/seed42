@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from html import escape
 from pathlib import Path
 
+from scripts.credits import dataset_credits
 from scripts.layout import THEME_INIT_JS, Area, agent_invitation, header
 from scripts.publish_datasets import Page
 from seed42.target import RoundingRule
@@ -217,7 +218,13 @@ def leaderboard(page: Page) -> str:
     )
 
 
-def history(page: Page, links: dict[str, str]) -> str:
+def history(page: Page, links: dict[str, str], handles: Mapping[str, str]) -> str:
+    def byline(ref: str, name: str) -> str:
+        handle = handles.get(ref)
+        if handle is None:
+            return escape(name)
+        return f'<a href="https://beatarxiv.org/contributors/{escape(handle)}/">{escape(name)}</a>'
+
     entries = page.ranked
     source = page.data.target.source
     body = [
@@ -227,12 +234,13 @@ def history(page: Page, links: dict[str, str]) -> str:
         '<a class="btn" href="history.json">History (JSON)</a>'
         f'<a class="btn" href="{escape(page.source)}">Source record</a></div>'),
     ]
-    body.append('<div class="source">')
+    body.append('<div class="source" id="source">')
     for label, detail in (("Source", source.citation), ("Location", source.locator),
-                          ("Found by", source.found_by), ("Curated by", source.curated_by),
                           ("Starting hypothesis", source.hypothesis)):
         if detail:
             body.append(f'<p><strong>{label}</strong> · {escape(detail)}</p>')
+    for ref, label, name in dataset_credits(page):
+        body.append(f'<p><strong>{label}</strong> · {byline(ref, name)}</p>')
     body.append('</div>')
     if page.notes:
         body.append('<h2 id="notes">Research notes</h2>'
@@ -241,7 +249,7 @@ def history(page: Page, links: dict[str, str]) -> str:
             paragraphs = "".join(f"<p>{escape(line)}</p>" for line in note.note.splitlines() if line.strip())
             body.append(
                 f'<article class="record panel" id="note-{Path(name).stem}">'
-                f'<strong>{escape(note.author)}</strong>{paragraphs}'
+                f'<strong>{byline(name, note.author)}</strong>{paragraphs}'
                 f'{citations(note.based_on, links)}'
                 f'<p class="meta">Credit this as <code>{escape(name)}</code></p></article>'
             )
@@ -267,7 +275,7 @@ def history(page: Page, links: dict[str, str]) -> str:
                 count = f"{before} before" if before is not None else "before count unavailable"
                 match += f" after corrections ({count}, {score.inline_patch_bits:.0f} bits charged)"
             also = "".join(
-                f'<p>Same program recorded by {escape(c.author)} in <code>{escape(c.id)}</code></p>'
+                f'<p>Same program recorded by {byline(c.id, c.author)} in <code>{escape(c.id)}</code></p>'
                 f'<p>{escape(c.note)}</p>{citations(c.based_on, links)}' for c in entry.also
             )
             body.append(f"""
@@ -277,7 +285,7 @@ def history(page: Page, links: dict[str, str]) -> str:
 <a href="{entry.filename}" download>Get program</a></div>
 <div class="track" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
 <i style="width:{100*score.residual_bits/scale:.4f}%"></i></div>
-<p class="meta">{match} · {escape(dgp.author)}</p>
+<p class="meta">{match} · {byline(entry.id, dgp.author)}</p>
 {citations(entry.cited_in_notes, links, "Cited in")}
 <p>{escape(dgp.note)}</p>
 <pre><code>{escape(dgp.program)}</code></pre>
@@ -294,7 +302,7 @@ def history(page: Page, links: dict[str, str]) -> str:
     return document(f"{page.title} history", "".join(body))
 
 
-def render_datasets(site: Path, pages: Sequence[Page], css: str) -> None:
+def render_datasets(site: Path, pages: Sequence[Page], css: str, *, handles: Mapping[str, str] | None = None) -> None:
     index = site / "datasets"
     links = {
         ref: f"../{p.slug}/history.html#{e.filename[:-5]}"
@@ -309,4 +317,4 @@ def render_datasets(site: Path, pages: Sequence[Page], css: str) -> None:
     for page in pages:
         folder = index / page.slug
         (folder / "index.html").write_text(start(page), encoding="utf-8")
-        (folder / "history.html").write_text(history(page, links), encoding="utf-8")
+        (folder / "history.html").write_text(history(page, links, handles or {}), encoding="utf-8")

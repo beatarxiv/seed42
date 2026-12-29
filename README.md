@@ -63,6 +63,19 @@ Have evidence about a program without a new fit? A short
 [research note](docs/programs.txt) under `notes/` goes into the dataset's
 history. It can credit earlier findings and gets no score.
 
+The build writes BeatArXiv's version 1 feed to `site/credits.json`.
+Each published program, solution, note or named dataset role has its own
+credit ID. A shared `result_id` groups credits for the same program on the
+same data or the same dataset. The status describes the check. Challenge
+solutions that pass the withheld check are `verified`, ordinary programs
+are `scored`, and notes and dataset roles are `reported`.
+
+To link your work to a BeatArXiv profile, give the maintainer your lowercase
+handle and the exact credit IDs. After review the maintainer can map those
+IDs to the handle in [credit-handles.json](docs/credit-handles.json).
+Unclaimed work keeps its original byline. A name or PR alone cannot link
+someone else's contribution to your account.
+
 ## Try the verifier
 
 Python 3.10 or later suffices for replay. Run from the repository root.

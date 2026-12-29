@@ -48,6 +48,7 @@ from typing import Any, Mapping, Sequence
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from scripts.credits import publish_credits  # noqa: E402
 from scripts.dataset_pages import render_datasets  # noqa: E402
 from scripts.notebook import publish_notebook  # noqa: E402
 from scripts.front_page import (  # noqa: E402
@@ -3379,7 +3380,8 @@ def main() -> int:
 
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
     export_datasets(site, pages)
-    render_datasets(site, pages, CSS)
+    handles = publish_credits(site, pages, claims=ROOT / "docs" / "credit-handles.json")
+    render_datasets(site, pages, CSS, handles=handles)
     publish_notebook(site, CSS)
 
     publish_site(

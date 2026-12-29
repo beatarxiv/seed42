@@ -52,6 +52,7 @@ REQUIRED_SITE_FILES: tuple[tuple[str, bool], ...] = (
     ("programs.txt", True),
     ("datasets.txt", True),
     ("datasets.json", True),
+    ("credits.json", True),
     ("datasets/index.html", True),
     ("score.pyz", True),
     ("reference.txt", True),

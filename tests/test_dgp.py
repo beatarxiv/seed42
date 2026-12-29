@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from scripts.credits import Kind, Status, publish_credits
 from scripts.dataset_pages import render_datasets
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from seed42.certificate import load_certificate
@@ -98,6 +99,14 @@ def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Pa
     site.mkdir()
     pages = collect()
     export_datasets(site, pages)
+    claims = tmp_path / "claims.json"
+    claims.write_text("{}")
+    publish_credits(site, pages, claims=claims)
+    roles = [row for row in json.loads((site / "credits.json").read_text())["contributions"]
+             if row["target_id"] == pin]
+    assert {row["display_name"] for row in roles} == {"Scout", "Curator"}
+    assert len({row["id"] for row in roles}) == 2 and len({row["result_id"] for row in roles}) == 1
+    assert all(row["kind"] == Kind.DATASET and row["status"] == Status.REPORTED for row in roles)
     render_datasets(site, pages, "")
     folder = site / "datasets" / pin[:16]
     data = Dataset.from_target(load_target(public))
@@ -193,12 +202,15 @@ def test_followup_can_credit_prior_work_without_changing_scores_or_disclosing_it
     candidate = DGP(target.digest, "First", "repeat(3, 20)", (), "A test fit.")
     assert parse_dgp(candidate.record()) == candidate
     (records / "fit.json").write_text(json.dumps(candidate.record()))
+    claims = tmp_path / "claims.json"
+    claims.write_text("{}")
 
     def publish() -> Path:
         pages = collect_pages([(data, target)], [], {}, [], None, records=records, notes=notes,
                               empirical_dir=tmp_path / "empirical")
         export_datasets(site, pages)
-        render_datasets(site, pages, "")
+        handles = publish_credits(site, pages, claims=claims)
+        render_datasets(site, pages, "", handles=handles)
         return site / "datasets" / target.digest[:16]
 
     folder = publish()
@@ -207,6 +219,7 @@ def test_followup_can_credit_prior_work_without_changing_scores_or_disclosing_it
     note = Note(target.digest, "Checker", ("dgps/fit.json",), "On new data the error was <5.\nI used six months.")
     path = notes / "check.json"
     path.write_text(json.dumps(note.record()))
+    claims.write_text(json.dumps({"notes/check.json": "reviewer"}))
     publish()
     after = json.loads(history.read_text())
     prior, = before["programs"]
@@ -216,8 +229,11 @@ def test_followup_can_credit_prior_work_without_changing_scores_or_disclosing_it
     row, = after["notes"]
     assert (row["id"], row["based_on"], row["note"]) == ("notes/check.json", ["dgps/fit.json"], note.note)
     assert load_note(path) == note
+    credits = json.loads((site / "credits.json").read_text())["contributions"]
+    check, = [item for item in credits if item["kind"] == Kind.NOTE]
+    assert (check["id"], check["status"], check["handle"]) == ("notes/check.json", Status.REPORTED, "reviewer")
     for output in (site / "datasets.json", folder / "index.html", folder / "observations.json", folder / "join.txt"):
-        assert note.author not in output.read_text()
+        assert note.author not in output.read_text() and check["handle"] not in output.read_text()
     for change in ({"dataset": "0" * 64}, {"program": "arange(20)"}, {"total_bits": 0},
                    {"based_on": ["notes/check.json"]}, {"based_on": ["dgps/unknown.json"]}):
         path.write_text(json.dumps({**note.record(), **change}))

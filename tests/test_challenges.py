@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts.credits import Kind, Status, publish_credits
+from scripts.publish_datasets import collect_pages
 from seed42.challenges import (
     BOARD_SCHEMA,
     BoardEntry,
@@ -21,7 +23,7 @@ from seed42.challenges import (
     main,
     withheld_digest,
 )
-from seed42.dgp import DGP
+from seed42.dgp import DGP, DGPError
 from seed42.plant import PlantKey, PlantSpec, SearchBudgetHint, make_plant_from_program
 from seed42.seal import CommitmentError, check_reveal, seal_commitment
 from seed42.target import Precision, PrecisionKind
@@ -118,6 +120,38 @@ def test_published_board_and_submissions_are_valid() -> None:
     assert board
     paths = sorted((ROOT / "challenges" / "submissions").glob("*.json"))
     best_solutions(board, [load_solution(p, board=board) for p in paths])
+
+
+def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: BoardEntry, tmp_path: Path) -> None:
+    board = {entry.challenge.plant_id: entry}
+    draft = DGP(entry.dataset.digest, "Taylor", PROGRAM, (), "An exact visible fit.")
+    records = tmp_path / "dgps"
+    records.mkdir()
+    (records / "fit.json").write_text(json.dumps(draft.record()))
+    path = tmp_path / "checked.json"
+    path.write_text(json.dumps(draft.record()))
+    solution = load_solution(path, board=board)
+    best_solutions(board, [solution])
+    pages = collect_pages([], [], board, [(path, solution)], None, records=records,
+                          empirical_dir=tmp_path / "empirical")
+    claims = tmp_path / "handles.json"
+    claims.write_text(json.dumps({"dgps/fit.json": "contributor"}))
+    publish_credits(tmp_path, pages, claims=claims)
+    feed = tmp_path / "credits.json"
+    first = feed.read_bytes()
+    checked, visible = json.loads(first)["contributions"]
+    assert (checked["kind"], checked["status"]) == (Kind.SOLUTION, Status.VERIFIED)
+    assert (visible["kind"], visible["status"]) == (Kind.PROGRAM, Status.SCORED)
+    assert checked["id"] != visible["id"] and checked["result_id"] == visible["result_id"]
+    assert checked["display_name"] == visible["display_name"] == "Taylor"
+    assert "handle" not in checked and visible["handle"] == "contributor"
+    publish_credits(tmp_path, list(reversed(pages)), claims=claims)
+    assert feed.read_bytes() == first
+    for content in ('{"dgps/fit.json":"a","dgps/fit.json":"b"}', '{"dgps/absent.json":"a"}',
+                    '{"dgps/fit.json":"../b"}', '{"dgps/fit.json":"Taylor"}'):
+        claims.write_text(content)
+        with pytest.raises(DGPError):
+            publish_credits(tmp_path, pages, claims=claims)
 
 
 def test_batch_grades_the_same_draft_and_counts_only_the_shortest_success(
