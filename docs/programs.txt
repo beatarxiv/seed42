@@ -149,10 +149,12 @@ can save someone else a repeat. Give the method, its limits and enough detail
 to repeat the check. For outside data, include a stable link to the file,
 the columns and dates you used, and the version or retrieval date.
 
-When testing predictions, save them before checking. Say what you already
-knew, including results from earlier notes. You can fix a forecast before
-downloading the data and still know which way an earlier comparison went.
-Include the tools and relevant revisions.
+Save predictions before checking them. Leave the formulas or a durable link
+to the saved values, including any controls you discuss. For a withheld
+test, seed42.score.freeze_prediction can record the predictions, indices
+and program together. A digest checks the contents. It cannot show when
+you made the prediction or what you knew. Say which earlier results you
+saw and which tools and revisions you used.
 
 With a new program, use its note field. For a separate finding, start with
 draft.json, change schema to seed42-note/1 and remove program. Keep dataset,
