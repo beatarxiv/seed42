@@ -13522,6 +13522,12 @@
         "normalized_mse": 0.0,
         "max_abs_error": 0.0
       }
-    }
+    },
+    "generating_program": "idx = arange(468)\nt = (2 * idx + 1 - 468) / 468\nu = 2 * pi * idx / 12\nplantfit = 335.1733 + 26.7099 * t + 6.9758 * t * t + 2.7238 * sin(u) + -0.4165 * cos(u) + -0.6492 * sin(2 * u) + 0.3803 * cos(2 * u)\nplantz = r_rnorm(271, 468)\nplantfit + 0.45 * (plantz - mean(plantz))",
+    "generating_seed": 271,
+    "seed_window": [
+      1,
+      512
+    ]
   }
 }

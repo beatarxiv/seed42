@@ -1644,6 +1644,10 @@ def _seasonal_artifacts(
         recovered_source=sub.program_source if sub.claimed_seeded else None,
         frozen_override=sub.frozen_prediction if sub.claimed_seeded else None,
     )
+    # Keep the original generator separate from the solver's fit in the public example.
+    noisy_block["generating_program"] = key.program_source
+    noisy_block["generating_seed"] = hidden_seed
+    noisy_block["seed_window"] = list(seed_window)
     description = (
         f"Synthetic {n}-point seasonal series compared with a noisy seeded plant. "
         f"All fits use only the first {withheld_start} values. Predictions for the last "
@@ -1669,6 +1673,27 @@ def _seasonal_artifacts(
         "noisy_plant": noisy_block,
     }
     return _SeasonalArtifacts(history=history, showcase=showcase)
+
+
+def fit_monthly_curve(visible: Sequence[float], *, total_months: int) -> str:
+    """Fit the Mauna Loa example's quadratic trend and two cycles to a prefix only."""
+    if not 24 <= len(visible) <= total_months:
+        raise ValueError("A seasonal fit needs at least two years of monthly readings")
+    ones, trend, s1, c1, s2, c2 = _seasonal_basis(total_months)
+    columns = (ones, trend, [x * x for x in trend], s1, c1, s2, c2)
+    beta = _ols_multi([col[:len(visible)] for col in columns], visible)
+    if beta is None:
+        raise ValueError("Cannot fit the monthly trend and both seasonal cycles")
+    return _build_seasonal_dsl(
+        total_months,
+        c0=round(beta[0], 4),
+        c1=round(beta[1], 4),
+        c2_quad=round(beta[2], 4),
+        s1=round(beta[3], 4),
+        cos1=round(beta[4], 4),
+        s2=round(beta[5], 4),
+        cos2=round(beta[6], 4),
+    )
 
 
 def build_empirical_mauna_loa_showcase(
@@ -1697,24 +1722,10 @@ def build_empirical_mauna_loa_showcase(
     withheld_indices = tuple(range(withheld_start, n))
 
     # Fit the deterministic structural backbone strictly on the visible slice of real Mauna Loa CO2.
-    ones, trend, s1, c1, s2, c2 = _seasonal_basis(n)
+    ones, trend, s1, c1, _, _ = _seasonal_basis(n)
     quad = [x * x for x in trend]
     vis_y = [real_target.values[i].number for i in vis_indices]
-    b_q2 = _ols_multi(
-        [[col[i] for i in vis_indices] for col in (ones, trend, quad, s1, c1, s2, c2)],
-        vis_y,
-    )
-    assert b_q2 is not None
-    backbone_dsl = _build_seasonal_dsl(
-        n,
-        c0=round(b_q2[0], 4),
-        c1=round(b_q2[1], 4),
-        c2_quad=round(b_q2[2], 4),
-        s1=round(b_q2[3], 4),
-        cos1=round(b_q2[4], 4),
-        s2=round(b_q2[5], 4),
-        cos2=round(b_q2[6], 4),
-    )
+    backbone_dsl = fit_monthly_curve(vis_y, total_months=n)
     backbone_preds = _eval_program_values(backbone_dsl)
     emp_res = [vis_y[i] - backbone_preds[i] for i in range(withheld_start)]
     emp_sd = round(math.sqrt(math.fsum(r * r for r in emp_res) / len(emp_res)), 2)
@@ -1784,9 +1795,6 @@ def build_empirical_mauna_loa_showcase(
         quad_v = [quad[i] for i in vis_indices]
         s1_v = [s1[i] for i in vis_indices]
         c1_v = [c1[i] for i in vis_indices]
-        s2_v = [s2[i] for i in vis_indices]
-        c2_v = [c2[i] for i in vis_indices]
-
         mean_y = round(math.fsum(ys_vis) / len(ys_vis), 2)
         src1 = f"repeat(literal([{mean_y}]), {n})"
 
@@ -1822,18 +1830,7 @@ def build_empirical_mauna_loa_showcase(
             cos2=0.0,
         )
 
-        bq2 = _ols_multi([ones_v, trend_v, quad_v, s1_v, c1_v, s2_v, c2_v], ys_vis)
-        assert bq2 is not None
-        src5 = _build_seasonal_dsl(
-            n,
-            c0=round(bq2[0], 4),
-            c1=round(bq2[1], 4),
-            c2_quad=round(bq2[2], 4),
-            s1=round(bq2[3], 4),
-            cos1=round(bq2[4], 4),
-            s2=round(bq2[5], 4),
-            cos2=round(bq2[6], 4),
-        )
+        src5 = fit_monthly_curve(ys_vis, total_months=n)
 
         stage_defs: list[tuple[str, str, str]] = [
             ("constant_mean", "1. Constant mean", src1),
@@ -1962,6 +1959,10 @@ def build_empirical_mauna_loa_showcase(
         subtitle=f"Same blind quad+2-harmonic backbone + fresh hidden-seed R normal noise (sd={emp_sd:.2f} ppm).",
         is_seeded_plant=True,
     )
+    # Only the completed demonstration includes the answer. The solver sees the visible data.
+    plant_block["generating_program"] = plant_key.program_source
+    plant_block["generating_seed"] = hidden_seed
+    plant_block["seed_window"] = list(seed_window)
 
     return {
         "schema": EMPIRICAL_SHOWCASE_SCHEMA,

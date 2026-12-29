@@ -2890,6 +2890,12 @@
         "normalized_mse": 0.0,
         "max_abs_error": 0.0
       }
-    }
+    },
+    "generating_program": "idx = arange(96)\nu = 2 * pi * idx / 12\nplantfit = 340.0 + 4.8 * ((2 * idx + 1 - 96) / 96) + 2.85 * sin(u) + -0.7 * sin(2 * u)\nplantz = r_rnorm(137, 96)\nplantfit + 0.51 * (plantz - mean(plantz))",
+    "generating_seed": 137,
+    "seed_window": [
+      1,
+      512
+    ]
   }
 }

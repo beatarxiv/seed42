@@ -80,6 +80,25 @@ footer nav { gap:1.3rem; }
 .paper-figure .guide { stroke:var(--line-strong); stroke-dasharray:3 4; }
 .paper-figure .grid { stroke:var(--line-strong); }
 .paper-figure .slope { stroke:var(--acc); stroke-width:2; stroke-dasharray:6 4; }
+.case-study { padding-block:2rem; column-gap:clamp(2rem,4.1vw,3.6rem); }
+.case-study h2 { margin-top:0; }
+.case-study p { margin:0 0 .9rem; }
+.case-study .paper-figure { align-self:start; }
+.study-nav { display:flex; flex-wrap:wrap; gap:.45rem 1.5rem; font-size:.94rem; }
+.check-years { max-height:22rem; overflow:auto; max-width:40rem; }
+.check-years thead { position:sticky; top:0; background:var(--surface-2); }
+.check-years td, .check-years th { text-align:right; padding:.4rem .6rem; }
+.check-years th:first-child { text-align:left; }
+.station-errors .held { fill:var(--acc); opacity:.075; }
+.station-errors .zero { stroke:var(--mut); stroke-width:1.8; }
+.station-errors .observations { stroke:var(--acc); fill:none; stroke-linejoin:round; stroke-width:2.7; }
+.station-errors p { color:var(--mut); font-size:.94rem; margin:.85rem 0 0; }
+.replay pre, .pair pre { white-space:pre-wrap; overflow-wrap:anywhere; font: .85rem/1.48 var(--mono); }
+.replay-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.7rem 1.2rem; font-size:.92rem; margin-top:.8rem; }
+.pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:1.3rem; }
+.pair > div { min-width:0; }
+.pair mark { color:var(--info); background:var(--info-bg); font-weight:700; text-decoration:underline; text-underline-offset:.16em; }
+.pair h3 { margin-block:0 .5rem; font-size:1.04rem; }
 .noise fieldset { display:flex; flex-wrap:wrap; border:0; padding:0; gap:.6rem 1.2rem; margin:.7rem 0; }
 .noise label { display:inline-flex; gap:.42rem; align-items:center; cursor:pointer; font-size:.96rem; }
 .noise label:has(:checked), .noise .lines-key strong { color:var(--acc); font-weight:650; }
@@ -126,6 +145,7 @@ footer nav { gap:1.3rem; }
 }
 @media (max-width:790px) {
   .spread, .take-part { grid-template-columns:minmax(0,1fr); gap:1.8rem; padding-block:2.3rem; }
+  .case-study { padding-block:1.6rem; gap:1.25rem; }
   .opening, .prediction { gap:1.35rem; }
   .opening figure, .prediction figure { grid-area:auto; }
   .home main { max-width:42rem; }

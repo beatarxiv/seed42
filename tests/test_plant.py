@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import random
+import shutil
+import subprocess
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -642,3 +646,37 @@ def test_empirical_mauna_loa_blind_search_abstains_while_recovering_seeded_twin(
     assert final_twin["residual_family"] == "exact"
     assert final_twin["residual_bits"] == 1.0
     assert final_twin["two_part_bits_saved"] > 5000.0
+    # Publishing the solver's fit as the generator would also match the printed data.
+    original = run_program(twin["generating_program"]).values
+    fitted = run_program(final_twin["program_source"]).values
+    assert original != fitted
+    for series in (original, fitted):
+        readings = round_series(series, Precision(PrecisionKind.FIXED_DECIMALS, 2), RoundingRule.HALF_EVEN)
+        assert [v.number for v in readings] == twin["target_values"]
+
+
+@pytest.mark.skipif(shutil.which("Rscript") is None, reason="R required for the reader examples")
+@pytest.mark.parametrize(("script", "record", "keys"), [
+    ("mauna-loa.R", "empirical/mauna_loa_showcase.json", ("seeded_twin",)),
+    ("seasonal.R", "synthetic/fit_to_plant_showcase.json", ("unresolved_source", "noisy_plant")),
+])
+def test_reader_generators_reproduce_published_observations(
+    script: str, record: str, keys: tuple[str, ...],
+) -> None:
+    archive = json.loads((ROOT / "benchmarks" / record).read_text(encoding="utf-8"), parse_float=Decimal)
+    output = subprocess.check_output(["Rscript", "--vanilla", ROOT / "docs/examples" / script], text=True)
+    rows = [tuple(map(Decimal, line.split())) for line in output.splitlines()]
+    assert rows == list(zip(*(archive[key]["target_values"] for key in keys), strict=True))
+    assert all(value.as_tuple().exponent == -2 for row in rows for value in row)
+
+
+@pytest.mark.skipif(shutil.which("Rscript") is None, reason="R required for the station comparison")
+def test_station_refits_agree_with_r_on_the_months_after_each_cutoff() -> None:
+    from scripts.front_page import StationCheck
+    from seed42.target import load_target
+
+    station = load_target(ROOT / "targets/empirical/mauna-loa-co2-1959-1997.v1.json")
+    actual = StationCheck.all_years([v.number for v in station.values])
+    output = subprocess.check_output(["Rscript", "--vanilla", ROOT / "docs/examples/station.R"], text=True)
+    expected = tuple(StationCheck(*map(int, row)) for row in list(csv.reader(output.splitlines()))[1:])
+    assert actual == expected

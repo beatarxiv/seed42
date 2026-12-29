@@ -1,4 +1,4 @@
-"""A short introduction, two figures drawn from the public records, and a reading index."""
+"""The introduction and worked examples, illustrated with the public records."""
 
 from __future__ import annotations
 
@@ -8,16 +8,19 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_EVEN
 from enum import Enum
 from html import escape
+from pathlib import Path
 from typing import Any
 
 from scripts.publish_datasets import Page
+from seed42.benchmark import fit_monthly_curve
+from seed42.program import run_program
 
 
 class Example(Enum):
     EMPIRICAL = ("empirical", "Six years of CO₂ at Mauna Loa",
-                 "We hid the end of a scientific record and the end of an imitation. What could the same search predict about each?")
-    SHOWCASE = ("showcase", "Can you predict the noise?",
-                "Imagine two versions of a town’s monthly water use. We put the same seasonal pattern in both. What accounts for the differences?")
+                 "The curve ran high for 72 months in a row. See what happened when we tried the same model on earlier years.")
+    SHOWCASE = ("showcase", "What can hide in the noise?",
+                "We made two records of an imaginary town’s water use. A seasonal curve misses three small waves hiding in one of them.")
     ORIGINS = ("origins", "Can two seeds produce the same numbers?",
                "In the statistics software R, skip the first random draw. A different seed reproduces the next 226 draws exactly.")
     QUESTIONS = ("questions", "Who should we ask a third time?",
@@ -52,11 +55,70 @@ def example_links(examples: Sequence[Example]) -> str:
     )
 
 
-def examples_index() -> str:
+class Replay(Enum):
+    """Runnable R versions of the public examples."""
+
+    MAUNA_LOA = "mauna-loa.R"
+    SEASONAL = "seasonal.R"
+    STATION = "station.R"
+
+    @property
+    def path(self) -> Path:
+        return Path(__file__).resolve().parents[1] / "docs" / "examples" / self.value
+
+    def render(self, title: str) -> str:
+        code = escape(self.path.read_text(encoding="utf-8").rstrip())
+        return f"""
+<figure class="paper-figure replay">
+<figcaption><strong>{escape(title)}</strong><span>R</span></figcaption>
+<pre><code id="r-program">{code}</code></pre>
+<div class="replay-actions"><button class="btn btn-sm" type="button" data-copy-target="r-program">Copy R code</button>
+<a download href="data/{self.value}">Download {self.value}</a></div>
+</figure>"""
+
+
+def examples_index(empirical: Mapping[str, Any] | None) -> str:
+    story = ""
+    if empirical:
+        real, twin = empirical["real_empirical"], empirical["seeded_twin"]
+        record = Forecast.from_record(real)
+        feb = 1
+        story = f"""
+<div class="spread case-study">
+<div><h2>What did we miss at Mauna Loa?</h2>
+<p>At Mauna Loa in Hawaii, scientists measure how much carbon dioxide is in the air.
+Three entries in the <a href="datasets/{escape(real["target"]["digest"][:16])}/">monthly record</a>
+came from a straight line. The <a href="notebook/who-found-the-data.html">source notes</a> confirm
+that someone used the January and May 1964 readings to fill in the gap.
+We know how those three numbers got there. We still don’t know what the instrument would have read.</p>
+<p>Here’s a harder question. We fitted a curve to the rise in CO₂ and its seasonal cycle
+from 1959 through 1991. For February 1992 it gave {record.observed[feb]+record.errors[feb]:.2f} parts per million.
+The station reported {record.observed[feb]:.2f}. <strong>The curve was high every month for six years.</strong>
+Why did it keep missing in the same direction?</p>
+<a class="more-link" href="empirical.html">Investigate the station record →</a></div>
+{station_chart(real)}
+</div>
+<div class="spread case-study" id="generator">
+<div><h2>Why make an imitation?</h2>
+<p>When a search fails to explain what’s left over, we don’t know what it missed.
+We can test the search by putting a known pattern there. Suppose a computer had simulated
+the small ups and downs around the curve. Could we tell from the rounded numbers alone?</p>
+<p>We kept the Mauna Loa curve and made up the rest. We used a random number generator
+because one starting number, the <em>seed</em>, determines every draw. If the search found
+the seed, it should be able to reproduce even the months we hid from it.</p>
+<p>We gave it the first 33 years and a range of seeds that included the answer.
+It found the seed and reproduced all six hidden years. The same search found no matching seed
+in the measurements. <a href="empirical.html#earlier">What else can the real record tell us?</a></p>
+<a class="more-link" href="empirical.html#programs">Compare the original program with the one the search found →</a></div>
+{Replay.MAUNA_LOA.render(f"How we made the imitation with seed {twin['generating_seed']}")}
+</div>"""
     return f"""
 <h1>Worked examples</h1>
-<p class="lead">Explore a prediction, try a different seed or change an answer.
-These pages show the results. To try explaining the numbers on your own,
+<p class="lead">How much can the numbers in a table tell us about how it was made?
+<a href="#studies">Browse all examples ↓</a></p>
+{story}
+<h2 id="studies">All worked examples</h2>
+<p>These pages show the answers we know. To try your own explanation first,
 <a href="datasets/">start with the observations</a>.</p>
 <div class="reading-list">{example_links(list(Example))}</div>
 <p><a href="inspector.html#related">Earlier work on seed searches</a> ·
@@ -79,6 +141,95 @@ class Forecast:
         stages = record["stages"]
         final = stages[-1] if stage is None else next(s for s in stages if s["stage"] == stage)
         return cls(tuple(observed[i] for i in indices), tuple(-final["residuals"][i] for i in indices))
+
+
+@dataclass(frozen=True)
+class StationCheck:
+    """Compare a forecast fitted through one December with six years of station readings."""
+
+    through: int
+    high: int
+    exact: int
+    low: int
+
+    @classmethod
+    def all_years(cls, readings: Sequence[float]) -> tuple[StationCheck, ...]:
+        checks = []
+        for start in range(24, len(readings) - 72 + 1, 12):
+            program = fit_monthly_curve(readings[:start], total_months=len(readings))
+            output = run_program(program).values
+            errors = [round(output[i], 2) - readings[i] for i in range(start, start + 72)]
+            checks.append(cls(1958 + start // 12, sum(e > 0 for e in errors),
+                              errors.count(0), sum(e < 0 for e in errors)))
+        return tuple(checks)
+
+
+def earlier_years(real: Mapping[str, Any]) -> str:
+    checks = StationCheck.all_years(real["target_values"])
+    high = [c.through for c in checks if c.high == 72]
+    low = [c.through for c in checks if c.low == 72]
+    if high != [1974, 1991] or low != [1965, 1967, 1968]:
+        raise ValueError("Review the comparison with earlier six-year periods")
+    rows = "".join(
+        f'<tr><th scope="row">{c.through}</th><td>{c.through+1}–{c.through+6}</td>'
+        f'<td>{c.high}</td><td>{c.exact}</td><td>{c.low}</td></tr>' for c in checks
+    )
+    return f"""
+<div class="prose" id="earlier">
+<h2>Had the curve missed like this before?</h2>
+<p>We went back to the station record. We fitted the same kind of curve to the measurements
+through December 1974, then compared it with the next six years.
+<strong>The curve ran high every month from 1975 through 1980, too.</strong>
+When we stopped at December 1968, it ran low for all six years that followed.</p>
+<p>We checked all {len(checks)} Decembers with at least two years to fit and six years left to compare.
+The curve ran high throughout {len(high)} of those six-year periods and low throughout {len(low)}.
+Neighboring periods share five years, and the later fits use more data. These counts describe
+one record. They don’t tell us the odds of another such run.</p>
+<p>So a six-year run in one direction can happen with this model in different decades.
+Before attributing it to a change in the atmosphere, we could try a different model of growth
+and see whether it makes the same mistakes.</p></div>
+<details><summary>Check all {len(checks)} dates against the station record</summary><div class="details-body">
+<p>Each fit starts in January 1959. We used a quadratic trend with yearly and six-month cycles,
+rounded its coefficients to four decimals and compared each prediction at two decimals.
+“High” means the curve predicted more CO₂ than the station reported.</p>
+<p><a href="data/{Replay.STATION.value}" download>Repeat the check in R</a> ·
+<a href="notebook/predicting-noise.html#method">Method and previous work</a></p>
+<div class="wrap check-years" tabindex="0" role="region" aria-label="Station results for all December cutoffs">
+<table><thead><tr><th scope="col">Fit through</th><th scope="col">Years checked</th>
+<th scope="col">High</th><th scope="col">Exact</th><th scope="col">Low</th></tr></thead>
+<tbody>{rows}</tbody></table></div></div></details>"""
+
+
+def station_chart(real: Mapping[str, Any]) -> str:
+    """Plot the same span of station errors on either side of the December 1991 cutoff."""
+    record = Forecast.from_record(real)
+    count = len(record.errors)
+    residuals = real["stages"][-1]["residuals"][-2*count:]
+    if min(record.errors) <= 0 or len(residuals) != 2*count:
+        raise ValueError("Check the interpretation of the six years of station errors")
+    top, bottom = math.ceil(max(residuals)), math.floor(min(residuals))
+
+    def y(value: float) -> float:
+        return 43 + 197 * (top - value) / (top - bottom)
+
+    ticks = "".join(
+        f'<path class="{"zero" if tick == 0 else "grid"}" d="M43 {y(tick):.1f}H531"/>'
+        f'<text x="19" y="{y(tick)+5:.1f}">{tick}</text>'
+        for tick in range(bottom, top + 1, 2)
+    )
+    points = " ".join(f"{43 + 488*(i+.5)/len(residuals):.2f},{y(v):.2f}" for i, v in enumerate(residuals))
+    return f"""
+<figure class="paper-figure station-errors">
+<figcaption><strong>Station reading minus curve</strong><span>Parts per million</span></figcaption>
+<svg viewBox="0 0 542 277" role="img" aria-label="Monthly differences fluctuate around zero in 1986–1991.
+In 1992–1997 the readings are {min(record.errors):.2f} to {max(record.errors):.2f} parts per million below the curve.">
+<rect class="held" x="287" y="0" width="244" height="246"/>
+<text x="165" y="24">Fitted months</text><text x="409" y="24">Hidden months</text>
+{ticks}<polyline class="observations" points="{points}"/>
+<text x="165" y="268">1986–1991</text><text x="409" y="268">1992–1997</text>
+</svg>
+<p>Zero means the curve hit the reading exactly. Below zero, the station recorded less CO₂ than the curve predicted.</p>
+</figure>"""
 
 
 def five_months(page: Page) -> str:
@@ -197,7 +348,9 @@ def six_years(empirical: Mapping[str, Any], station: Page) -> str:
 <div><h2>Can a program predict the noise?</h2>
 <p>The Mauna Loa record runs from 1959 to 1997. We fitted a curve to the first 33 years.
 It captured the rise in CO₂ and the seasonal cycle. Small differences remained, the kind we often call noise.</p>
-<p>We made an imitation using that curve plus noise from a random number generator.
+<p>Could we recognize a pattern in those differences if we knew one was there?
+To test the search we <a href="empirical.html#generator">made an imitation</a>.
+We kept the curve and replaced the differences with numbers from a random number generator.
 Give the generator the same starting number, or <em>seed</em>, and it repeats the same sequence.</p>
 <p>We hid the last six years of both records. We gave the same search program 512 seeds to try,
 including the one we used. We recorded its predictions before checking the answers.</p></div>
@@ -207,8 +360,8 @@ including the one we used. We recorded its predictions before checking the answe
 {value + curve.errors[feb]:.2f}. With the seed the program predicted {value + seeded.errors[feb]:.2f}.
 The hidden value was {value:.2f}. All {len(seeded.errors)} months matched to the last printed digit.</p>
 <p><strong>On the station record, it found no matching seed.</strong>
-The curve ran high every month. CO₂ rose over those six years, more slowly than the curve predicted.
-What did the curve miss?</p>
+The errors still had a pattern. The curve ran high every month for six years.
+What did it miss about the rise in CO₂?</p>
 <a class="more-link" href="empirical.html">Explore the two records →</a></div></section>"""
 
 

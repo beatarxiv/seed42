@@ -33,10 +33,12 @@ not committed.
 from __future__ import annotations
 
 import html
+import io
 import json
 import math
 import shutil
 import sys
+import tokenize
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from itertools import product
@@ -48,7 +50,9 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.dataset_pages import render_datasets  # noqa: E402
 from scripts.notebook import publish_notebook  # noqa: E402
-from scripts.front_page import Example, examples_index, homepage  # noqa: E402
+from scripts.front_page import (  # noqa: E402
+    Example, Replay, earlier_years, examples_index, homepage, station_chart,
+)
 from scripts.layout import THEME_INIT_JS, Area, header  # noqa: E402
 from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
@@ -1944,7 +1948,7 @@ def _fit_program(prefix: str, series: Mapping[str, Any], stage: Mapping[str, Any
     total = float(stage.get("two_part_mdl_bits", stage["total_bits"]))
     errors = float(stage.get("residual_bits", stage["patch_bits"]))
     return (
-        '<details><summary>See the program and its score</summary><div class="details-body">'
+        '<details><summary>Inspect this fitted program and its score</summary><div class="details-body">'
         '<div class="code-head">'
         f'<span class="sub" id="{prefix}-stage-name">{esc(stage["label"])}</span>'
         f'<button type="button" class="btn btn-sm" data-copy-target="{prefix}-program-code">Copy program</button>'
@@ -1975,6 +1979,45 @@ def _fit_program(prefix: str, series: Mapping[str, Any], stage: Mapping[str, Any
     )
 
 
+def compare_seeded_programs(record: Mapping[str, Any]) -> str:
+    """Show the original source and the independently fitted program for a completed example."""
+    original = record["generating_program"]
+    fitted = record["stages"][-1]["program_source"]
+
+    def numbers(source: str) -> list[tokenize.TokenInfo]:
+        return [t for t in tokenize.generate_tokens(io.StringIO(source).readline) if t.type == tokenize.NUMBER]
+
+    # The programs arrange the same terms differently. Compare the numeric literals, not their offsets.
+    shared = {Decimal(t.string) for t in numbers(original)} & {Decimal(t.string) for t in numbers(fitted)}
+
+    def highlight(source: str) -> str:
+        lines = source.splitlines(keepends=True)
+        starts = [0]
+        for line in lines:
+            starts.append(starts[-1] + len(line))
+        parts = []
+        cursor = 0
+        for token in numbers(source):
+            if Decimal(token.string) in shared:
+                continue
+            line, col = token.start
+            pos = starts[line - 1] + col
+            parts.extend((esc(source[cursor:pos]), f'<mark>{esc(token.string)}</mark>'))
+            cursor = pos + len(token.string)
+        return "".join(parts) + esc(source[cursor:])
+
+    return (
+        '<details id="programs" open><summary>Compare the two Seed42 programs for the seeded record</summary>'
+        '<div class="details-body"><div class="pair">'
+        '<div><h3>What we used to make the data</h3>'
+        f'<pre><code>{highlight(original)}</code></pre></div>'
+        '<div><h3>What the search found</h3>'
+        f'<pre><code>{highlight(fitted)}</code></pre></div></div>'
+        '<p>The R code above reproduces the first program. Seed42 rounds the output of each '
+        'program to two decimal places.</p></div></details>'
+    )
+
+
 def render_showcase_section(
     showcase: Mapping[str, Any] | None,
     bench: BenchmarkData | None,
@@ -1982,7 +2025,7 @@ def render_showcase_section(
     if showcase is None:
         return (
             '<section id="showcase">'
-            "<h1>Can you predict the noise?</h1>"
+            f"<h1>{esc(Example.SHOWCASE.title)}</h1>"
             '<div class="note-box">Run <code>python3 -m seed42.benchmark</code> and '
             "<code>python3 scripts/build_site.py</code> to generate "
             "<code>benchmarks/synthetic/fit_to_plant_showcase.json</code> for this example."
@@ -2089,19 +2132,30 @@ def render_showcase_section(
     hc = showcase.get("holdout_comparison") or {}
     noisy_held_exact = int((hc.get("noisy_plant") or {}).get("exact", noisy_stages[-1]["exact_withheld"]))
     unres_held_exact = int((hc.get("unresolved_source") or {}).get("exact", unresolved["stages"][-1]["exact_withheld"]))
+    first, last = noisy["seed_window"]
     return (
         '<section id="showcase">'
-        '<h1>Can you predict the noise?</h1>'
-        '<p class="lead">Imagine a town tracking its monthly water use in millions of liters. '
-        f'We invented two records for the town, each covering {n_total} months. Both rise over time '
-        'and follow the same seasonal pattern. What accounts for the small differences?</p>'
-        '<div class="prose">'
-        '<p>In one sequence we added three small waves. In the other we replaced those waves with '
-        'random draws from the statistics software R. The number that starts the generator, its <strong>seed</strong>, '
-        'determines every draw that follows.</p>'
-        f'<p>We fitted curves to the first {n_vis} months and hid the last {n_held}. Could a program '
-        'recover the seed from the visible numbers and predict even the irregular part of the hidden ones?</p>'
-        '</div>'
+        f'<h1>{esc(Example.SHOWCASE.title)}</h1>'
+        '<p class="lead">A model can miss every value you ask it to predict, even when a short formula '
+        'determines the whole record. How could you tell what it overlooked?</p>'
+        '<div class="spread case-study" id="generator"><div>'
+        '<h2>One town, two invented records</h2>'
+        '<p>Imagine a town measuring its monthly water use in millions of liters. '
+        f'We made two versions of the same {n_total} months. In both, water use rises over time '
+        'and follows the same seasonal cycle. Only the small deviations from that curve differ.</p>'
+        '<p><strong>Three small waves.</strong> We added three repeating signals. Their peaks '
+        'come at different times, so their sum looks irregular. Every value follows a formula.</p>'
+        f'<p><strong>Seeded noise.</strong> We replaced those waves with random draws from R. '
+        f'Start the generator with seed {noisy["generating_seed"]} and you get exactly the same draws again.</p>'
+        '<p>Run the R code to reproduce both records. Each row is one month. The first column uses '
+        'the waves and the second uses the seed.</p></div>'
+        f'{Replay.SEASONAL.render("How we made both records")}</div>'
+        '<div class="prose"><h2>What did the search get to try?</h2>'
+        f'<p>We fitted seasonal curves to the first {n_vis} months of each record and saved the '
+        f'last {n_held} for a check. On the waves record we stopped there. On the seeded record we '
+        f'also let the search try R’s normal draws with seeds {first} through {last}.</p>'
+        '<p>We chose which patterns to look for. Watch how that choice affects what we can explain.</p></div>'
+        f'{compare_seeded_programs(noisy)}'
         '<div class="panel">'
         '<h2>Try the two records</h2>'
         '<p>Start with <strong>Seeded noise</strong>. Watch the prediction for the first hidden month '
@@ -2137,16 +2191,15 @@ def render_showcase_section(
         f'{_fit_program("sc", noisy, init_stage, "data/fit_to_plant_showcase.json")}'
         '</div>'
         '<div class="prose">'
-        '<h2>Why give the program a record we made up?</h2>'
-        '<p>We know the answer. We gave the search the right kind of generator and a range of seeds '
-        f'that included the one we used. The final program matched <strong>{noisy_held_exact} of {n_held}</strong> '
-        'hidden values to the last printed digit. We fixed its predictions before checking them.</p>'
-        f'<p>The curve for the other record matched <strong>{unres_held_exact} of {n_held}</strong>. '
-        'It stopped at the yearly and six-month cycles. The three smaller waves are still there in the errors. '
-        'Another program could try to recover them.</p>'
-        '<p>We call this test <strong>Fit-to-Plant</strong>. Keep the part a program explains, '
-        'replace the rest with a process you know, and see whether a search finds it. '
-        '<a href="empirical.html">Try the same idea with atmospheric CO<sub>2</sub> at Mauna Loa.</a></p>'
+        '<h2>When is it too soon to call the rest noise?</h2>'
+        f'<p>The search found the seed and predicted <strong>{noisy_held_exact} of {n_held}</strong> '
+        'hidden values exactly. We recorded its predictions before checking them.</p>'
+        f'<p>On the other record the curve matched <strong>{unres_held_exact} of {n_held}</strong>. '
+        'If we called what remained random, we would miss three perfectly regular signals. '
+        'We never asked this model to look for their frequencies.</p>'
+        '<p>On <a href="empirical.html">the real CO₂ record at Mauna Loa</a>, we have no formula '
+        'to check our answer against. One thing we can do is look for regularities in the errors '
+        'and try writing a program that explains them.</p>'
         '</div>'
         '<details><summary>Compare errors and description lengths across stages</summary>'
         f'<div class="details-body">{frontier_html}</div></details>'
@@ -2177,7 +2230,16 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     leftover_corr = lag1_correlation([float(v) for v in init_stage["residuals"][:n_vis]])
     annual = next(s for s in real_stages if s["stage"] == "quad_plus_1_harmonic")
     twin_final = twin["stages"][-1]
-    high_count = sum(float(v) < 0 for v in init_stage["residuals"][n_vis:])
+    errors = [-float(v) for v in init_stage["residuals"][n_vis:]]
+    seed = twin["generating_seed"]
+    first, last = twin["seed_window"]
+    feb = n_vis + 1
+    made = run_program(twin["generating_program"]).values[feb]
+    recovered = run_program(twin_final["program_source"]).values[feb]
+    if (seed != twin["blind_solver_seed"] or made == recovered
+            or round(made, 2) != round(recovered, 2) or round(made, 2) != twin["target_values"][feb]):
+        raise ValueError("Check the February 1992 example against the two programs")
+    station = f'datasets/{esc(real["target"]["digest"][:16])}/'
     stage_pills = _fit_stage_buttons(
         twin["stages"], attribute="data-emp-stage", selected=init_idx, available=len(real_stages)
     )
@@ -2236,16 +2298,56 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
     return (
         '<section id="empirical">'
         '<h1>Six years of CO<sub>2</sub> at Mauna Loa</h1>'
-        '<p class="lead">Suppose we only had the monthly carbon dioxide record through December 1991. '
-        'How well could we predict the next six years, down to the last printed digit?</p>'
-        '<div class="prose">'
-        '<p>One record comes from the Mauna Loa observatory in Hawaii. It gives the average amount of '
-        'CO<sub>2</sub> in the air each month in parts per million (ppm). We made a second record by '
-        'fitting a curve to the trend and seasonal changes through 1991, then adding random numbers generated by the statistics software R.</p>'
-        f'<p>The search saw the first {n_vis} months of each record (1959&ndash;1991). We kept the final '
-        f'{n_held} months (1992&ndash;1997) aside to check its predictions. Both sets of values are printed to 0.01 ppm.</p>'
-        '</div>'
-        '<div class="panel">'
+        '<p class="lead">A curve that tracked atmospheric carbon dioxide for 33 years ran high for the '
+        'next six. What did it miss about the rise in CO₂?</p>'
+        '<nav class="study-nav" aria-label="In this example">'
+        '<a href="#generator">How we tested the search</a>'
+        '<a href="#forecasts">Compare forecasts</a>'
+        '<a href="#earlier">Check earlier years</a></nav>'
+        '<div class="spread case-study"><div><h2>A pattern in the errors</h2>'
+        f'<p>The <a href="{station}">Mauna Loa record</a> gives the monthly average concentration of '
+        'CO₂ in the air in Hawaii, in parts per million (ppm). We set aside 1992–1997 and fitted a rising '
+        'curve with yearly and six-month cycles to 1959–1991.</p>'
+        f'<p>In February 1992 the curve predicted {real["target_values"][feb]+errors[1]:.2f} ppm. '
+        f'The record says {real["target_values"][feb]:.2f}. A difference of {errors[1]:.2f} ppm '
+        'is easy to dismiss as noise.</p>'
+        f'<p>What stands out is the direction. <strong>All {n_held} readings were below the curve</strong>, '
+        f'by an average of {math.fsum(errors)/n_held:.2f} ppm. The errors themselves carry information.</p></div>'
+        f'{station_chart(real)}</div>'
+        '<div class="spread case-study" id="generator"><div>'
+        '<h2>Would a simulation leave a trace?</h2>'
+        '<p>Before we trust a search for patterns in those errors, we want to see it find one '
+        'we know is there. We chose a pattern that looks like random noise. Would the search '
+        'recognize it after we rounded the numbers and it fitted its own curve?</p>'
+        '<p>We kept the curve we fitted to the station data. In place of each actual difference, '
+        f'we added a draw from a random number generator with seed <strong>{seed}</strong>. '
+        f'The seed fixes the entire sequence. We subtracted the mean of all {n_total} draws and multiplied by '
+        f'{empirical["empirical_residual_sd"]:.2f} ppm to give the fluctuations about the same size '
+        'as the original errors. We rounded each result to 0.01 ppm.</p>'
+        '<p>That recipe is the imitation’s <em>data-generating process</em>. '
+        'Run this R version to print one value per month, starting in January 1959.</p></div>'
+        f'{Replay.MAUNA_LOA.render("How we made the imitation")}</div>'
+        '<div class="prose"><h2>What could the search recover?</h2>'
+        f'<p>For each record we gave the search its length and the first {n_vis} values. '
+        'It fitted a seasonal curve and compared the errors with sequences of random numbers. '
+        f'It could try three kinds of draws and seeds {first} through {last}. We deliberately '
+        'included the right combination.</p>'
+        '<p>With that many sequences to try, one might fit the visible data by chance. '
+        f'We made the program commit to predictions for the final {n_held} months before it saw them. '
+        'Could it follow every wiggle six years beyond the data it had used?</p>'
+        f'<p><strong>On the imitation the search found seed {seed}.</strong> It reproduced '
+        f'all {int(twin_final["exact_withheld"])} hidden values to the last digit. '
+        'The rounding left enough information to recover this sequence.</p>'
+        f'<p>Three coefficients differ slightly. We’ve highlighted them in the programs below. For February 1992 '
+        f'our program gave <strong>{made:.6f}</strong> and the search gave <strong>{recovered:.6f}</strong>. '
+        f'Both print as <strong>{twin["target_values"][feb]:.2f}</strong>. '
+        f'All {n_total} printed values agree, yet they leave room for different coefficients.</p>'
+        '<p><strong>On the station record the search found no matching seed.</strong> '
+        'We know it can find the particular pattern we put in the imitation. Other patterns in '
+        'the measurements could still be hiding in the errors. '
+        '<a href="#earlier">Go back to the station readings ↓</a></p></div>'
+        f'{compare_seeded_programs(twin)}'
+        '<div class="panel" id="forecasts">'
         '<h2>Compare the forecasts</h2>'
         '<p>Look at the shaded years on the <strong>Station record</strong>. Are the predictions high or low? '
         'Switch to <strong>Synthetic record</strong> and try <strong>Add seeded noise</strong> to see what changes '
@@ -2276,25 +2378,20 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
         f'<div class="svg-box" id="emp-residuals-wrap">{resid_svg}</div>'
         f'{_fit_program("emp", real, init_stage, "data/mauna_loa_showcase.json")}'
         '</div>'
+        f'{earlier_years(real)}'
         '<div class="prose">'
-        '<h2>What did we learn from the misses?</h2>'
-        f'<p>On the station record, the stage {init_idx + 1} curve ran high in <strong>{high_count} of {n_held} '
-        'hidden months</strong>. Even in the years used to fit the curve, errors tended to persist from month to month '
-        f'(correlation {leftover_corr:.2f}). CO₂ rose over those six years, more slowly than the curve predicted. '
-        'This comparison leaves the cause of the overestimates open.</p>'
-        f'<p>On the synthetic record, the search found R seed {int(twin["blind_solver_seed"])} and predicted '
-        f'<strong>{int(twin_final["exact_withheld"])} of {n_held} hidden months</strong> exactly. '
-        'We gave the search three ways to generate random draws and seeds 1 through 512, including the one we used. '
-        'We recorded the final predictions before checking them. '
-        '<a href="notebook/predicting-noise.html">See the first four predictions and how the test worked.</a></p>'
         '<h2>Which curve tells the shorter story?</h2>'
+        '<p>Even before 1992, the errors in the station record tended to persist from one month '
+        f'to the next (correlation {leftover_corr:.2f}). A model that captures that pattern might '
+        'describe the measurements more economically.</p>'
         '<p>Count the bits needed for the program and for correcting all its errors. '
         f'On the station record, the curve with a yearly cycle saves <strong>{float(annual["two_part_bits_saved"]):,.0f} '
         'bits</strong> compared with storing the numbers directly. Adding a six-month cycle reduces the error '
         f'but costs more than it saves. The saving falls to <strong>{float(init_stage["two_part_bits_saved"]):,.0f} bits</strong>.</p>'
         f'<p>On the synthetic record, adding the seed brings the saving to <strong>{float(twin_final["two_part_bits_saved"]):,.0f} '
         'bits</strong>. The program can now regenerate every fluctuation.</p>'
-        f'<p>After seeing all {n_total} months, an agent found a shorter description of the station record. '
+        f'<p>After seeing all {n_total} months, an agent found a shorter description of the station record '
+        'by allowing the slope to change and giving each month its own adjustment. '
         'That includes the six years we hid in this experiment. '
         f'<a href="datasets/{esc(real["target"]["digest"][:16])}/history.html#leaderboard">Compare the programs</a> '
         'or <a href="notebook/worth-one-bit.html">read what the score tells us</a>.</p>'
@@ -2800,7 +2897,9 @@ def render_benchmark_section(bench: BenchmarkData | None) -> str:
     return (
         '<section id="benchmark">'
         '<h1>How often does the search succeed?</h1>'
-        f'<p class="lead">We made {seeded_tot} samples with seeded random number generators and '
+        '<p class="lead">Before interpreting a match in a published record, we need to know how easily '
+        'a search can make two mistakes. It can miss a seed we used or report one where we used none.</p>'
+        f'<p>We made {seeded_tot} samples with seeded random number generators and '
         f'{ctrl_tot} controls without a planted seed.{window} We hid some values in each sample '
         'and recorded predictions before checking the answers.</p>'
         '<p>A successful program must take less space than the numbers themselves and reproduce '
@@ -3033,12 +3132,15 @@ def build_record_index(
     if has_showcase:
         lines.append(
             "- [data/fit_to_plant_showcase.json](data/fit_to_plant_showcase.json): "
-            "Two synthetic seasonal series, one with small waves and one with seeded noise. See [the comparison](showcase.html)."
+            "Two synthetic seasonal series, one with small waves and one with seeded noise. "
+            "See [the comparison](showcase.html) or [generate both in R](data/seasonal.R)."
         )
     if has_empirical:
         lines.append(
             "- [data/mauna_loa_showcase.json](data/mauna_loa_showcase.json): "
-            "The Mauna Loa CO2 record (1959–1997, R datasets::co2) and a seeded imitation. See [the predictions](empirical.html)."
+            "The Mauna Loa CO2 record (1959–1997, R datasets::co2) and a seeded imitation. "
+            "See [the predictions](empirical.html), [generate the imitation in R](data/mauna-loa.R) "
+            "or [check earlier dates in R](data/station.R)."
         )
     lines.append("")
     lines.append("### Open Challenges (seed42-plant-challenge/1)")
@@ -3146,10 +3248,13 @@ def export_site_assets(
     has_showcase = SHOWCASE_PATH.is_file()
     if has_showcase:
         shutil.copyfile(SHOWCASE_PATH, data_dir / "fit_to_plant_showcase.json")
+        shutil.copyfile(Replay.SEASONAL.path, data_dir / Replay.SEASONAL.value)
 
     has_empirical = EMPIRICAL_SHOWCASE_PATH.is_file()
     if has_empirical:
         shutil.copyfile(EMPIRICAL_SHOWCASE_PATH, data_dir / "mauna_loa_showcase.json")
+        shutil.copyfile(Replay.MAUNA_LOA.path, data_dir / Replay.MAUNA_LOA.value)
+        shutil.copyfile(Replay.STATION.path, data_dir / Replay.STATION.value)
 
     if OG_CARD_SRC.is_file():
         shutil.copyfile(OG_CARD_SRC, site / "og-card.png")
@@ -3263,7 +3368,7 @@ def publish_site(
         (site / path).write_text(document(title, content, area, rel), encoding="utf-8")
 
     publish("index.html", "What produced these numbers?", homepage(pages, empirical, len(board)), Area.HOME)
-    publish("examples.html", "Worked examples", examples_index(), Area.EXAMPLES)
+    publish("examples.html", "Worked examples", examples_index(empirical), Area.EXAMPLES)
     publish("challenges.html", "Open challenges", render_challenges_section(board, solved), Area.DATA)
     participate = render_participation(has_showcase, has_summary)
     publish("participate.html", "Participate", participate, Area.PARTICIPATE)
