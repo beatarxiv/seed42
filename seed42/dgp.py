@@ -72,8 +72,11 @@ class Dataset:
             raise DGPError("invalid positions for the visible observations")
 
     @classmethod
-    def complete(cls, target: Target) -> Dataset:
+    def from_target(cls, target: Target) -> Dataset:
+        """Use a complete target. For challenges, use BoardEntry.dataset to keep the gaps."""
         return cls(target.digest, target, target.shape, tuple(range(len(target.values))))
+
+    complete = from_target  # Original spelling.
 
     def observations(self) -> dict[str, object]:
         """Project only numbers and their interpretation. Even source IDs can give away a DGP."""
@@ -221,8 +224,14 @@ def load_dgp(path: Path) -> DGP:
     return parse_dgp(read_record(path))
 
 
-def score_dgp(dataset: Dataset, program: Program) -> Score:
-    """Charge every byte including inline patches. Only the visible residuals are knowable."""
+def score_dgp(dataset: Dataset, program: DGP | Program | str) -> Score:
+    """Score a bound record, compiled program or source. residual_steps keeps gaps as None."""
+    if isinstance(program, DGP):
+        if program.dataset != dataset.digest:
+            raise DGPError("wrong dataset digest")
+        program = program.program
+    if isinstance(program, str):
+        program = parse_program(program)
     if dataset.target.rounding is RoundingRule.INTERVAL:
         raise DGPError("a program needs a single rounding rule")
     if math.prod(dataset.shape) > MAX_VECTOR_LEN:
@@ -270,9 +279,7 @@ def main(
         name = f"datasets/{dgp.dataset[:16]}/observations.json"
         data = read(name) if read else (Path("site") / name).read_bytes()
         dataset = Dataset.from_observations(json.loads(data))
-        if dataset.digest != dgp.dataset:
-            raise DGPError("wrong dataset digest")
-        result = score_dgp(dataset, parse_program(dgp.program))
+        result = score_dgp(dataset, dgp)
         print(json.dumps({"dataset": dgp.dataset, "scorer_sha256": scorer_sha256(),
                           **result.report(residuals=args.residuals)}, allow_nan=False))
     except (KeyError, FileNotFoundError) as exc:

@@ -180,6 +180,7 @@ class Page:
             })
         write_json(folder / "history.json", {
             "dataset": self.data.digest,
+            "title": self.title,
             "scorer_sha256": scorer_sha256(),
             "source": self.source,
             "provenance": self.data.target.source.to_dict(),
@@ -205,7 +206,7 @@ def challenge_page(entry: BoardEntry) -> Page:
 
 
 def target_page(path: Path, target: Target, *, directory: str = "../../data/targets") -> Page:
-    data = Dataset.complete(target)
+    data = Dataset.from_target(target)
     # A contributor's citation, filename or selection may contain an answer.
     # Only curated context belongs on the independent path.
     context_path = ROOT / "docs" / "datasets" / f"{target.digest[:16]}.txt"

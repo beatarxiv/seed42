@@ -14,7 +14,7 @@ from scripts.dataset_pages import render_datasets
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from seed42.certificate import load_certificate
 from seed42.challenges import BoardEntry
-from seed42.dgp import DGP, MAX_RECORD_BYTES, Dataset, DGPError, Note, load_dgp, load_note, parse_dgp
+from seed42.dgp import DGP, MAX_RECORD_BYTES, Dataset, DGPError, Note, load_dgp, load_note, parse_dgp, score_dgp
 from seed42.plant import PlantSpec, make_plant_from_program
 from seed42.program import parse_program
 from seed42.score import ResidualFamily
@@ -44,7 +44,11 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     cmd = [sys.executable, "-I", "score.pyz", path.name, "--residuals"]
     report = json.loads(subprocess.check_output(cmd, cwd=tmp_path))
     assert report["dataset"] == challenge.challenge_digest
-    assert report["scorer_sha256"] == json.loads((directory / "history.json").read_text())["scorer_sha256"]
+    history = json.loads((directory / "history.json").read_text())
+    assert (history["title"], history["scorer_sha256"]) == (sample["title"], report["scorer_sha256"])
+    score = score_dgp(page.data, source)
+    assert score == score_dgp(page.data, load_dgp(path)) == score_dgp(page.data, parse_program(source))
+    assert (score.total_bits, list(score.residual_steps)) == (report["total_bits"], report["residual_steps"])
     assert (report["visible"], report["exact"]) == (6, 5)
     assert report["residual_steps"] == [0, 0, None, 0, 10, None, 0, 0]
     assert report["exact_before_patches"] == 6
@@ -96,6 +100,9 @@ def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Pa
     export_datasets(site, pages)
     render_datasets(site, pages, "")
     folder = site / "datasets" / pin[:16]
+    data = Dataset.from_target(load_target(public))
+    assert [float(v) for v in data.target.values] == [0.5] * 3
+    assert data.observations()["values"] == ["0.50"] * 3
     history = json.loads((folder / "history.json").read_text())
     assert history["dataset"] == pin
     assert history["programs"] == []

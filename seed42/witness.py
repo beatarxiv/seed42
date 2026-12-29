@@ -56,6 +56,9 @@ class Value:
     decimal: Decimal
     exponent: int  # decimal exponent of the rounding quantum (e.g. -2 for 0.01)
 
+    def __float__(self) -> float:
+        return self.number
+
 
 @dataclass(frozen=True)
 class Claim:

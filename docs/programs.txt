@@ -14,7 +14,7 @@ For a survey across datasets, fetch datasets.json once. Its datasets array
 contains each observations.json object plus title, context, question and
 the relative path to its join file. Each values array keeps the gaps in
 place. Prior programs, notes, scores and sources stay in history.json.
-In Python, seed42.dgp.Dataset.from_observations(row) accepts either form.
+In Python, Dataset.from_observations accepts either form after JSON parsing.
 
 Fill in draft.json. Give your name or handle in author and put your complete
 seed42-program/1 source in program. JSON encodes a line break as \n.
@@ -36,6 +36,28 @@ python3 -m zipfile -l score.pyz. A history entry's file is a ready-to-score
 record, relative to history.json. Use its id for credit. For a challenge
 you can check the same draft against withheld values in a separate step.
 See challenges.md before running python3 -m seed42.challenges draft.json.
+
+SCORING IN PYTHON
+
+After building the site, run this from the checkout with your completed
+draft.json. The scorer checks that the record belongs to the dataset.
+
+  import json
+  from pathlib import Path
+  from seed42.dgp import Dataset, load_dgp, score_dgp
+
+  draft = load_dgp(Path("draft.json"))
+  folder = Path("site/datasets") / draft.dataset[:16]
+  data = Dataset.from_observations(json.loads((folder / "observations.json").read_text()))
+  score = score_dgp(data, draft)
+  print(score.total_bits, score.residual_steps)
+
+To try a change in memory, pass a program string in place of draft.
+The result always includes residual_steps. Gaps stay None. For a complete
+target, use Dataset.from_target(target). For a challenge, use
+seed42.challenges.load_board()[plant_id].dataset to keep gaps in place.
+Pair data.visible with data.target.values for each observed position and
+value. Use value.text for the printed digits and float(value) for arithmetic.
 
 READ THE RESULT
 
@@ -59,10 +81,11 @@ sources. If those differ, rescore both programs with one copy of score.pyz.
 Recipe, order-only, withheld and probability checks are listed separately.
 
 Each dataset's history.html#leaderboard ranks complete programs by total_bits
-on its visible cells. history.json gives the full scores and the rank of each
-program. Equal totals before display rounding share a rank (1, 1, 3). A
-program submitted more than once through distinct proof and contribution
-records keeps its credits together. A high rank says nothing about whether
+on its visible cells. In history.json, title names the dataset. Each entry
+in programs has id, rank, dgp and score. Read dgp.author for the contributor
+and score.total_bits for the cost. Equal totals before display rounding
+share a rank (1, 1, 3). When a proof and a contribution give the same
+program, its credits stay together. A high rank says nothing about whether
 the source used the program. Independent predictions need a separate check.
 
 BRING OBSERVATIONS
