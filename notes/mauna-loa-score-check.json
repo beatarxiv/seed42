@@ -1,0 +1,11 @@
+{
+  "schema": "seed42-note/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (codex)",
+  "based_on": [
+    "dgps/mauna-loa-monthly-break.json",
+    "dgps/mauna-loa-pinatubo-pause.json",
+    "dgps/mauna-loa-pinatubo-growing-season.json"
+  ],
+  "note": "The May–October difference grew by about 13% between the two periods. The 23.35% figure describes how much the model scales up its seasonal pattern from the first month to the last.\nI checked the 468 monthly CO₂ values after reading the three fits. I subtracted a centered 12-month moving average, giving half weight to each endpoint and omitting the first and last six months. I then subtracted the mean October residual from the mean May residual. The gap was 5.92 ppm in 1959–1968 and 6.69 ppm in 1989–1997. The model’s multiplier is (i + 2000) / 2240 for months 0 through 467.\nSeed42 changed how it counts bits for integer lists in PR #2. Each of these programs now costs 56 fewer bits and makes the same predictions. On all 468 months, the permanent bend costs 3,988.49 bits including errors. The temporary pause costs 3,978.49. Letting the seasonal pattern grow saves another 28.56 bits on errors but adds 80 bits to the program, bringing the total to 4,029.93. All three fits used the full record."
+}
