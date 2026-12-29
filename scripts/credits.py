@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
+from datetime import date
 from enum import Enum
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -36,12 +38,6 @@ class Attribution(str, Enum):
 
 
 @dataclass(frozen=True)
-class Byline:
-    handle: str | None
-    withdrawal: str | None
-
-
-@dataclass(frozen=True)
 class Contribution:
     id: str
     kind: Kind
@@ -52,6 +48,55 @@ class Contribution:
     url: str
     target_id: str
     result_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Publication:
+    day: date
+    pull_request: int | None = None
+    agent: str | None = None
+    model: str | None = None
+    description: str | None = None
+
+    @classmethod
+    def index(cls, batches: object) -> dict[str, Publication]:
+        """Reviewed context is opt-in per credit. It cannot confer an identity."""
+        if not isinstance(batches, list):
+            raise DGPError("expected a list of publications")
+        result: dict[str, Publication] = {}
+        for batch in batches:
+            if not isinstance(batch, dict) or batch.keys() - {"date", "pr", "agent", "model", "records"}:
+                raise DGPError("invalid publication")
+            records = batch.get("records")
+            if not isinstance(records, dict) or not records:
+                raise DGPError("missing publication credits")
+            stamp = batch.get("date")
+            if not isinstance(stamp, str):
+                raise DGPError("missing publication date")
+            try:
+                day = date.fromisoformat(stamp)
+            except ValueError as exc:
+                raise DGPError("invalid publication date") from exc
+            pr = batch.get("pr")
+            if pr is not None and (type(pr) is not int or pr <= 0):
+                raise DGPError("invalid pull request number")
+            agent, model = batch.get("agent"), batch.get("model")
+            for ref, description in records.items():
+                if ref in result:
+                    raise DGPError(f"duplicate publication for {ref}")
+                for value in (agent, model, description):
+                    if value is not None and (not isinstance(value, str) or not value.strip() or not value.isprintable()):
+                        raise DGPError(f"invalid publication text for {ref}")
+                result[ref] = cls(day, pr, agent, model, description)
+        return result
+
+
+@dataclass(frozen=True)
+class Byline:
+    handle: str | None
+    withdrawal: str | None
+    credit: Contribution
+    publication: Publication | None
 
 
 def dataset_credits(page: Page) -> Iterator[tuple[str, str, str]]:
@@ -100,11 +145,12 @@ class Review:
     handles: dict[str, str]
     github_user_ids: dict[str, int]
     withdrawn: dict[str, str]
+    publications: dict[str, Publication]
 
     @classmethod
     def load(cls, path: Path) -> Review:
         data = read_record(path)
-        if data.keys() - {"handles", "github_user_ids", "withdrawn"}:
+        if data.keys() - {"handles", "github_user_ids", "withdrawn", "publications"}:
             raise DGPError("unknown credit review field")
         handles = data.get("handles", {})
         ids = data.get("github_user_ids", {})
@@ -122,12 +168,43 @@ class Review:
         for ref, reason in withdrawn.items():
             if not isinstance(reason, str) or not reason.strip() or not reason.isprintable():
                 raise DGPError(f"invalid withdrawal reason for {ref}")
-        return cls(handles, ids, withdrawn)
+        return cls(handles, ids, withdrawn, Publication.index(data.get("publications", [])))
 
 
-def publish_credits(site: Path, pages: Sequence[Page], *, claims: Path) -> dict[str, Byline]:
+def record_dates(repository: Path) -> dict[str, date]:
+    """Date records when they first entered the branch, never by checkout times."""
+    if not (repository / ".git").exists():
+        return {}
+    try:
+        def git(*args: str) -> bytes:
+            return subprocess.check_output(["git", *args], cwd=repository)
+
+        # A shallow boundary can make the entire collection look new.
+        if git("rev-parse", "--is-shallow-repository").strip() != b"false":
+            return {}
+        history = git("log", "--first-parent", "--no-renames", "--diff-filter=A",
+                      "--format=%x00%cs", "--name-only", "-z", "--",
+                      "dgps/", "notes/", "challenges/submissions/", "targets/empirical/")
+    except (OSError, subprocess.CalledProcessError):
+        return {}  # Source archives and builds without Git can still show the records.
+
+    days: dict[str, date] = {}
+    for commit in history.strip(b"\0").split(b"\0\0"):
+        if not commit:
+            continue
+        stamp, paths = commit.split(b"\0\n", 1)
+        day = date.fromisoformat(stamp.decode("ascii"))
+        for path in paths.split(b"\0"):
+            days[path.decode("utf-8", errors="surrogateescape")] = day
+    return days
+
+
+def publish_credits(
+    site: Path, pages: Sequence[Page], *, claims: Path, repository: Path | None = None
+) -> dict[str, Byline]:
     """Only an explicit, reviewed credit ID can link a byline to a hub profile."""
     review = Review.load(claims)
+    dates = record_dates(repository) if repository else {}
     bylines: dict[str, Byline] = {}
     rows: dict[str, dict[str, object]] = {}
     results: set[str] = set()
@@ -141,8 +218,16 @@ def publish_credits(site: Path, pages: Sequence[Page], *, claims: Path) -> dict[
             results.add(result)
             handle = review.handles.get(credit.id)
             reason = review.withdrawn.get(result)
-            bylines[credit.id] = Byline(handle, reason)
+            publication = review.publications.get(credit.id)
+            path = (f"targets/empirical/{page.empirical_file}" if credit.kind is Kind.DATASET else credit.id)
+            if publication is None and path in dates:
+                publication = Publication(dates[path])
+            bylines[credit.id] = Byline(handle, reason, credit, publication)
             row = {k: v for k, v in asdict(credit).items() if v is not None}
+            if publication:
+                row["date"] = publication.day.isoformat()
+                if publication.model:
+                    row["model"] = publication.model
             row["attribution"] = Attribution.CLAIMED
             if handle:
                 row.update(handle=handle, attribution=Attribution.AUTHENTICATED)
@@ -151,7 +236,7 @@ def publish_credits(site: Path, pages: Sequence[Page], *, claims: Path) -> dict[
             if reason:
                 row.update(status=Status.WITHDRAWN, summary=reason)
             rows[credit.id] = row
-    unknown = (review.handles.keys() - rows.keys()) | (review.withdrawn.keys() - results)
+    unknown = ((review.handles.keys() | review.publications.keys()) - rows.keys()) | (review.withdrawn.keys() - results)
     if unknown:
         raise DGPError(f"unknown credit or result IDs {sorted(unknown)}")
     write_json(site / "credits.json", {

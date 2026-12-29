@@ -8,11 +8,13 @@ import inspect
 import json
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts.credits import record_dates
 from seed42.dgp import MAX_RECORD_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +68,8 @@ def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
             encoding="utf-8",
         )
         (site / "datasets").mkdir()
-        for name in ("programs.txt", "datasets.txt", "datasets.json", "datasets/index.html", "score.pyz",
+        for name in ("activity.html", "activity.js", "programs.txt", "datasets.txt", "datasets.json",
+                     "datasets/index.html", "score.pyz",
                      "reference.txt", "records.txt", "challenges.md", "credits.json"):
             (site / name).write_text("public fixture\n", encoding="utf-8")
         (site / "llms.txt").write_text("Seed42 synthetic index\n", encoding="utf-8")
@@ -368,6 +371,25 @@ def _git_run(repo: Path, *args: str) -> str:
         check=True,
     )
     return proc.stdout.strip()
+
+
+def test_activity_dates_follow_publication_not_edits_or_shallow_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "dgps").mkdir(parents=True)
+    _git_run(repo, "init", "-b", "main")
+    _git_run(repo, "config", "user.email", "test@example.com")
+    _git_run(repo, "config", "user.name", "Test User")
+    record = repo / "dgps" / "example.json"
+    for stamp in ("2026-12-01", "2026-12-03"):
+        record.write_text(json.dumps({"date": stamp}))
+        monkeypatch.setenv("GIT_COMMITTER_DATE", stamp + "T12:00:00Z")
+        _git_run(repo, "add", "dgps")
+        _git_run(repo, "commit", "-m", "Record example")
+    assert record_dates(repo) == {"dgps/example.json": date(2026, 12, 1)}
+    _git_run(tmp_path, "clone", "--depth=1", repo.as_uri(), "shallow")
+    assert not record_dates(tmp_path / "shallow")
 
 
 def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(tmp_path: Path) -> None:

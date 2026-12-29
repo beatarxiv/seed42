@@ -8,7 +8,7 @@ from html import escape
 from pathlib import Path
 
 from scripts.credits import Byline, dataset_credits
-from scripts.layout import THEME_INIT_JS, Area, agent_invitation, header
+from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, header
 from scripts.publish_datasets import Page
 from seed42.target import RoundingRule
 
@@ -226,6 +226,11 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
         credit = bylines.get(ref)
         if credit and credit.handle:
             label = f'<a href="https://beatarxiv.org/contributors/{escape(credit.handle)}/">{label}</a>'
+        if credit and credit.publication and credit.publication.agent:
+            source = credit.publication
+            label += f' with {escape(credit.publication.agent)}'
+            if source.pull_request:
+                label += f' · <a href="{GITHUB_URL}/pull/{source.pull_request}">PR #{source.pull_request}</a>'
         if credit and credit.withdrawal:
             label += f' · Withdrawn · {escape(credit.withdrawal)}'
         return label

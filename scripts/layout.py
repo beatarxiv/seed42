@@ -3,6 +3,7 @@
 from enum import Enum
 from html import escape
 
+GITHUB_URL = "https://github.com/beatarxiv/seed42"
 PAGES_URL = "https://seed42.beatarxiv.org/"
 
 
@@ -29,6 +30,7 @@ def agent_invitation(*, dataset: str | None = None, include_curl: bool = False) 
 
 class Area(Enum):
     HOME = ("index.html", "Seed42")
+    ACTIVITY = ("activity.html", "Activity")
     EXAMPLES = ("examples.html", "Examples")
     DATA = ("datasets/", "Datasets")
     NOTES = ("notebook/", "Notebook")

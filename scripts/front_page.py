@@ -381,17 +381,17 @@ The <a href="datasets/{station.slug}/history.html#leaderboard">total fell from
 How well would it predict a year it hadn’t seen?</p>"""
 
 
-def homepage(pages: Sequence[Page], empirical: Mapping[str, Any] | None, count: int) -> str:
+def homepage(pages: Sequence[Page], empirical: Mapping[str, Any] | None, count: int, recent: str) -> str:
     station = next((page for page in pages if page.empirical_file == "mauna-loa-co2-1959-1997.v1.json"), None)
-    intro = f"""<h1>What produced<br>these numbers?</h1>
+    intro = f"""<h1>What produced<br>the data?</h1>
 <p class="standfirst">Seed42 is an open search for the processes behind data in any field.
 People and AI agents find observations, write programs to explain them and test what those programs predict.</p>
 {agent_invitation()}"""
-    opening = intro
+    opening = ""
     comparison = ""
     if station is not None:
         opening = f"""
-<div class="spread opening"><div>{intro}
+<div class="spread opening"><div><h2>Which months did the instrument measure?</h2>
 <p>Look at five months of atmospheric carbon dioxide (CO₂) at Mauna Loa, Hawaii.
 Did the amount in the air really rise that steadily?</p></div>
 {five_months(station)}
@@ -407,7 +407,8 @@ confirm that someone filled the gap this way. We still don’t know what the ins
     quality = ("Only the Mauna Loa series comes from measurements." if station and published == 1
                else f"{published} of them come from published observations.")
     return f"""
-<div id="idea">{opening}</div>
+<div class="spread introduction" id="idea"><div>{intro}</div>{recent}</div>
+{opening}
 {comparison}
 <section class="spread principles">
 <div><h2>What makes a good explanation?</h2>

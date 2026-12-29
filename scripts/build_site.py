@@ -48,13 +48,14 @@ from typing import Any, Mapping, Sequence
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from scripts.credits import publish_credits  # noqa: E402
+from scripts.activity import activity_page, recent_work, updates  # noqa: E402
+from scripts.credits import Byline, publish_credits  # noqa: E402
 from scripts.dataset_pages import render_datasets  # noqa: E402
 from scripts.notebook import publish_notebook  # noqa: E402
 from scripts.front_page import (  # noqa: E402
     Example, Replay, earlier_years, examples_index, homepage, station_chart,
 )
-from scripts.layout import PAGES_URL, THEME_INIT_JS, Area, agent_invitation, header  # noqa: E402
+from scripts.layout import GITHUB_URL, PAGES_URL, THEME_INIT_JS, Area, agent_invitation, header  # noqa: E402
 from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
@@ -93,7 +94,6 @@ DECISIONS_TARGET = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
 DECISIONS_STUDY = ROOT / "benchmarks" / "synthetic" / "decisions.questions.json"
 EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
 OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
-GITHUB_URL = "https://github.com/beatarxiv/seed42"
 
 FAVICON_DATA_URI = (
     "data:image/svg+xml,"
@@ -1959,9 +1959,9 @@ def compare_seeded_programs(record: Mapping[str, Any]) -> str:
     def highlight(source: str) -> str:
         lines = source.splitlines(keepends=True)
         starts = [0]
-        for line in lines:
-            starts.append(starts[-1] + len(line))
-        parts = []
+        for source_line in lines:
+            starts.append(starts[-1] + len(source_line))
+        parts: list[str] = []
         cursor = 0
         for token in numbers(source):
             if Decimal(token.string) in shared:
@@ -3265,6 +3265,8 @@ def document(
 ) -> str:
     page_title = esc(f"{title} · Seed42")
     extra = '<script defer src="examples.js"></script>' if interactive else ""
+    if area is Area.ACTIVITY:
+        extra = '<script defer src="activity.js"></script>'
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -3308,6 +3310,7 @@ def document(
 def publish_site(
     site: Path,
     pages: Sequence[Page],
+    bylines: Mapping[str, Byline],
     targets: list[tuple[Path, Target]],
     cert_rows: list[CertRow],
     witness_rows: list[WitnessRow],
@@ -3324,7 +3327,10 @@ def publish_site(
         rel = "" if path == "index.html" else path
         (site / path).write_text(document(title, content, area, rel), encoding="utf-8")
 
-    publish("index.html", "What produced these numbers?", homepage(pages, empirical, len(board)), Area.HOME)
+    work = updates(pages, bylines)
+    recent = recent_work(work, len(solved), len(board))
+    publish("index.html", "What produced the data?", homepage(pages, empirical, len(board), recent), Area.HOME)
+    publish("activity.html", "Activity and contributors", activity_page(work), Area.ACTIVITY)
     publish("examples.html", "Worked examples", examples_index(empirical), Area.EXAMPLES)
     publish("challenges.html", "Open challenges", render_challenges_section(board, solved), Area.DATA)
     participate = render_participation(has_showcase, has_summary)
@@ -3381,12 +3387,12 @@ def main() -> int:
 
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
     export_datasets(site, pages)
-    bylines = publish_credits(site, pages, claims=ROOT / "docs" / "credit-review.json")
+    bylines = publish_credits(site, pages, claims=ROOT / "docs" / "credit-review.json", repository=ROOT)
     render_datasets(site, pages, CSS, bylines=bylines)
     publish_notebook(site, CSS)
 
     publish_site(
-        site, pages,
+        site, pages, bylines,
         target_items,
         cert_rows,
         witness_rows,
@@ -3400,7 +3406,7 @@ def main() -> int:
     )
     out = site / "index.html"
     (site / "site.css").write_text(CSS, encoding="utf-8")
-    for script in ("common.js", "examples.js"):
+    for script in ("common.js", "examples.js", "activity.js"):
         shutil.copyfile(ROOT / "scripts" / script, site / script)
 
     bench_note = f", {len(bench.families)} benchmark families" if bench is not None else ", no benchmark summary"

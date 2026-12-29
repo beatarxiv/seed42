@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
 
+from scripts.activity import recent_work, updates
 from scripts.credits import Attribution, Kind, Status, publish_credits
 from scripts.publish_datasets import collect_pages
 from seed42.challenges import (
@@ -163,9 +165,12 @@ def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: Bo
     pages = collect_pages([], [], board, [(path, solution)], None, records=records,
                           empirical_dir=tmp_path / "empirical")
     claims = tmp_path / "handles.json"
-    account = {"handles": {"dgps/fit.json": "contributor"}, "github_user_ids": {"contributor": 789}}
+    publication = {"date": "2026-12-29", "agent": "Checker", "pr": 7, "model": "Model A",
+                   "records": {"challenges/submissions/checked.json": None}}
+    account = {"handles": {"dgps/fit.json": "contributor"}, "github_user_ids": {"contributor": 789},
+               "publications": [publication]}
     claims.write_text(json.dumps(account))
-    publish_credits(tmp_path, pages, claims=claims)
+    bylines = publish_credits(tmp_path, pages, claims=claims)
     feed = tmp_path / "credits.json"
     first = feed.read_bytes()
     checked, visible = json.loads(first)["contributions"]
@@ -177,18 +182,27 @@ def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: Bo
     assert "handle" not in checked and "github_user_id" not in checked
     assert visible["attribution"] == Attribution.AUTHENTICATED
     assert (visible["handle"], visible["github_user_id"]) == ("contributor", 789)
+    # Matching names and even matching programs must not transfer an account or an agent.
+    newest, other = updates(pages, bylines)
+    assert newest.work.day == date(2026, 12, 29) and newest.work.pr == 7
+    assert (newest.work.agent, newest.work.author.handle) == ("Checker", None)
+    assert (other.work.agent, other.work.author.handle) == (None, "contributor")
+    assert checked["model"] == "Model A" and "model" not in visible
     publish_credits(tmp_path, list(reversed(pages)), claims=claims)
     assert feed.read_bytes() == first
 
     # A retraction follows the result even when a different byline supplied the proof.
     claims.write_text(json.dumps({**account, "withdrawn": {checked["result_id"]: "Wrong source."}}))
-    publish_credits(tmp_path, pages, claims=claims)
+    withdrawn_bylines = publish_credits(tmp_path, pages, claims=claims)
+    assert not recent_work(updates(pages, withdrawn_bylines), solved=0, total=1)
     withdrawn = json.loads(feed.read_text())["contributions"]
     assert {row["id"] for row in withdrawn} == {checked["id"], visible["id"]}
     assert all(row["status"] == Status.WITHDRAWN for row in withdrawn)
     for content in ('{"handles":{"dgps/fit.json":"a","dgps/fit.json":"b"}}',
                     '{"handles":{"dgps/absent.json":"a"}}', '{"handles":{"dgps/fit.json":"../b"}}',
                     '{"handles":{"dgps/fit.json":"Taylor"}}', '{"withdrawn":{"missing":"Error"}}',
+                    json.dumps({"publications": [publication, publication]}),
+                    json.dumps({"publications": [{**publication, "pr": True}]}),
                     '{"handles":{"dgps/fit.json":"person"},"github_user_ids":{"person":true}}'):
         claims.write_text(content)
         with pytest.raises(DGPError):

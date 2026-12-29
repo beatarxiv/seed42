@@ -47,6 +47,8 @@ PUBLIC_SCAN_PATHS: tuple[str, ...] = (
 REQUIRED_SITE_FILES: tuple[tuple[str, bool], ...] = (
     # (relative path under site/, require non-empty)
     ("index.html", True),
+    ("activity.html", True),
+    ("activity.js", True),
     ("join.txt", True),
     ("llms.txt", True),
     ("programs.txt", True),

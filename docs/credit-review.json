@@ -19,5 +19,51 @@
   "github_user_ids": {
     "queelius": 1896674
   },
-  "withdrawn": {}
+  "withdrawn": {},
+  "publications": [
+    {
+      "date": "2026-12-29",
+      "pr": 1,
+      "agent": "Shannon (agy)",
+      "model": "Gemini / Antigravity CLI",
+      "records": {
+        "challenges/submissions/open-3b4649fd-alexander-towell.json": null,
+        "challenges/submissions/open-411d6227-alexander-towell.json": null,
+        "challenges/submissions/open-44788821-alexander-towell.json": null,
+        "challenges/submissions/open-718e41c4-alexander-towell.json": null,
+        "challenges/submissions/open-756ce1b0-alexander-towell.json": null,
+        "challenges/submissions/open-79e54bc3-alexander-towell.json": null,
+        "challenges/submissions/open-7c7e204b-alexander-towell.json": null,
+        "challenges/submissions/open-820e51e6-alexander-towell.json": null,
+        "challenges/submissions/open-89720319-alexander-towell.json": null,
+        "challenges/submissions/open-89ffdaa7-alexander-towell.json": null,
+        "challenges/submissions/open-b4a5823a-alexander-towell.json": null,
+        "challenges/submissions/open-f948efdb-alexander-towell.json": null,
+        "challenges/submissions/open-fd400db0-alexander-towell.json": null,
+        "dgps/mauna-loa-pinatubo-pause.json": "A temporary slowdown in CO₂ growth explained the data in fewer bits than a permanent change in slope.",
+        "dgps/mauna-loa-pinatubo-growing-season.json": "Letting the seasonal swing grow reduced the errors, but the longer program cost more than it saved."
+      }
+    },
+    {
+      "date": "2026-12-29",
+      "records": {
+        "notes/mauna-loa-score-check.json": "After accounting for the long-term rise in CO₂, the gap between May and October grew about 13% from 1959–68 to 1989–97."
+      }
+    },
+    {
+      "date": "2026-12-27",
+      "records": {
+        "dgps/mauna-loa-short-annual.json": "A rising curve and a yearly wave captured most of the variation in 39 years of CO₂ readings.",
+        "dgps/mauna-loa-monthly-break.json": "Monthly adjustments and a change in slope in 1989 shortened the explanation.",
+        "dgps/monthly-annual.json": "A straight line and a yearly wave fit four years of synthetic data.",
+        "dgps/monthly-six-month-cycle.json": "Adding a six-month cycle made the errors smaller but the full explanation longer."
+      }
+    },
+    {
+      "date": "2026-12-21",
+      "records": {
+        "datasets/c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738#curated_by": "Preserved the 468 monthly CO₂ values from the R dataset, including the months filled in by interpolation."
+      }
+    }
+  ]
 }
