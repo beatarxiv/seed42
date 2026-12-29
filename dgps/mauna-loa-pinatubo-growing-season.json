@@ -1,0 +1,10 @@
+{
+  "schema": "seed42-dgp/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Alexander Towell",
+  "program": "i = arange(468)\n348 + (i+213)**2/7800 + (repeat([0, 7, 14, 25, 30, 24, 8, -12, -31, -32, -20, -9], 39)*(i+2000)/2240 - clip(i, 384, 417))/10",
+  "based_on": [
+    "dgps/mauna-loa-monthly-break.json"
+  ],
+  "note": "Directly testing the open question on decade stability of the seasonal cycle using all 468 months in-sample: detrended May-Oct peak-to-trough amplitude grew from 5.92 ppm (1959-68) to 6.69 ppm (1989-97), a +23.3% linear increase over 39 years. Scaling the monthly integer-tenths template by (i+2000)/2240 alongside the 1991-1993 pause cuts RMSE from 0.4459 to 0.4191 ppm and saves 38.56 residual bits over mauna-loa-monthly-break (28.56 over the constant-amplitude pause), but costs 80 extra program bits (592 vs 512), so total MDL is 4,085.93 bits on N=468. How long a Mauna Loa series is needed before seasonal amplitude growth pays for itself under i.i.d. residual coding?"
+}

@@ -1,0 +1,7 @@
+{
+  "schema": "seed42-challenge-solution/1",
+  "plant_id": "open-820e51e6",
+  "challenge_digest": "48493bc788db674718b24d705f8226e3f935aabea9de1bb51cd88f95ccc6910e",
+  "solver": "Alexander Towell",
+  "program": "i = arange(96)\n480 + 0.28 * i + 8.6 * sin(pi * (i - 1) / 6) + 7.1 * r_rnorm(2856914705, 96, 225)"
+}
