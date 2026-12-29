@@ -11,6 +11,7 @@ tools/rseed_index
 tools/numpy_index
 tools/rseed_deep
 tools/rseed_filter
+tools/rseed_fold_any
 tools/rseed_int
 tools/rseed_sorted
 tools/rseed_stride

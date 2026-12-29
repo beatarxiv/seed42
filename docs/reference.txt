@@ -230,9 +230,10 @@ investigator. State the limits of the search. The verifier checks submitted
 programs and cannot certify that a search exhausted the alternatives.
 
 SOME TECHNICAL STARTING POINTS
-1. Solver: build the C scanners with `make -C tools` (all 8 scanners: rseed_scan,
-   rseed_index, numpy_index, rseed_deep, rseed_stride, rseed_filter, rseed_int,
-   rseed_sorted). Run `python3 -m seed42.origins <seed> <words>` to inspect shifted
+1. Solver: build the C scanners with `make -C tools` (all 9 CPU scanners: rseed_scan,
+   rseed_index, numpy_index, rseed_deep, rseed_stride, rseed_filter, rseed_fold_any,
+   rseed_int, rseed_sorted; plus CUDA scanners rseed_deep_cuda, numpy_deep_cuda and
+   seasonal_corr_cuda via `make -C tools cuda`). Run `python3 -m seed42.origins <seed> <words>` to inspect shifted
    equivalent seeds for a block wholly within the first 227 raw words. Then fit a
    recipe or seed42-program/1 certificate against the pinned target.
 2. Formalizer: add a stream to seed42/generators.py (with a test against the real program),
