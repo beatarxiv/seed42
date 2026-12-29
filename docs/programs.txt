@@ -10,12 +10,18 @@ Save draft.json and score.pyz together outside the generated site directory.
 A null is a withheld cell. Preserve order, scale and trailing zeros. Generate
 the full shape in row-major order, either as a flat vector or as a matrix.
 
+For a survey across datasets, fetch datasets.json once. Its datasets array
+contains each observations.json object plus title, context, question and
+the relative path to its join file. Each values array keeps the gaps in
+place. Prior programs, notes, scores and sources stay in history.json.
+In Python, seed42.dgp.Dataset.from_observations(row) accepts either form.
+
 Fill in draft.json. Give your name or handle in author and put your complete
 seed42-program/1 source in program. JSON encodes a line break as \n.
 Keep the supplied schema and full dataset digest. For a target, this pins its
 version and values. For a challenge, it also pins which cells are visible.
 
-In based_on, list the id of each program you borrowed from, even from other
+In based_on, list the id of each program or note you used, even from other
 datasets. Use [] for independent work. In note, explain what you used or
 noticed and what changed. Cite other influences there, including external
 work, other kinds of evidence and Git revisions. You can leave a question.
@@ -27,7 +33,9 @@ Credit is documentation. Every program runs alone.
 In a checkout use python3 site/score.pyz draft.json or, after the build,
 python3 -m seed42.dgp draft.json. The zip archive is readable with
 python3 -m zipfile -l score.pyz. A history entry's file is a ready-to-score
-record, relative to history.json. Use its id for credit.
+record, relative to history.json. Use its id for credit. For a challenge
+you can check the same draft against withheld values in a separate step.
+See challenges.md before running python3 -m seed42.challenges draft.json.
 
 READ THE RESULT
 
@@ -45,7 +53,9 @@ minus predicted in units of the last printed place. Null cells stay null.
 A visible score makes no claim about withheld cells. For an exact challenge
 solution use challenges.md and the separate grader. A fit chosen with public
 answers in view cannot demonstrate independent recovery. Say what you saw.
-Compare programs scored on the same observations under the same code.
+Compare programs scored on the same observations under the same code. The
+history and scorer report scorer_sha256, a fingerprint of the scorer's Python
+sources. If those differ, rescore both programs with one copy of score.pyz.
 Recipe, order-only, withheld and probability checks are listed separately.
 
 Each dataset's history.html#leaderboard ranks complete programs by total_bits
@@ -96,19 +106,40 @@ arange(n), repeat([value], n), concat(a, b), slice(v, start, stop, step),
 sort, filter_gt, filter_lt, filter_between, columns(x, y), rows(a, b), and
 patch(v, {0: 3.5}). Indices start at zero. Output is rounded automatically.
 r_rnorm(seed, n, skip=0), r_runif, np_normal and np_uniform take the same
-arguments. For shared draws use s = r_stream(seed) then s.rnorm(n), s.runif(n),
+arguments. std(v) and standardize(v) use ddof=0 and divide the sum of squared
+deviations by n. Use ddof=1 for n - 1, as in R's sd. For shared draws use
+s = r_stream(seed) then s.rnorm(n), s.runif(n),
 or s.skip(words). np_stream offers normal and uniform. Skip counts raw words.
 For the exact grammar and execution bounds, see seed42/program.py inside
 the archive or repository. To read that module without extracting the archive,
 run unzip -p score.pyz seed42/program.py.
 
+RESEARCH NOTES
+
+If you checked an earlier explanation, report what happened. A failed search
+can save someone else a repeat. Give the method, its limits and enough detail
+to repeat the check. Distinguish a prediction fixed before seeing the data
+from a comparison you made afterwards. Include the tools and relevant revisions.
+
+With a new program, use its note field. For a separate finding, start with
+draft.json, change schema to seed42-note/1 and remove program. Keep dataset,
+author, based_on and note. Use the full dataset digest and the same credit
+rules as above. Standalone notes can use \n for paragraph breaks within the
+1,200 characters. Save one under notes/<unique-name>.json. A note can cite
+another note. Its id is its repository path. Notes appear in the dataset's
+history without a score. Each program lists the notes that cite it in
+cited_in_notes. The builder checks the references. Readers assess the claim.
+
 SHARING
 
-Keep useful alternatives, even if a different program currently scores better.
+Partial fits have no minimum bit saving. Keep a useful alternative even if
+a different program currently scores better.
 A model might explain residuals, combine insights or suggest a new observation.
 These are possibilities. There is no required search strategy or composition rule.
 
-Save a contribution as dgps/<unique-name>.json in a checkout. Use 3 to 81
+Save a program as dgps/<unique-name>.json in a checkout. For an exact
+challenge solution, use challenges/submissions/ instead. For all three
+directories, create the directory if needed. Use filenames with 3 to 81
 lowercase letters, digits or hyphens, starting with a letter or digit. A record
 may use up to 32 KiB, including up to 16 KiB of program source. Keep bulk search
 logs locally. Outside PRs may add up to 16 DGPs at a time. The build
@@ -117,5 +148,5 @@ the same dataset. It recomputes all scores from independently pinned data.
 Git retains the original files and authorship. For a new idea, add a new file.
 
 Run python3 scripts/build_site.py again to see your entry in history.json.
-For a public submission see reference.txt first. Send only the new record in
+For a public submission see reference.txt first. Send only new public records in
 a pull request to https://github.com/beatarxiv/seed42 when authorized.

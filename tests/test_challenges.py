@@ -14,11 +14,14 @@ from seed42.challenges import (
     Rejection,
     Solution,
     best_solutions,
+    grade_files,
     grade_solution,
     load_board,
     load_solution,
+    main,
     withheld_digest,
 )
+from seed42.dgp import DGP
 from seed42.plant import PlantKey, PlantSpec, SearchBudgetHint, make_plant_from_program
 from seed42.seal import CommitmentError, check_reveal, seal_commitment
 from seed42.target import Precision, PrecisionKind
@@ -76,11 +79,15 @@ def test_grader_accepts_only_short_programs_that_predict_the_withheld_values(ent
         "100 + 15 * r_rnorm(987654, 30)": Rejection.WRONG_LENGTH,
         "__import__('os')": Rejection.INVALID_PROGRAM,
     }
-    got = {
-        source: grade_solution(entry, Solution(challenge.plant_id, challenge.challenge_digest, "t", source)).rejection
-        for source in cases
-    }
-    assert got == cases
+    for source, expected in cases.items():
+        result = grade_solution(entry, Solution(challenge.plant_id, challenge.challenge_digest, "t", source))
+        assert result.rejection is expected
+        if expected is Rejection.WITHHELD_MISMATCH:
+            assert result.withheld_match is False
+        elif expected in (None, Rejection.NOT_SHORTER):
+            assert result.withheld_match is True
+        else:
+            assert result.withheld_match is None
     stale = Solution(challenge.plant_id, "0" * 64, "t", PROGRAM)
     assert grade_solution(entry, stale).rejection is Rejection.WRONG_CHALLENGE
 
@@ -109,4 +116,40 @@ def test_revealed_key_must_match_its_commitment(tmp_path: Path) -> None:
 def test_published_board_and_submissions_are_valid() -> None:
     board = load_board()
     assert board
-    best_solutions(board, [load_solution(p) for p in sorted((ROOT / "challenges" / "submissions").glob("*.json"))])
+    paths = sorted((ROOT / "challenges" / "submissions").glob("*.json"))
+    best_solutions(board, [load_solution(p, board=board) for p in paths])
+
+
+def test_batch_grades_the_same_draft_and_counts_only_the_shortest_success(
+    entry: BoardEntry, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = tmp_path / "entries"
+    folder.mkdir()
+    assert not grade_files(load_board(tmp_path / "open"), [folder]).ok
+    draft = DGP(entry.dataset.digest, "Investigator", PROGRAM, (), "Fitted visible values.")
+    (folder / "fit.json").write_text(json.dumps(draft.record()))
+    legacy = {"schema": "seed42-challenge-solution/1", "plant_id": entry.challenge.plant_id,
+              "challenge_digest": draft.dataset, "solver": "Another", "program": f"0 + ({PROGRAM})"}
+    (folder / "another.json").write_text(json.dumps(legacy))
+    board = load_board(tmp_path / "open")
+    choice = load_solution(folder / "fit.json", board=board)
+    assert choice.note == draft.note
+    verdict = grade_solution(entry, choice)
+    args = ["--board", str(tmp_path / "open"), "--json", str(folder)]
+    assert main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["accepted_files"], report["solved"]) == (2, 1)
+    assert (report["visible_matched"], report["withheld_matched"]) == (30, 10)
+    assert (report["program_bits"], report["bits_saved"]) == (verdict.program_bits, verdict.bits_saved)
+
+    (folder / "stale.json").write_text(json.dumps({**draft.record(), "dataset": "0" * 64}))
+    (folder / "partial.json").write_text(json.dumps({**draft.record(), "program": "arange(40)"}))
+    wrong_tail = f"concat(({PROGRAM})[:30], arange(10))"
+    (folder / "miss.json").write_text(json.dumps({**draft.record(), "program": wrong_tail}))
+    assert main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert (report["withheld_checks"], report["accepted_files"], report["solved"]) == (3, 2, 1)
+    checks = {Path(f["path"]).name: f for f in report["files"]}
+    assert checks["stale.json"]["verdict"] is None
+    assert checks["miss.json"]["verdict"]["withheld_match"] is False
+    assert Rejection(checks["partial.json"]["verdict"]["rejection"]) is Rejection.VISIBLE_MISMATCH

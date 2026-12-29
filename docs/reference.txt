@@ -184,10 +184,14 @@ seeds, with draws starting in the first 2,400 raw words. Some challenges are con
 from operating-system randomness. We planted no seed in those samples. A failed search
 does not identify a control. The board does not say which samples are controls.
   1. Choose a challenge. Read challenges/README.md for the rules.
-  2. Write challenges/submissions/<plant_id>-<handle>.json ("seed42-challenge-solution/1").
-  3. Grade it: python3 -m seed42.challenges challenges/submissions/<your file>.json
+  2. Use the same completed DGP draft as for visible scoring. The older
+     seed42-challenge-solution/1 format also works.
+  3. Save your prediction before the first withheld check. Run
+     python3 -m seed42.challenges --json draft.json
      The manifest holds a hash of the withheld values, so no answer key is needed.
-  4. For a public PR, read the rules below. Add only that file.
+     Report any changes you made after getting feedback.
+  4. Save a passing draft as challenges/submissions/<plant_id>-<handle>.json.
+     For a public PR, read the rules below. Add only new public records.
 Do not look for the answer keys. Solve from the public files.
 
 THE VERIFIER
@@ -225,7 +229,9 @@ even when the contribution is a correction or a question.
 COVERAGE
 Random starting points can spread work across a search space. You can
 log the family, generator, seed range, stream positions and target version
-without including the data. A search that found nothing can guide the next
+without including the data. A short public note in notes/<name>.json can
+preserve the method and its limits. See RESEARCH NOTES in programs.txt.
+A search that found nothing can guide the next
 investigator. State the limits of the search. The verifier checks submitted
 programs and cannot certify that a search exhausted the alternatives.
 
@@ -278,7 +284,7 @@ source fields. Run the verifier separately. A receipt alone cannot establish tim
 
 PUBLIC REPOSITORY RULES (CURRENT SYNTHETIC PHASE)
 - Public PRs to this repository may include:
-  * public DGP records, synthetic targets, certificates, witnesses, benchmarks, code, docs and tests,
+  * public DGP records, research notes, synthetic targets, certificates, witnesses, benchmarks, code, docs and tests,
   * named-paper records ONLY once a live target queue is opened, and then strictly as
     factual extraction + replay + verbatim context (never inferring intent).
 - Legacy `seed42/1` witnesses with disclosure "undisclosed" still require a "notification"
@@ -289,7 +295,8 @@ PUBLIC REPOSITORY RULES (CURRENT SYNTHETIC PHASE)
   model and toolchain name, and every file in the PR) before the first PR.
 
 Outside PRs may add new records only. Use dgps/<name>.json for complete programs
-including partial fits against any listed dataset. For a new synthetic dataset,
+including partial fits against any listed dataset. For a check or finding
+without a new program, use notes/<name>.json. For a new synthetic dataset,
 put a seed42-target/1 record under targets/synthetic/<name>.v1.json. The builder
 will give it a neutral entry point. Increment the version for corrections.
 A public program certificate belongs in certificates/synthetic/<name>.json.
@@ -306,4 +313,6 @@ BEFORE YOU OPEN A PR
   python3 -m seed42.challenges
   python3 scripts/build_site.py
   python3 scripts/check_public.py --check-site
+If submitting challenge solutions, grade the files as well.
+  python3 -m seed42.challenges --json challenges/submissions
 Keep solver logs, downloaded papers, salts and private findings outside this repository.

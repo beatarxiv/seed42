@@ -66,7 +66,7 @@ def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
             encoding="utf-8",
         )
         (site / "datasets").mkdir()
-        for name in ("programs.txt", "datasets.txt", "datasets/index.html", "score.pyz",
+        for name in ("programs.txt", "datasets.txt", "datasets.json", "datasets/index.html", "score.pyz",
                      "reference.txt", "records.txt", "challenges.md"):
             (site / name).write_text("public fixture\n", encoding="utf-8")
         (site / "llms.txt").write_text("Seed42 synthetic index\n", encoding="utf-8")
@@ -394,6 +394,8 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     (repo / "challenges" / "submissions").mkdir(parents=True)
     (repo / "challenges" / "submissions" / "open-1234-solver.json").write_text("{}\n", encoding="utf-8")
     (repo / "dgps" / "new-fit.json").write_text("{}\n", encoding="utf-8")
+    (repo / "notes").mkdir()
+    (repo / "notes" / "follow-up.json").write_text("{}\n", encoding="utf-8")
     _git_run(repo, "add", ".")
     _git_run(repo, "commit", "-m", "add synthetic cert")
     ok_sha = _git_run(repo, "rev-parse", "HEAD")

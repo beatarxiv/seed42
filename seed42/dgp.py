@@ -14,7 +14,11 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from functools import lru_cache
+from hashlib import sha256
+from importlib.resources import files
 from pathlib import Path
+from typing import TypeGuard
 
 from .program import MAX_VECTOR_LEN, Program, ProgramError, parse_program, run_program
 from .score import (
@@ -27,12 +31,24 @@ from .score import (
 from .target import TARGET_SCHEMA, RoundingRule, Target, parse_target
 
 DGP_SCHEMA = "seed42-dgp/1"
+NOTE_SCHEMA = "seed42-note/1"
+SCORER_MODULES = ("__init__", "dgp", "generators", "program", "score", "target", "transforms", "witness")
 MAX_RECORD_BYTES = 32_768
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 class DGPError(ValueError):
     """Invalid contribution or dataset binding."""
+
+
+@lru_cache(maxsize=1)
+def scorer_sha256() -> str:
+    """Identify the visible scorer's sources, independent of the bundled datasets."""
+    digest = sha256()
+    for module in SCORER_MODULES:
+        source = files("seed42").joinpath(f"{module}.py").read_bytes()
+        digest.update(sha256(source).digest())
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -68,7 +84,7 @@ class Dataset:
             "dataset": self.digest,
             "kind": self.target.source.kind.value,
             "version": self.target.version,
-            "shape": self.shape,
+            "shape": list(self.shape),
             "precision": self.target.precision.to_dict(),
             "rounding": self.target.rounding.value,
             "values": values,
@@ -96,6 +112,19 @@ class Dataset:
 
 
 @dataclass(frozen=True)
+class Note:
+    """A dataset-bound observation or follow-up with no claim to a score."""
+
+    dataset: str
+    author: str
+    based_on: tuple[str, ...]
+    note: str
+
+    def record(self) -> dict[str, object]:
+        return {"schema": NOTE_SCHEMA, **asdict(self), "based_on": list(self.based_on)}
+
+
+@dataclass(frozen=True)
 class DGP:
     dataset: str
     author: str
@@ -104,7 +133,7 @@ class DGP:
     note: str
 
     def record(self) -> dict[str, object]:
-        return {"schema": DGP_SCHEMA, **asdict(self)}
+        return {"schema": DGP_SCHEMA, **asdict(self), "based_on": list(self.based_on)}
 
 
 @dataclass(frozen=True)
@@ -127,7 +156,7 @@ class Score:
         return result
 
 
-def _text(value: object, limit: int) -> bool:
+def _text(value: object, limit: int) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= limit and value.isprintable()
 
 
@@ -138,8 +167,8 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return fields
 
 
-def load_dgp(path: Path) -> DGP:
-    """Read a bounded contribution. Never treat the credit fields as paths to open."""
+def read_record(path: Path) -> dict[str, object]:
+    """Read a bounded contribution without following symlinks or accepting duplicate keys."""
     if path.is_symlink() or not path.is_file():
         raise DGPError("expected a regular JSON file")
     with path.open("rb") as file:
@@ -150,18 +179,46 @@ def load_dgp(path: Path) -> DGP:
         raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
     except (ValueError, RecursionError) as exc:
         raise DGPError(f"invalid JSON: {exc}") from exc
-    if not isinstance(raw, dict) or set(raw) != {"schema", "dataset", "author", "program", "based_on", "note"}:
-        raise DGPError("expected exactly schema, dataset, author, program, based_on and note")
-    if raw["schema"] != DGP_SCHEMA or not isinstance(raw["dataset"], str) or not _DIGEST.fullmatch(raw["dataset"]):
-        raise DGPError("expected seed42-dgp/1 and the full dataset digest")
-    if not _text(raw["author"], 100) or not _text(raw["note"], 1200):
-        raise DGPError("supply a short author and a single-line note on provenance and findings")
+    if not isinstance(raw, dict):
+        raise DGPError("expected a JSON object")
+    return raw
+
+
+def _credit(raw: Mapping[str, object], schema: str) -> Note:
+    fields = {"schema", "dataset", "author", "based_on", "note"}
+    if schema == DGP_SCHEMA:
+        fields.add("program")
+    if set(raw) != fields or raw["schema"] != schema:
+        raise DGPError(f"expected {schema} with exactly {sorted(fields)}")
+    digest, author, note = raw["dataset"], raw["author"], raw["note"]
+    if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        raise DGPError("expected the full dataset digest")
+    if not _text(author, 100) or not isinstance(note, str):
+        raise DGPError("supply an author and a note")
+    # Standalone notes may separate the finding, method and limitations into paragraphs.
+    text = note.replace("\n", " ") if schema == NOTE_SCHEMA else note
+    if not _text(text, 1200):
+        raise DGPError("supply a note of up to 1,200 printable characters")
     refs = raw["based_on"]
     if not isinstance(refs, list) or any(not _text(ref, 240) for ref in refs) or len(set(refs)) != len(refs):
         raise DGPError("based_on must be a list of distinct references")
-    if not isinstance(raw["program"], str):
+    return Note(digest, author, tuple(refs), note)
+
+
+def load_note(path: Path) -> Note:
+    return _credit(read_record(path), NOTE_SCHEMA)
+
+
+def parse_dgp(raw: Mapping[str, object]) -> DGP:
+    credit = _credit(raw, DGP_SCHEMA)
+    source = raw["program"]
+    if not isinstance(source, str):
         raise DGPError("expected seed42-program/1 source")
-    return DGP(raw["dataset"], raw["author"], raw["program"], tuple(refs), raw["note"])
+    return DGP(credit.dataset, credit.author, source, credit.based_on, credit.note)
+
+
+def load_dgp(path: Path) -> DGP:
+    return parse_dgp(read_record(path))
 
 
 def score_dgp(dataset: Dataset, program: Program) -> Score:
@@ -216,7 +273,8 @@ def main(
         if dataset.digest != dgp.dataset:
             raise DGPError("wrong dataset digest")
         result = score_dgp(dataset, parse_program(dgp.program))
-        print(json.dumps({"dataset": dgp.dataset, **result.report(residuals=args.residuals)}, allow_nan=False))
+        print(json.dumps({"dataset": dgp.dataset, "scorer_sha256": scorer_sha256(),
+                          **result.report(residuals=args.residuals)}, allow_nan=False))
     except (KeyError, FileNotFoundError) as exc:
         print(f"Missing file or unknown dataset in this build: {exc}", file=sys.stderr)
         return 1

@@ -23,11 +23,12 @@ import json
 import math
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .dgp import DGP, DGPError, DGP_SCHEMA, Dataset, parse_dgp, read_record
 from .plant import PlantChallenge, PlantError, load_plant_challenge, make_target, round_series
 from .program import ProgramError, mdl_breakdown, parse_program, run_program
 from .seal import COMMITMENT_SCHEMA, Commitment
@@ -68,6 +69,12 @@ class BoardEntry:
     key_commitment: str
 
     @property
+    def dataset(self) -> Dataset:
+        """The same visible cells and positions as in the public observations."""
+        c = self.challenge
+        return Dataset(c.challenge_digest, c.visible_target, c.total_shape, c.visible_indices)
+
+    @property
     def commitment_record(self) -> Commitment:
         """The public half of ``seed42.seal --check-reveal``."""
         return {"schema": COMMITMENT_SCHEMA, "commitment": self.key_commitment}
@@ -79,6 +86,15 @@ class Solution:
     challenge_digest: str
     solver: str
     program: str
+    based_on: tuple[str, ...] = ()
+    note: str = ""
+
+    @classmethod
+    def from_dgp(cls, dgp: DGP, board: Mapping[str, BoardEntry]) -> Solution:
+        for entry in board.values():
+            if entry.challenge.challenge_digest == dgp.dataset:
+                return cls(entry.challenge.plant_id, dgp.dataset, dgp.author, dgp.program, dgp.based_on, dgp.note)
+        raise ChallengeError("dataset digest does not match an open challenge")
 
 
 @dataclass(frozen=True)
@@ -89,6 +105,7 @@ class SolutionVerdict:
     visible_total: int
     program_bits: float | None = None
     bits_saved: float | None = None
+    withheld_match: bool | None = None  # None if the grader stopped before checking.
 
     @property
     def solved(self) -> bool:
@@ -171,8 +188,15 @@ def parse_solution(raw: Mapping[str, Any]) -> Solution:
     )
 
 
-def load_solution(path: str | Path) -> Solution:
-    return parse_solution(_load_object(Path(path)))
+def load_solution(path: str | Path, *, board: Mapping[str, BoardEntry] | None = None) -> Solution:
+    """A DGP draft identifies its challenge by the full digest, independent of its filename."""
+    try:
+        raw = read_record(Path(path))
+        if raw.get("schema") == DGP_SCHEMA:
+            return Solution.from_dgp(parse_dgp(raw), board if board is not None else load_board())
+        return parse_solution(raw)
+    except (DGPError, OSError) as exc:
+        raise ChallengeError(f"{Path(path).name}: {exc}") from exc
 
 
 def grade_solution(entry: BoardEntry, solution: Solution) -> SolutionVerdict:
@@ -205,7 +229,7 @@ def grade_solution(entry: BoardEntry, solution: Solution) -> SolutionVerdict:
         return reject(Rejection.VISIBLE_MISMATCH, exact)
     withheld = [printed[i] for i in challenge.withheld_indices]
     if withheld_digest(challenge.challenge_digest, withheld) != entry.withheld_sha256:
-        return reject(Rejection.WITHHELD_MISMATCH, exact)
+        return SolutionVerdict(challenge.plant_id, Rejection.WITHHELD_MISMATCH, exact, total, withheld_match=False)
 
     full = make_target(
         target_id=challenge.plant_id,
@@ -223,6 +247,7 @@ def grade_solution(entry: BoardEntry, solution: Solution) -> SolutionVerdict:
         visible_total=total,
         program_bits=mdl.total_bits,
         bits_saved=mdl.bits_saved,
+        withheld_match=True,
     )
 
 
@@ -230,6 +255,14 @@ def grade_solution(entry: BoardEntry, solution: Solution) -> SolutionVerdict:
 class SolvedRow:
     solution: Solution
     verdict: SolutionVerdict
+
+
+def _keep_shortest(best: dict[str, SolvedRow], row: SolvedRow) -> None:
+    verdict = row.verdict
+    assert verdict.solved and verdict.program_bits is not None
+    held = best.get(verdict.plant_id)
+    if held is None or verdict.program_bits < (held.verdict.program_bits or math.inf):
+        best[verdict.plant_id] = row
 
 
 def best_solutions(board: Mapping[str, BoardEntry], solutions: Sequence[Solution]) -> dict[str, SolvedRow]:
@@ -241,45 +274,100 @@ def best_solutions(board: Mapping[str, BoardEntry], solutions: Sequence[Solution
         verdict = grade_solution(board[solution.plant_id], solution)
         if verdict.rejection is not None:
             raise ChallengeError(f"{solution.plant_id}: {verdict.rejection.value}")
-        assert verdict.program_bits is not None
-        held = best.get(solution.plant_id)
-        if held is None or verdict.program_bits < (held.verdict.program_bits or math.inf):
-            best[solution.plant_id] = SolvedRow(solution, verdict)
+        _keep_shortest(best, SolvedRow(solution, verdict))
     return best
+
+
+@dataclass(frozen=True)
+class FileGrade:
+    path: str
+    verdict: SolutionVerdict | None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class GradeReport:
+    """Count every check in this batch, but only the shortest success for value and bit totals."""
+
+    board_size: int
+    accepted_files: int
+    withheld_checks: int
+    solved: int
+    visible_matched: int
+    withheld_matched: int
+    program_bits: float
+    bits_saved: float
+    files: tuple[FileGrade, ...]
+
+    @property
+    def ok(self) -> bool:
+        return self.accepted_files == len(self.files)
+
+
+def grade_files(board: Mapping[str, BoardEntry], paths: Sequence[Path]) -> GradeReport:
+    """Check files or flat directories of JSON records, keeping failures alongside successes."""
+    best: dict[str, SolvedRow] = {}
+    files: list[FileGrade] = []
+    accepted = 0
+    for path in paths:
+        candidates = sorted(path.glob("*.json")) if path.is_dir() else [path]
+        if not candidates:
+            files.append(FileGrade(str(path), None, "no JSON submissions in directory"))
+        for candidate in candidates:
+            try:
+                solution = load_solution(candidate, board=board)
+                entry = board.get(solution.plant_id)
+                if entry is None:
+                    raise ChallengeError("solution names a challenge that is not on the board")
+            except ChallengeError as exc:
+                files.append(FileGrade(str(candidate), None, str(exc)))
+                continue
+            verdict = grade_solution(entry, solution)
+            files.append(FileGrade(str(candidate), verdict))
+            if verdict.solved:
+                accepted += 1
+                _keep_shortest(best, SolvedRow(solution, verdict))
+    return GradeReport(
+        board_size=len(board), accepted_files=accepted, solved=len(best),
+        withheld_checks=sum(f.verdict is not None and f.verdict.withheld_match is not None for f in files),
+        visible_matched=sum(r.verdict.visible_exact for r in best.values()),
+        withheld_matched=sum(board[key].challenge.n_withheld for key in best),
+        program_bits=sum(r.verdict.program_bits or 0 for r in best.values()),
+        bits_saved=sum(r.verdict.bits_saved or 0 for r in best.values()), files=tuple(files),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check the open board, or grade solution files against it.")
     parser.add_argument("--board", type=Path, default=OPEN_DIR, help="board directory")
-    parser.add_argument("solutions", type=Path, nargs="*", help="solution JSON files")
+    parser.add_argument("--json", action="store_true", help="emit per-file verdicts and totals as JSON")
+    parser.add_argument("solutions", type=Path, nargs="*", help="DGPs, solutions or directories of JSON files")
     args = parser.parse_args(argv)
     try:
         board = load_board(args.board)
     except ChallengeError as exc:
         print(f"board error: {exc}", file=sys.stderr)
         return 2
-    if not args.solutions:
-        print(f"board OK: {len(board)} challenges")
+    report = grade_files(board, args.solutions)
+    if args.json:
+        print(json.dumps({"schema": "seed42-grades/1", **asdict(report)}, allow_nan=False))
+        return int(not report.ok)
+    if not report.files:
+        print(f"board OK: {report.board_size} challenges. No solutions graded.")
         return 0
-    failed = False
-    for path in args.solutions:
-        try:
-            solution = load_solution(path)
-            entry = board.get(solution.plant_id)
-            if entry is None:
-                raise ChallengeError("solution names a challenge that is not on the board")
-        except ChallengeError as exc:
-            print(f"INVALID   {path.name}: {exc}")
-            failed = True
-            continue
-        verdict = grade_solution(entry, solution)
-        if verdict.rejection is None:
+    for item in report.files:
+        verdict = item.verdict
+        if verdict is None:
+            print(f"INVALID   {item.path}: {item.error}")
+        elif verdict.rejection is None:
             print(f"SOLVED    {verdict.plant_id}: program {verdict.program_bits:.0f} bits, saves {verdict.bits_saved:.0f}")
         else:
             print(f"REJECTED  {verdict.plant_id}: {verdict.rejection.value} "
                   f"({verdict.visible_exact}/{verdict.visible_total} visible exact)")
-            failed = True
-    return int(failed)
+    print(f"{report.accepted_files}/{len(report.files)} files passed. {report.withheld_checks} withheld checks this run. "
+          f"{report.solved}/{report.board_size} challenges solved. "
+          f"Shortest per challenge: {report.program_bits:.0f} program bits, {report.bits_saved:.0f} bits saved.")
+    return int(not report.ok)
 
 
 if __name__ == "__main__":

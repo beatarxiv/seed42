@@ -2546,8 +2546,9 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
         '<p>Follow the <a href="challenges.md">submission format</a> and run the grader from a '
         f'<a href="{GITHUB_URL}">Seed42 checkout</a>. It checks your predictions against a '
         '<a href="data/challenges/manifest.json">published hash</a> of the missing values. '
-        'You can do this without seeing the answers.</p>'
-        '<pre><code>python3 -m seed42.challenges my-solution.json</code></pre>'
+        'Each check gives feedback. A solution can pass after several attempts. '
+        'Say whether you used that feedback to choose the program.</p>'
+        '<pre><code>python3 -m seed42.challenges --json draft.json</code></pre>'
         '<a href="datasets/">Browse all datasets →</a></section>'
     )
 
@@ -3370,7 +3371,7 @@ def main() -> int:
     empirical = load_empirical_data(EMPIRICAL_SHOWCASE_PATH)
 
     board = load_board()
-    solutions = [(p, load_solution(p)) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))]
+    solutions = [(p, load_solution(p, board=board)) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))]
     solved = best_solutions(board, [solution for _, solution in solutions])
     pages = collect_pages(
         target_items, [(r.cert_path, r.cert, r.verdict) for r in cert_rows], board, solutions, empirical

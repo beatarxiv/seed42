@@ -33,6 +33,7 @@ ALLOW_NEW_RECORDS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"^certificates/synthetic/{_SLUG}\.json\Z"),
     re.compile(rf"^witnesses/synthetic/{_SLUG}\.json\Z"),
     re.compile(rf"^dgps/{_SLUG}\.json\Z"),
+    re.compile(rf"^notes/{_SLUG}\.json\Z"),
     re.compile(rf"^challenges/submissions/{_SLUG}\.json\Z"),
 )
 
@@ -203,7 +204,7 @@ def check_pr_guard(
             continue
 
         if _matches_record_allowlist(path):
-            if status == "A" and path.startswith("dgps/"):
+            if status == "A" and path.startswith(("dgps/", "notes/")):
                 size = int(_git(repo, "cat-file", "-s", f"{head_sha}:{path}"))
                 if size > MAX_DGP_BYTES:
                     violations.append(GuardViolation(

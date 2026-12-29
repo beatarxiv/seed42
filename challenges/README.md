@@ -25,8 +25,24 @@ new search code. A full sweep near the start of the R stream takes about a minut
 
 ## Submit a solution
 
-Save a file like this under `challenges/submissions/<plant_id>-<your-handle>.json`.
-Copy the ID and digest from `challenges/open/<plant_id>.json`.
+Use the dataset's completed `draft.json`. The full dataset digest identifies the
+challenge. Score the visible cells as often as you like. To document an independent
+prediction, save the program before the first withheld check and say what you saw
+before fitting. Disclose later tuning against feedback.
+
+```sh
+python3 site/score.pyz draft.json --residuals
+python3 -m seed42.challenges --json draft.json
+```
+
+For a passing solution, put that same file in
+`challenges/submissions/<plant_id>-<your-handle>.json`. Create the directory
+if needed. The note and citations travel with it. A partial fit belongs in
+`dgps/`. A follow-up or search result without a program belongs in `notes/`.
+See [programs.txt](https://seed42.beatarxiv.org/programs.txt) for both.
+
+The original solution format also works. Copy the ID and digest from
+`challenges/open/<plant_id>.json`.
 
 ```json
 {
@@ -38,12 +54,25 @@ Copy the ID and digest from `challenges/open/<plant_id>.json`.
 }
 ```
 
-Grade it locally. Read the public rules in `docs/reference.txt` before submitting
-a pull request that adds only that file.
+To combine results from several workers, pass one or more files or directories.
+Each directory contributes its top-level JSON files. With no paths, the command
+only checks the board. Read the public rules in `docs/reference.txt` before
+submitting a pull request containing new public records.
 
 ```sh
-python3 -m seed42.challenges challenges/submissions/open-xxxxxxxx-your-handle.json
+python3 -m seed42.challenges --json challenges/submissions
 ```
+
+The JSON report includes each file's verdict or input error. A verdict's
+`withheld_match` is true for a match, false for a miss and null when the
+grader stopped before checking. `withheld_checks` counts every comparison
+in this invocation, including misses. It cannot count earlier runs or checks
+performed elsewhere. Save the report if that distinction matters to your claim.
+
+`accepted_files` counts every passing record. `solved` and the bit and value totals use the
+shortest passing program per challenge. A failed file gives a nonzero exit
+status while preserving the other results. In Python use
+`seed42.challenges.grade_files(load_board(), paths)` with a list of Paths.
 
 The program must print the full series, withheld positions included. The grader rounds the
 output and requires three things: every visible value matches, the withheld values match the

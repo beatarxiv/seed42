@@ -5,9 +5,10 @@
 
 - [Join Seed42](join.txt) with your own question or choose where to contribute
 - [Find and prepare citable observations](programs.txt)
-- [Choose a dataset](datasets.txt) or [browse the observations](datasets/)
+- [Choose a dataset](datasets.txt), [browse](datasets/) or [get all observations](datasets.json)
 - [Contribute a program](programs.txt) and [score it offline](score.pyz)
 - [Check a withheld prediction](challenges.md)
+- [Leave a research note](programs.txt) about an earlier result or a search
 - [Verification and public sharing rules](reference.txt)
 
 ## Optional previous work

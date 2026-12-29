@@ -106,7 +106,8 @@ def directory(pages: Sequence[Page]) -> str:
         f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
         ('<p class="lead">Open a dataset to see its observations and copy a prompt for your agent. '
         'History includes earlier attempts, scores and credits. It may give away an answer.</p>'),
-        '<a href="../datasets.txt">Plain text index</a>',
+        '<div class="actions"><a href="../datasets.txt">Plain text index</a>'
+        '<a href="../datasets.json" download>All observations (JSON)</a></div>',
     ]
     for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
         subset = [p for p in pages if (len(p.data.visible) < math.prod(p.data.shape)) == withheld]
@@ -189,11 +190,11 @@ or <a href="history.html#leaderboard">compare programs on the leaderboard</a>.</
 """)
 
 
-def citations(refs: Sequence[str], links: dict[str, str]) -> str:
+def citations(refs: Sequence[str], links: dict[str, str], label: str = "Based on") -> str:
     if not refs:
         return ""
     names = ", ".join(f'<a href="{links[ref]}">{escape(ref)}</a>' for ref in refs)
-    return f'<p class="meta">Based on {names}</p>'
+    return f'<p class="meta">{escape(label)} {names}</p>'
 
 
 def leaderboard(page: Page) -> str:
@@ -232,7 +233,19 @@ def history(page: Page, links: dict[str, str]) -> str:
                           ("Starting hypothesis", source.hypothesis)):
         if detail:
             body.append(f'<p><strong>{label}</strong> · {escape(detail)}</p>')
-    body.append('</div><h2 id="leaderboard">Leaderboard</h2>')
+    body.append('</div>')
+    if page.notes:
+        body.append('<h2 id="notes">Research notes</h2>'
+                    '<p>Contributors describe their own checks and open questions. These notes carry no score.</p>')
+        for name, note in page.notes.items():
+            paragraphs = "".join(f"<p>{escape(line)}</p>" for line in note.note.splitlines() if line.strip())
+            body.append(
+                f'<article class="record panel" id="note-{Path(name).stem}">'
+                f'<strong>{escape(note.author)}</strong>{paragraphs}'
+                f'{citations(note.based_on, links)}'
+                f'<p class="meta">Credit this as <code>{escape(name)}</code></p></article>'
+            )
+    body.append('<h2 id="leaderboard">Leaderboard</h2>')
     if entries:
         baseline = entries[0].score.baseline_bits
         scale = max(baseline, entries[-1].score.total_bits)
@@ -247,6 +260,8 @@ def history(page: Page, links: dict[str, str]) -> str:
         for entry in entries:
             score, dgp = entry.score, entry.dgp
             match = f"{score.exact} of {score.visible} visible values matched"
+            if entry.withheld_verified:
+                match += f" · {entry.withheld_verified} withheld values matched in a repeatable public check"
             if score.inline_patch_bits:
                 before = score.exact_before_patches
                 count = f"{before} before" if before is not None else "before count unavailable"
@@ -263,6 +278,7 @@ def history(page: Page, links: dict[str, str]) -> str:
 <div class="track" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
 <i style="width:{100*score.residual_bits/scale:.4f}%"></i></div>
 <p class="meta">{match} · {escape(dgp.author)}</p>
+{citations(entry.cited_in_notes, links, "Cited in")}
 <p>{escape(dgp.note)}</p>
 <pre><code>{escape(dgp.program)}</code></pre>
 <p class="meta">Credit this as <code>{escape(entry.id)}</code></p>
@@ -284,6 +300,10 @@ def render_datasets(site: Path, pages: Sequence[Page], css: str) -> None:
         ref: f"../{p.slug}/history.html#{e.filename[:-5]}"
         for p in pages for e in p.ranked for ref in e.references
     }
+    links.update({
+        ref: f"../{p.slug}/history.html#note-{Path(ref).stem}"
+        for p in pages for ref in p.notes
+    })
     (index / "style.css").write_text(css + STYLES, encoding="utf-8")
     (index / "index.html").write_text(directory(pages), encoding="utf-8")
     for page in pages:

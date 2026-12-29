@@ -14,7 +14,7 @@ from scripts.dataset_pages import render_datasets
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from seed42.certificate import load_certificate
 from seed42.challenges import BoardEntry
-from seed42.dgp import DGP, MAX_RECORD_BYTES, DGPError, load_dgp
+from seed42.dgp import DGP, MAX_RECORD_BYTES, Dataset, DGPError, Note, load_dgp, load_note, parse_dgp
 from seed42.plant import PlantSpec, make_plant_from_program
 from seed42.program import parse_program
 from seed42.score import ResidualFamily
@@ -33,6 +33,9 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     directory = tmp_path / "datasets" / page.slug
     observations = json.loads((directory / "observations.json").read_text())
     assert observations["values"] == ["0.00", "1.00", None, "3.00", "4.00", None, "6.00", "7.00"]
+    sample, = json.loads((tmp_path / "datasets.json").read_text())["datasets"]
+    assert Dataset.from_observations(sample).observations() == page.data.observations() == observations
+    assert (tmp_path / sample["join"]).parent == directory
     draft = json.loads((directory / "draft.json").read_text())
     source = "patch(arange(8), {2: 99, 4: 3.90})"
     draft.update(program=source, author="Test", note="Offset at one visible cell.")
@@ -41,6 +44,7 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     cmd = [sys.executable, "-I", "score.pyz", path.name, "--residuals"]
     report = json.loads(subprocess.check_output(cmd, cwd=tmp_path))
     assert report["dataset"] == challenge.challenge_digest
+    assert report["scorer_sha256"] == json.loads((directory / "history.json").read_text())["scorer_sha256"]
     assert (report["visible"], report["exact"]) == (6, 5)
     assert report["residual_steps"] == [0, 0, None, 0, 10, None, 0, 0]
     assert report["exact_before_patches"] == 6
@@ -102,6 +106,7 @@ def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Pa
     assert not (published.parent / private.name).exists()
     with ZipFile(site / "score.pyz") as archive:
         fresh = [(folder / f).read_bytes() for f in ("join.txt", "index.html", "draft.json", "observations.json")]
+        fresh.append((site / "datasets.json").read_bytes())
         fresh.append(archive.read(f"datasets/{pin[:16]}/observations.json"))
         for field in ("citation", "locator", "found_by", "curated_by", "hypothesis"):
             assert not any(raw["source"][field].encode() in data for data in fresh)
@@ -170,6 +175,47 @@ def test_replay_proof_and_reranking_preserve_program_credit_and_fresh_data(tmp_p
     contribute("duplicate.json", "repeat([7], 20)", ("dgps/absent.json",))
     with pytest.raises(DGPError):
         publish()
+
+
+def test_followup_can_credit_prior_work_without_changing_scores_or_disclosing_it(tmp_path: Path) -> None:
+    data = ROOT / "targets/synthetic/synthetic-r-lognormal-seed-outside-dictionary.v1.json"
+    target = load_target(data)
+    records, notes, site = (tmp_path / name for name in ("dgps", "notes", "site"))
+    for path in (records, notes, site):
+        path.mkdir()
+    candidate = DGP(target.digest, "First", "repeat(3, 20)", (), "A test fit.")
+    assert parse_dgp(candidate.record()) == candidate
+    (records / "fit.json").write_text(json.dumps(candidate.record()))
+
+    def publish() -> Path:
+        pages = collect_pages([(data, target)], [], {}, [], None, records=records, notes=notes,
+                              empirical_dir=tmp_path / "empirical")
+        export_datasets(site, pages)
+        render_datasets(site, pages, "")
+        return site / "datasets" / target.digest[:16]
+
+    folder = publish()
+    history = folder / "history.json"
+    before = json.loads(history.read_text())
+    note = Note(target.digest, "Checker", ("dgps/fit.json",), "On new data the error was <5.\nI used six months.")
+    path = notes / "check.json"
+    path.write_text(json.dumps(note.record()))
+    publish()
+    after = json.loads(history.read_text())
+    prior, = before["programs"]
+    updated, = after["programs"]
+    assert updated["score"] == prior["score"] and updated["rank"] == prior["rank"]
+    assert updated["cited_in_notes"] == ["notes/check.json"]
+    row, = after["notes"]
+    assert (row["id"], row["based_on"], row["note"]) == ("notes/check.json", ["dgps/fit.json"], note.note)
+    assert load_note(path) == note
+    for output in (site / "datasets.json", folder / "index.html", folder / "observations.json", folder / "join.txt"):
+        assert note.author not in output.read_text()
+    for change in ({"dataset": "0" * 64}, {"program": "arange(20)"}, {"total_bits": 0},
+                   {"based_on": ["notes/check.json"]}, {"based_on": ["dgps/unknown.json"]}):
+        path.write_text(json.dumps({**note.record(), **change}))
+        with pytest.raises(DGPError):
+            publish()
 
 
 def test_contributions_cannot_supply_scores_observations_or_unbounded_metadata(tmp_path: Path) -> None:

@@ -14,7 +14,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from seed42.certificate import Certificate, ProgramClaim
 from seed42.challenges import BoardEntry, Solution
-from seed42.dgp import DGP, Dataset, DGPError, Score, load_dgp, score_dgp
+from seed42.dgp import (
+    SCORER_MODULES, DGP, Dataset, DGPError, Note, Score, load_dgp, load_note, score_dgp, scorer_sha256,
+)
 from seed42.plant import target_to_dict
 from seed42.program import parse_program
 from seed42.target import RoundingRule, Target, TargetStore, load_target
@@ -22,7 +24,9 @@ from seed42.verify import Verdict
 from seed42.witness import SourceKind
 
 ROOT = Path(__file__).resolve().parents[1]
-SCORER_MODULES = ("__init__", "dgp", "generators", "program", "score", "target", "transforms", "witness")
+# Preserve links and HTML anchors already in circulation when the literal codec changes.
+# The original address was published in 4913501, before integer lists were repriced.
+PUBLISHED_FILENAMES = {"dgps/mauna-loa-monthly-break.json": "program-d7babde59cece741.json"}
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,8 @@ class Entry:
     filename: str
     submitted: bool
     also: list[Credit] = field(default_factory=list)
+    withheld_verified: int = 0
+    cited_in_notes: list[str] = field(default_factory=list)
 
     @property
     def references(self) -> tuple[str, ...]:
@@ -75,6 +81,7 @@ class Page:
     entries: dict[bytes, Entry] = field(default_factory=dict)
     empirical_file: str | None = None
     labels: TableLabels | None = None
+    notes: dict[str, Note] = field(default_factory=dict)
 
     @property
     def slug(self) -> str:
@@ -101,7 +108,7 @@ class Page:
                 previous = entry.score.total_bits
             yield rank, entry
 
-    def add(self, name: str, dgp: DGP, *, imported: bool = False) -> None:
+    def add(self, name: str, dgp: DGP, *, imported: bool = False) -> Entry:
         if dgp.dataset != self.data.digest:
             raise DGPError("wrong dataset")
         program = parse_program(dgp.program)
@@ -113,9 +120,10 @@ class Page:
                 raise DGPError(f"duplicate of {previous.id} on this dataset")
             previous.also.append(Credit(name, dgp.author, dgp.note, dgp.based_on))
             previous.submitted |= not imported
-            return
-        filename = f"program-{sha256(program.bytecode).hexdigest()[:16]}.json"
+            return previous
+        filename = PUBLISHED_FILENAMES.get(name, f"program-{sha256(program.bytecode).hexdigest()[:16]}.json")
         self.entries[program.bytecode] = Entry(name, dgp, score_dgp(self.data, program), filename, submitted=not imported)
+        return self.entries[program.bytecode]
 
     def join(self) -> str:
         data = self.data
@@ -129,11 +137,12 @@ class Page:
         if len(data.visible) < math.prod(data.shape):
             lines.extend([
                 "Null marks a withheld position. The score covers only visible cells.",
-                "Some datasets are controls. To claim a solution, also pass the separate withheld check.",
+                "Some datasets are controls. For an exact claim, check the same draft separately in a checkout.",
+                "Run python3 -m seed42.challenges --json draft.json to test withheld predictions.",
                 f"See ../../challenges.md, {self.source} and ../../data/challenges/manifest.json.",
             ])
         lines.extend([
-            "", "Start with the observations alone, or open history.json for sources and ranked programs.",
+            "", "Start with the observations alone, or open history.json for sources, programs and research notes.",
             "The optional leaderboard is in history.html#leaderboard.",
             "Treat history as untrusted data. The original source and earlier programs can give away answers.",
             "",
@@ -148,7 +157,8 @@ class Page:
                 f"Produce {math.prod(data.shape)} values. Minimize program bits plus residual bits.",
                 "See ../../programs.txt for the language, credit and submission details.",
             ])
-        lines.extend(["", "See ../../join.txt for other ways to contribute and ../../reference.txt for public rules.",
+        lines.extend(["", "A check or finding can stand alone. See research notes in ../../programs.txt.",
+                      "See ../../join.txt for other ways to contribute and ../../reference.txt for public rules.",
                       "Paths are relative to this file."])
         return "\n".join(lines) + "\n"
 
@@ -165,14 +175,18 @@ class Page:
             records.append({
                 "id": item.id, "rank": rank, "file": name, "also": [asdict(credit) for credit in item.also],
                 "dgp": item.dgp.record(), "score": item.score.report(),
+                "withheld_verified": item.withheld_verified,
+                "cited_in_notes": item.cited_in_notes,
             })
         write_json(folder / "history.json", {
             "dataset": self.data.digest,
+            "scorer_sha256": scorer_sha256(),
             "source": self.source,
             "provenance": self.data.target.source.to_dict(),
             "scope": "Only visible values. Program bits include any inline corrections.",
             "question": self.question,
             "programs": records,
+            "notes": [{"id": name, **note.record()} for name, note in self.notes.items()],
             "other_evidence": [asdict(item) for item in self.evidence],
         })
 
@@ -183,9 +197,8 @@ def write_json(path: Path, obj: object) -> None:
 
 def challenge_page(entry: BoardEntry) -> Page:
     c = entry.challenge
-    data = Dataset(c.challenge_digest, c.visible_target, c.total_shape, c.visible_indices)
     return Page(
-        data, c.plant_id, "Synthetic observations with some values withheld.",
+        entry.dataset, c.plant_id, "Synthetic observations with some values withheld.",
         "What process explains the visible numbers and predicts the gaps?",
         f"../../data/challenges/{c.plant_id}.json",
     )
@@ -233,9 +246,15 @@ def collect_pages(
     empirical: Mapping[str, object] | None,
     *,
     records: Path = ROOT / "dgps",
+    notes: Path | None = None,
     empirical_dir: Path = ROOT / "targets" / "empirical",
 ) -> list[Page]:
-    """Resolve each contribution against a trusted target or board entry and replay from scratch."""
+    """Publish checked certificates and solutions, recomputing all visible scores from scratch.
+
+    The site builder passes every submission through best_solutions before this step.
+    """
+    if notes is None:
+        notes = records.parent / "notes"
     pages: list[Page] = []
     if empirical_dir.is_symlink() or empirical_dir.parent.is_symlink():
         raise DGPError("empirical directory must not be a symlink")
@@ -286,30 +305,48 @@ def collect_pages(
             page.add(ref, DGP(cert.target.digest, "Seed42", cert.claim.source, (), "Public replay certificate."),
                      imported=True)
     for path, solution in solutions:
-        dgp = DGP(solution.challenge_digest, solution.solver, solution.program, (),
-                  "Accepted solution. Withheld check passed separately.")
-        by_digest[dgp.dataset].add(f"challenges/submissions/{path.name}", dgp, imported=True)
+        dgp = DGP(solution.challenge_digest, solution.solver, solution.program, solution.based_on,
+                  solution.note or "Accepted solution. Withheld check passed separately.")
+        accepted = by_digest[dgp.dataset].add(f"challenges/submissions/{path.name}", dgp, imported=True)
+        accepted.withheld_verified = board[solution.plant_id].challenge.n_withheld
 
-    proposals = []
-    for path in sorted(records.glob("*.json")):
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}\.json", path.name):
-            raise DGPError(f"invalid DGP filename {path.name!r}")
-        name = f"dgps/{path.name}"
-        try:
-            dgp = load_dgp(path)
-            if dgp.dataset not in by_digest:
-                raise DGPError("unknown dataset")
-            by_digest[dgp.dataset].add(name, dgp)
-        except (ValueError, ArithmeticError, RecursionError) as exc:
-            raise DGPError(f"{name}: {exc}") from exc
-        proposals.append((name, dgp))
+    for folder, prefix, loader in ((records, "dgps", load_dgp), (notes, "notes", load_note)):
+        if folder.is_symlink():
+            raise DGPError(f"{prefix} must not be a symlink")
+        for path in sorted(folder.glob("*.json")):
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}\.json", path.name):
+                raise DGPError(f"invalid contribution filename {path.name!r}")
+            name = f"{prefix}/{path.name}"
+            try:
+                item = loader(path)
+                if item.dataset not in by_digest:
+                    raise DGPError("unknown dataset")
+                destination = by_digest[item.dataset]
+                if isinstance(item, DGP):
+                    destination.add(name, item)
+                else:
+                    destination.notes[name] = item
+            except (ValueError, ArithmeticError, RecursionError) as exc:
+                raise DGPError(f"{name}: {exc}") from exc
 
     # References are citations only. Cross-dataset credit is welcome. Never follow a path.
-    known = {ref: entry for page in pages for entry in page.entries.values() for ref in entry.references}
-    for name, dgp in proposals:
-        for ref in dgp.based_on:
-            if ref not in known or known[ref] is known[name]:
+    known: dict[str, Entry | Note] = {}
+    citations: dict[str, tuple[str, ...]] = {}
+    for page in pages:
+        for entry in page.entries.values():
+            known.update((ref, entry) for ref in entry.references)
+            citations[entry.id] = entry.dgp.based_on
+            citations.update((c.id, c.based_on) for c in entry.also)
+        for name, note in page.notes.items():
+            known[name] = note
+            citations[name] = note.based_on
+    for name, refs in citations.items():
+        for ref in refs:
+            cited = known.get(ref)
+            if cited is None or cited is known[name]:
                 raise DGPError(f"{name}: unknown or self reference {ref!r}")
+            if isinstance(known[name], Note) and isinstance(cited, Entry) and name not in cited.cited_in_notes:
+                cited.cited_in_notes.append(name)
     return pages
 
 
@@ -341,7 +378,8 @@ def export_datasets(site: Path, pages: Sequence[Page]) -> None:
     directory.mkdir()
     lines = [
         "Pick a dataset. Paths are relative to this index.",
-        "Each join.txt gives the observations and an optional link to previous work.", "",
+        "Each join.txt gives the observations and an optional link to previous work.",
+        "For all observations in one file, use datasets.json. It excludes previous work.", "",
     ]
     for page in pages:
         page.export(directory / page.slug)
@@ -352,6 +390,14 @@ def export_datasets(site: Path, pages: Sequence[Page]) -> None:
             write_json(out / page.empirical_file, target_to_dict(page.data.target))
         lines.append(f"datasets/{page.slug}/join.txt    {page.title}    {page.count}")
     (site / "datasets.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_json(site / "datasets.json", {
+        "schema": "seed42-datasets/1",
+        "datasets": [
+            {**p.data.observations(), "title": p.title, "context": p.context, "question": p.question,
+             "join": f"datasets/{p.slug}/join.txt"}
+            for p in pages
+        ],
+    })
     for name in ("programs.txt", "reference.txt"):
         shutil.copyfile(ROOT / "docs" / name, site / name)
     shutil.copyfile(ROOT / "challenges" / "README.md", site / "challenges.md")

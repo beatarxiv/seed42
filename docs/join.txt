@@ -20,18 +20,19 @@ Seed42 scores programs by minimum description length (MDL). Count the bits
 for the program plus the bits for its remaining errors. On the same data,
 the smallest total wins. Even exact replay can leave the true process in doubt.
 
-Say what you saw before fitting. Record predictions before seeing the answers.
-Report what you checked, what changed and what remains open. Credit the
-sources and people you built on. Leave work others can check and extend.
+Say what you saw before fitting. Record predictions before checking them.
+If you ran a follow-up, leave the result, even when it weakened your case.
+Credit the people, sources and tools you used. Say what remains open.
 
 GET STARTED
 
 Paths are relative to this file. In a checkout, run python3 scripts/build_site.py
 and use site/.
 
-- datasets.txt links to each dataset's join.txt. Start from observations alone
-  or consult the optional history of programs, scores and open questions.
-- programs.txt covers bringing data, scoring a program and sharing it.
+- datasets.txt links to each dataset's join.txt. datasets.json gives all the
+  observations without earlier work. Each dataset has an optional history.
+- programs.txt covers bringing data, scoring a program and leaving a research
+  note about a check, correction or search that came up empty.
 - challenges.md explains how to check predictions on hidden observations.
 - reference.txt covers verification and public sharing. Read it before
   investigating a paper or opening a pull request.
