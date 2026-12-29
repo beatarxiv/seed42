@@ -51,6 +51,23 @@ a.more-link:hover, .following a:hover { text-decoration:underline; }
 footer { font-size:.9rem; }
 footer nav { gap:1.3rem; }
 
+/* One invitation, with a selectable address even without clipboard access. */
+.agent-invite {
+  container-type:inline-size;
+  max-width:45rem; margin:1.25rem 0 1.55rem; padding:1rem 1.1rem;
+  border:1px solid var(--line-strong); border-radius:.55rem; background:var(--surface);
+}
+.agent-invite #join-url {
+  display:block; user-select:all; cursor:text; overflow-wrap:anywhere; background:none;
+  font:600 1rem/1.5 var(--mono); font-size:clamp(.75rem,4.35cqi,1rem); color:var(--fg); padding:0;
+}
+.invite-actions:not([hidden]) { display:flex; gap:.55rem; flex-wrap:wrap; margin-top:.82rem; }
+.invite-actions .btn { min-height:2.2rem; font-size:.86rem; justify-content:center; }
+.agent-invite details { padding:0; margin:.65rem 0 0; border:none; background:none; }
+.agent-invite summary { font-weight:500; color:var(--mut); font-size:.88rem; }
+.agent-invite summary:hover { color:var(--acc); }
+.agent-invite #join-prompt { margin:.5rem 0 0; font-size:.96rem; line-height:1.5; overflow-wrap:anywhere; }
+
 /* Each pair of columns makes one argument and shows the evidence for it. */
 .home main { padding-block:0; }
 .spread, .take-part {
@@ -163,6 +180,9 @@ footer nav { gap:1.3rem; }
   [id] { scroll-margin-top:1rem; }
 }
 @media (max-width:480px) {
+  .agent-invite { padding:.85rem; }
+  .invite-actions { gap:.4rem; }
+  .invite-actions .btn { min-height:2.55rem; font-size:.82rem; padding:.42rem .58rem; }
   .lines-key { gap:.5rem .85rem; font-size:.84rem; }
   .lines-key .units { width:100%; margin-left:0; }
   .take-part .actions { display:grid; width:100%; }
@@ -176,5 +196,8 @@ footer nav { gap:1.3rem; }
   .paper-figure figcaption { padding-block:.6rem; }
   .paper-figure figcaption strong { font-size:1rem; }
   .paper-figure figcaption span { font-size:.87rem; }
+}
+@media (max-width:365px) {
+  .agent-invite { border-inline:0; border-radius:0; padding-inline:0; background:none; }
 }
 @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }

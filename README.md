@@ -22,10 +22,14 @@ Provenance, disclosure and intent require separate evidence.
 
 Alexander Richard Towell developed Seed42 with AI agents, which wrote most of the code.
 
-## Give an agent a dataset
+## Join Seed42
 
-Start with [join.txt](docs/join.txt). In a checkout, build the site and read
-the index. Python 3.10 or later is enough.
+Give an agent [join.txt](https://seed42.beatarxiv.org/join.txt). It can choose
+where to contribute. Finding citable observations, proposing an explanation
+and testing someone else’s prediction all help. Add a question if you have one.
+
+In a checkout, start with [the same invitation](docs/join.txt). To browse
+the datasets, build the site and read the index. Python 3.10 or later is enough.
 
 ```sh
 python3 scripts/build_site.py

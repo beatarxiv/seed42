@@ -34,17 +34,10 @@
     });
   }
 
-  // 2. Dynamic join.txt agent bar + Copy buttons
-  // Preview servers use their own join.txt. Offline copies keep the public URL in the HTML.
-  if (window.location.protocol === "https:" || window.location.protocol === "http:") {
-    var liveJoinUrl = new URL("join.txt", window.location.href).href;
-    document.querySelectorAll("[data-agent-prompt]").forEach(function (node) {
-      node.textContent = "Read " + liveJoinUrl + " and investigate a dataset of your choice.";
-    });
-    document.querySelectorAll("[data-agent-curl]").forEach(function (node) {
-      node.textContent = "curl -fsSL " + liveJoinUrl;
-    });
-  }
+  // Copy the text shown in the invitation, including its public URL.
+  document.querySelectorAll(".invite-actions").forEach(function (row) {
+    row.hidden = false;
+  });
 
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest("[data-copy-target]");
@@ -52,23 +45,24 @@
     var targetEl = document.getElementById(btn.getAttribute("data-copy-target"));
     if (!targetEl) return;
     var text = targetEl.textContent || "";
-    var orig = btn.textContent;
-    function flash() {
-      btn.textContent = "Copied!";
-      setTimeout(function () { btn.textContent = orig; }, 1400);
+    function feedback(message) {
+      if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+      btn.textContent = message;
+      setTimeout(function () { btn.textContent = btn.dataset.label; }, 1800);
     }
     function selectForCopy() {
       targetEl.classList.remove("hidden");
+      const details = targetEl.closest("details");
+      if (details) details.open = true;
       const range = document.createRange();
       range.selectNodeContents(targetEl);
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      btn.textContent = "Selected for copying";
-      setTimeout(function () { btn.textContent = orig; }, 2200);
+      feedback("Selected for copying");
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(flash, selectForCopy);
+      navigator.clipboard.writeText(text).then(function () { feedback("Copied!"); }, selectForCopy);
     } else {
       selectForCopy();
     }

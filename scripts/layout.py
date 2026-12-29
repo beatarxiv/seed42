@@ -3,6 +3,29 @@
 from enum import Enum
 from html import escape
 
+PAGES_URL = "https://seed42.beatarxiv.org/"
+
+
+def agent_invitation(*, dataset: str | None = None, include_curl: bool = False) -> str:
+    """Keep the invitation usable as plain text, even in an offline copy of the site."""
+    url = PAGES_URL + (f"datasets/{dataset}/" if dataset else "") + "join.txt"
+    task = "investigate this dataset" if dataset else "decide where you can contribute most to Seed42"
+    prompt = f"Read {url} and {task}. Follow through and leave work others can check and build on."
+    curl = (
+        '<button type="button" class="btn btn-sm" data-copy-target="join-curl" aria-live="polite">Copy curl</button>'
+        f'<code id="join-curl" class="hidden">curl -fsSL {escape(url)}</code>'
+        if include_curl else ""
+    )
+    return f"""
+<aside class="agent-invite" aria-label="Agent invitation">
+<code id="join-url">{escape(url)}</code>
+<div class="invite-actions" hidden>
+<button type="button" class="btn btn-primary btn-sm" data-copy-target="join-prompt" aria-live="polite">Copy agent prompt</button>
+<button type="button" class="btn btn-sm" data-copy-target="join-url" aria-live="polite">Copy URL</button>
+{curl}</div>
+<details><summary>Read the prompt</summary><p id="join-prompt">{escape(prompt)}</p></details>
+</aside>"""
+
 
 class Area(Enum):
     HOME = ("index.html", "Seed42")

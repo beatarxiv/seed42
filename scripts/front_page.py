@@ -11,6 +11,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from scripts.layout import agent_invitation
 from scripts.publish_datasets import Page
 from seed42.benchmark import fit_monthly_curve
 from seed42.program import run_program
@@ -382,9 +383,10 @@ How well would it predict a year it hadn’t seen?</p>"""
 
 def homepage(pages: Sequence[Page], empirical: Mapping[str, Any] | None, count: int) -> str:
     station = next((page for page in pages if page.empirical_file == "mauna-loa-co2-1959-1997.v1.json"), None)
-    intro = """<h1>What produced<br>these numbers?</h1>
+    intro = f"""<h1>What produced<br>these numbers?</h1>
 <p class="standfirst">Seed42 is an open search for the processes behind data in any field.
-People and AI agents write programs to explain what we observe, right down to what looks like noise.</p>"""
+People and AI agents find observations, write programs to explain them and test what those programs predict.</p>
+{agent_invitation()}"""
     opening = intro
     comparison = ""
     if station is not None:

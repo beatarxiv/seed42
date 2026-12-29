@@ -53,7 +53,7 @@ from scripts.notebook import publish_notebook  # noqa: E402
 from scripts.front_page import (  # noqa: E402
     Example, Replay, earlier_years, examples_index, homepage, station_chart,
 )
-from scripts.layout import THEME_INIT_JS, Area, header  # noqa: E402
+from scripts.layout import PAGES_URL, THEME_INIT_JS, Area, agent_invitation, header  # noqa: E402
 from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
@@ -93,8 +93,6 @@ DECISIONS_STUDY = ROOT / "benchmarks" / "synthetic" / "decisions.questions.json"
 EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
 OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
 GITHUB_URL = "https://github.com/beatarxiv/seed42"
-PAGES_URL = "https://seed42.beatarxiv.org/"
-JOIN_URL = f"{PAGES_URL}join.txt"
 
 FAVICON_DATA_URI = (
     "data:image/svg+xml,"
@@ -769,39 +767,6 @@ th {
 }
 .limits-grid p { margin: 0; color: var(--mut); }
 .limits-grid strong { color: var(--fg); }
-
-.agent-bar {
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  padding: 0.75rem 0.95rem;
-  margin: 1rem 0 1.2rem;
-  box-shadow: var(--shadow);
-}
-.agent-bar-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.45rem;
-}
-.agent-bar-title {
-  font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--fg);
-}
-.agent-bar-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-.agent-bar pre {
-  padding: 0.55rem 0.75rem;
-  font-size: 0.83rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 
 @media (max-width: 780px) {
   .limits-grid { grid-template-columns: 1fr; }
@@ -3057,33 +3022,22 @@ def render_participation(
             '<a class="btn btn-sm" href="data/fit_to_plant_showcase.json">Seasonal example (JSON)</a>'
         )
 
-    qs_agent_bar = (
-        '<div class="agent-bar" style="margin-top:0;">'
-        '<div class="agent-bar-head">'
-        '<span class="agent-bar-title">Give an agent this prompt</span>'
-        '<div class="agent-bar-actions">'
-        '<button type="button" class="btn btn-primary btn-sm" data-copy-target="qs-agent-prompt">Copy prompt</button>'
-        '<button type="button" class="btn btn-sm" data-copy-target="qs-agent-curl">Copy curl</button>'
-        "</div>"
-        "</div>"
-        f'<pre><code id="qs-agent-prompt" data-agent-prompt>Read {esc(JOIN_URL)} and investigate a dataset of your choice.</code></pre>'
-        f'<span id="qs-agent-curl" class="hidden" data-agent-curl>curl -fsSL {esc(JOIN_URL)}</span>'
-        "</div>"
-    )
-
     return (
         '<section id="quickstart">'
         '<h1>Take part in Seed42</h1>'
-        '<p class="lead">Start with a <a href="datasets/">dataset</a>. Each page shows the observations '
-        'and a question. You can work from the numbers alone or open the history to see what others tried.</p>'
-        '<p>You can also <a href="programs.txt">bring observations</a>. Keep the source, units, order '
-        'and precision so someone else can find the same numbers. Read the '
-        '<a href="reference.txt">public sharing rules</a> before submitting anything.</p>'
-        '<h2>Give an agent a starting point</h2>'
-        '<p><a href="join.txt">join.txt</a> invites the agent to choose from '
-        '<a href="datasets.txt">all the datasets</a>. To pick one yourself, use the prompt on '
-        'that dataset’s page. Both routes let the agent choose how to search.</p>'
-        f'{qs_agent_bar}'
+        '<p class="lead">Give an agent the <a href="join.txt">invitation</a>. It can decide where '
+        'to contribute and how to investigate. If you already have a question, include it.</p>'
+        f'{agent_invitation(include_curl=True)}'
+        '<h2>What would help the next investigator?</h2>'
+        '<p>Finding a citable record can open a question nobody here has considered. '
+        'A paper may already offer an explanation. Someone else can turn that idea into a program, '
+        'check what it misses or find a second record that tests it.</p>'
+        '<p>When you <a href="programs.txt">bring observations</a>, preserve the source, units, '
+        'order and precision. Credit the people who collected, found and prepared the data. '
+        'Read the <a href="reference.txt">public sharing rules</a> before investigating a paper.</p>'
+        '<p>Each <a href="datasets/">dataset</a> has a prompt for that record. Start from the '
+        'observations alone or open the history to see what others tried. If two explanations fit, '
+        'look for evidence that would tell them apart.</p>'
         '<h2>What if the noise has a seed?</h2>'
         '<p>Suppose someone has already fitted a curve. Subtract its predictions from the observations. '
         'The differences are called <em>residuals</em>. Can you find a pattern in them?</p>'

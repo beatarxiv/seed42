@@ -128,7 +128,7 @@ class Page:
         ]
         if len(data.visible) < math.prod(data.shape):
             lines.extend([
-                "Null marks a withheld position. Generate the entire array. The score covers only visible cells.",
+                "Null marks a withheld position. The score covers only visible cells.",
                 "Some datasets are controls. To claim a solution, also pass the separate withheld check.",
                 f"See ../../challenges.md, {self.source} and ../../data/challenges/manifest.json.",
             ])
@@ -142,13 +142,14 @@ class Page:
             lines.append("This interval target accepts recipe or order claims only. See ../../reference.txt.")
         else:
             lines.extend([
-                "Save draft.json and ../../score.pyz together in a working directory outside the site.",
+                "To try a program, save draft.json and ../../score.pyz together outside the site.",
                 "Fill in the draft, then run python3 score.pyz draft.json there with Python 3.10+.",
                 "In a checkout run python3 site/score.pyz draft.json from the root. Add --residuals for errors.",
                 f"Produce {math.prod(data.shape)} values. Minimize program bits plus residual bits.",
                 "See ../../programs.txt for the language, credit and submission details.",
             ])
-        lines.extend(["", "Read ../../join.txt for the project and public rules. Paths are relative to this file."])
+        lines.extend(["", "See ../../join.txt for other ways to contribute and ../../reference.txt for public rules.",
+                      "Paths are relative to this file."])
         return "\n".join(lines) + "\n"
 
     def export(self, folder: Path) -> None:

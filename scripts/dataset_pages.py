@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 
-from scripts.layout import THEME_INIT_JS, Area, header
+from scripts.layout import THEME_INIT_JS, Area, agent_invitation, header
 from scripts.publish_datasets import Page
 from seed42.target import RoundingRule
 
@@ -30,9 +30,7 @@ h2 { margin-top: 1.7rem; }
 .values tbody th { font:inherit; color:var(--mut); }
 .values .gap { color:var(--mut); font-style:italic; }
 .plot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
-.prompts { padding: .8rem 0; }
-.prompts pre, .record pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.prompts pre { margin-top: .65rem; }
+.record pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .record { margin: 1rem 0; overflow-wrap: anywhere; scroll-margin-top: 5rem; }
 .record .meta { margin: .75rem 0 0; }
 .track { display: flex; height: .6rem; border-radius: 4px; overflow: hidden;
@@ -67,32 +65,6 @@ h2 { margin-top: 1.7rem; }
   .leaderboard td { font-size: .8rem; }
 }
 """
-
-PROMPT = """
-<div class="prompts">
-  <div class="plot"><strong>Give this dataset to an agent</strong>
-  <button hidden class="btn btn-sm" id="copy" type="button">Copy prompt</button></div>
-  <pre id="prompt">Read this dataset’s join.txt and investigate the observations.</pre>
-</div>
-<script>
-const copy = document.getElementById("copy"), promptText = document.getElementById("prompt");
-promptText.textContent = "Read " + new URL("join.txt", location.href) + " and investigate this dataset.";
-copy.hidden = false;
-copy.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(promptText.textContent);
-    copy.textContent = "Copied";
-    setTimeout(() => copy.textContent = "Copy prompt", 1600);
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents(promptText);
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-    copy.textContent = "Selected for copying";
-  }
-});
-</script>"""
-
 
 def document(title: str, body: str, *, index: bool = False) -> str:
     up = "" if index else "../"
@@ -198,6 +170,7 @@ def start(page: Page) -> str:
     return document(page.title, f"""
 <span class="eyebrow">Observations</span><h1>{escape(page.title)}</h1>
 <p class="lead">{escape(page.context)} {escape(page.question)}</p>
+{agent_invitation(dataset=page.slug)}
 <div class="panel">
 <div class="plot"><strong>{summary}</strong>
 <a href="observations.json">Observations (JSON)</a></div>
@@ -206,7 +179,6 @@ def start(page: Page) -> str:
 <div class="plot meta"><span>{order}</span>
 <span>Range {min(numbers):g} to {max(numbers):g}</span></div>
 </div>
-{PROMPT}
 <div class="cta-row">
 <a class="btn btn-primary" href="join.txt">Read join.txt</a>
 {draft}<a class="btn" download href="../../score.pyz">Get scorer</a>
