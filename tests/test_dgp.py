@@ -209,8 +209,8 @@ def test_followup_can_credit_prior_work_without_changing_scores_or_disclosing_it
         pages = collect_pages([(data, target)], [], {}, [], None, records=records, notes=notes,
                               empirical_dir=tmp_path / "empirical")
         export_datasets(site, pages)
-        handles = publish_credits(site, pages, claims=claims)
-        render_datasets(site, pages, "", handles=handles)
+        bylines = publish_credits(site, pages, claims=claims)
+        render_datasets(site, pages, "", bylines=bylines)
         return site / "datasets" / target.digest[:16]
 
     folder = publish()
@@ -219,7 +219,7 @@ def test_followup_can_credit_prior_work_without_changing_scores_or_disclosing_it
     note = Note(target.digest, "Checker", ("dgps/fit.json",), "On new data the error was <5.\nI used six months.")
     path = notes / "check.json"
     path.write_text(json.dumps(note.record()))
-    claims.write_text(json.dumps({"notes/check.json": "reviewer"}))
+    claims.write_text(json.dumps({"handles": {"notes/check.json": "reviewer"}}))
     publish()
     after = json.loads(history.read_text())
     prior, = before["programs"]

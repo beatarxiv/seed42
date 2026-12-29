@@ -20,7 +20,7 @@ synthetic. Read the [public rules](docs/reference.txt) before investigating a so
 Replay checks what the submitted program generates against the pinned target. Several programs can give the same result.
 Provenance, disclosure and intent require separate evidence.
 
-Alexander Richard Towell developed Seed42 with AI agents, which wrote most of the code.
+Alexander Richard Towell (@queelius) maintains Seed42. AI agents wrote most of the code.
 
 ## Join Seed42
 
@@ -63,18 +63,30 @@ Have evidence about a program without a new fit? A short
 [research note](docs/programs.txt) under `notes/` goes into the dataset's
 history. It can credit earlier findings and gets no score.
 
-The build writes BeatArXiv's version 1 feed to `site/credits.json`.
-Each published program, solution, note or named dataset role has its own
-credit ID. A shared `result_id` groups credits for the same program on the
-same data or the same dataset. The status describes the check. Challenge
-solutions that pass the withheld check are `verified`, ordinary programs
-are `scored`, and notes and dataset roles are `reported`.
+## Contributor credit
+
+The build publishes [credits.json](https://seed42.beatarxiv.org/credits.json)
+in BeatArXiv’s v1 format. Each byline keeps its original record path as its
+credit ID. For a dataset role, the ID uses the full dataset digest and role.
+Keep these IDs fixed when a title, ranking, handle or page address changes.
+
+The status describes what Seed42 checked. Challenge solutions that pass the
+withheld check are `verified`, other programs are `scored`, and notes and
+dataset roles are `reported`. Every verified or scored credit includes a
+`result_id`. Multiple credits for the same program on the same dataset share
+one result ID.
 
 To link your work to a BeatArXiv profile, give the maintainer your lowercase
-handle and the exact credit IDs. After review the maintainer can map those
-IDs to the handle in [credit-handles.json](docs/credit-handles.json).
-Unclaimed work keeps its original byline. A name or PR alone cannot link
-someone else's contribution to your account.
+handle and the exact credit IDs. After review, the maintainer records them
+under `handles` in [credit-review.json](docs/credit-review.json) and can
+include a numeric account ID under `github_user_ids`. Only those reviewed
+bylines get `authenticated` attribution. Other bylines remain `claimed`
+without a profile link. A name or PR alone cannot establish who did the work.
+
+To retract a result, the maintainer records a public reason under `withdrawn`
+using the result ID, or the credit ID for a note. The feed keeps all affected
+credits with status `withdrawn`. The history shows the reason alongside the
+original record.
 
 ## Try the verifier
 
@@ -249,7 +261,7 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `seed42/seal.py` | Commitment-only seals, legacy rank witnesses and reveal verification |
 | `seed42/origins.py` | Lists shifted R seeds that produce the same numbers at another stream position |
 | `seed42/shapes.py` | Normalised claim shapes for already verified inputs |
-| `tools/Makefile` | Builds all eight C scanners with `-O3 -fopenmp -Wall -Wextra` (plus optional `cuda` target) |
+| `tools/Makefile` | Builds the OpenMP C scanners and offers a separate `cuda` target |
 | `tools/rseed_scan.c` | Sweeps all 2^32 R starting states for one sequence by rank order |
 | `tools/seqindex.h` | Shared 9-value rank-pattern index used by multi-sequence scanners |
 | `tools/rseed_index.c` | All R seeds against many sequences near the start of the stream |
@@ -257,6 +269,9 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `tools/rseed_deep.c`, `rseed_deep_cuda.cu` | R seeds at every position deep in the stream (seed list or range; CPU and GPU) |
 | `tools/rseed_stride.c` | Columns that take every `w`-th draw (row-by-row generation) |
 | `tools/rseed_filter.c` | Columns with rejected draws (`x[x > c]`) or folded draws (`abs(z)`) |
+| `tools/rseed_fold_any.c` | Folded R draws with an unknown center |
+| `tools/numpy_deep_cuda.cu` | Deep GPU search over legacy NumPy uniform and normal streams |
+| `tools/seasonal_corr_cuda.cu` | GPU search for R or NumPy draws correlated with residuals after fitting a trend and seasonal pattern |
 | `tools/rseed_int.c` | Integer columns: R `sample()`, `floor`/`round` of `runif`, `round(rnorm())` |
 | `tools/rseed_sorted.c` | Columns whose order was lost (sorted or shuffled) |
 | `patterns/catalog.json` | Common data-generating recipes, search invariants and open gaps |
@@ -264,7 +279,9 @@ and [Ramdas et al.](https://arxiv.org/abs/2210.01948).
 | `certificates/synthetic/` | Synthetic target-bound certificates (`seed42-certificate/1`) |
 | `witnesses/synthetic/` | Legacy synthetic witness examples (`seed42/1`) |
 | `benchmarks/synthetic/` | Synthetic multi-family benchmark summary and attempt progress artifacts |
-| `challenges/` | Open unsolved challenges, their manifest and accepted solutions |
+| `challenges/` | All challenge datasets, their manifest and accepted solutions |
+| `notes/` | Unscored research notes that can cite programs or earlier notes |
+| `scripts/credits.py` | Publishes contributor credits and reviewed profile links |
 | `scripts/build_site.py` | Builds the static site, dataset pages, optional histories and offline scorer from public inputs |
 | `scripts/check_public.py` | Pre-publish privacy and static-site integrity check (`--check-site`) |
 | `pyproject.toml` | Stdlib-only PEP 621 package metadata and pytest configuration |

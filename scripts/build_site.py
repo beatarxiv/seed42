@@ -2515,7 +2515,8 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
         c = entry.challenge
         win = solved.get(plant_id)
         status = (
-            f'<span class="badge b-exact">solved</span> {esc(win.solution.solver)} '
+            f'<span class="badge b-exact">solved</span> '
+            f'<a href="datasets/{c.challenge_digest[:16]}/history.html#leaderboard">{esc(win.solution.solver)}</a> '
             f"&middot; {win.verdict.program_bits:.0f} bits"
             if win is not None
             else '<span class="badge b-order">open</span>'
@@ -2983,7 +2984,7 @@ def render_participation(
             "python3 -m seed42.verify --targets targets/synthetic certificates/synthetic/*.json",
         ),
         (
-            "Build all 8 C scanners & run tests",
+            "Build the C scanners & run tests",
             "cmd-build-test",
             "make -C tools && python3 -m pytest -q",
         ),
@@ -3380,8 +3381,8 @@ def main() -> int:
 
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
     export_datasets(site, pages)
-    handles = publish_credits(site, pages, claims=ROOT / "docs" / "credit-handles.json")
-    render_datasets(site, pages, CSS, handles=handles)
+    bylines = publish_credits(site, pages, claims=ROOT / "docs" / "credit-review.json")
+    render_datasets(site, pages, CSS, bylines=bylines)
     publish_notebook(site, CSS)
 
     publish_site(

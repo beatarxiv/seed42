@@ -178,8 +178,9 @@ one-column affine fits. It does not run rngdetect. The default public schedule i
 Use fresh, independently held keys for blind evaluation.
 
 OPEN CHALLENGES AND EXACT SOLUTIONS
-challenges/open/ holds unsolved samples. Find a short seed42-program/1 program that prints
-the visible and the withheld values. If a seed exists, it is any of 2^32 R or NumPy legacy
+challenges/open/ holds every sample. See challenges.html for the current standings.
+Find a short seed42-program/1 program that prints the visible and withheld values.
+If a seed exists, it is any of 2^32 R or NumPy legacy
 seeds, with draws starting in the first 2,400 raw words. Some challenges are controls made
 from operating-system randomness. We planted no seed in those samples. A failed search
 does not identify a control. The board does not say which samples are controls.

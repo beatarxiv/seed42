@@ -27,6 +27,18 @@ class Status(str, Enum):
     REPORTED = "reported"
     SCORED = "scored"
     VERIFIED = "verified"
+    WITHDRAWN = "withdrawn"
+
+
+class Attribution(str, Enum):
+    CLAIMED = "claimed"
+    AUTHENTICATED = "authenticated"
+
+
+@dataclass(frozen=True)
+class Byline:
+    handle: str | None
+    withdrawal: str | None
 
 
 @dataclass(frozen=True)
@@ -83,27 +95,67 @@ def contributions(page: Page) -> Iterator[Contribution]:
                                history + Path(entry.filename).stem, target, result)
 
 
-def publish_credits(site: Path, pages: Sequence[Page], *, claims: Path) -> dict[str, str]:
+@dataclass(frozen=True)
+class Review:
+    handles: dict[str, str]
+    github_user_ids: dict[str, int]
+    withdrawn: dict[str, str]
+
+    @classmethod
+    def load(cls, path: Path) -> Review:
+        data = read_record(path)
+        if data.keys() - {"handles", "github_user_ids", "withdrawn"}:
+            raise DGPError("unknown credit review field")
+        handles = data.get("handles", {})
+        ids = data.get("github_user_ids", {})
+        withdrawn = data.get("withdrawn", {})
+        if not isinstance(handles, dict) or not isinstance(ids, dict) or not isinstance(withdrawn, dict):
+            raise DGPError("expected credit review mappings")
+        for ref, handle in handles.items():
+            if not isinstance(handle, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,38}", handle):
+                raise DGPError(f"invalid contributor handle for {ref}")
+        for account, number in ids.items():
+            if account not in handles.values() or type(number) is not int or number <= 0:
+                raise DGPError(f"invalid GitHub account ID for {account}")
+        if len(set(ids.values())) != len(ids):
+            raise DGPError("multiple handles for one GitHub account")
+        for ref, reason in withdrawn.items():
+            if not isinstance(reason, str) or not reason.strip() or not reason.isprintable():
+                raise DGPError(f"invalid withdrawal reason for {ref}")
+        return cls(handles, ids, withdrawn)
+
+
+def publish_credits(site: Path, pages: Sequence[Page], *, claims: Path) -> dict[str, Byline]:
     """Only an explicit, reviewed credit ID can link a byline to a hub profile."""
-    handles: dict[str, str] = {}
-    for ref, handle in read_record(claims).items():
-        if not isinstance(handle, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,38}", handle):
-            raise DGPError(f"invalid contributor handle for {ref}")
-        handles[ref] = handle
+    review = Review.load(claims)
+    bylines: dict[str, Byline] = {}
     rows: dict[str, dict[str, object]] = {}
+    results: set[str] = set()
     for page in pages:
         for credit in contributions(page):
             if credit.id in rows:
                 raise DGPError(f"duplicate credit {credit.id}")
+            if credit.status in (Status.VERIFIED, Status.SCORED) and not credit.result_id:
+                raise DGPError(f"missing result ID for {credit.id}")
+            result = credit.result_id or credit.id
+            results.add(result)
+            handle = review.handles.get(credit.id)
+            reason = review.withdrawn.get(result)
+            bylines[credit.id] = Byline(handle, reason)
             row = {k: v for k, v in asdict(credit).items() if v is not None}
-            if credit.id in handles:
-                row["handle"] = handles[credit.id]
+            row["attribution"] = Attribution.CLAIMED
+            if handle:
+                row.update(handle=handle, attribution=Attribution.AUTHENTICATED)
+                if handle in review.github_user_ids:
+                    row["github_user_id"] = review.github_user_ids[handle]
+            if reason:
+                row.update(status=Status.WITHDRAWN, summary=reason)
             rows[credit.id] = row
-    unknown = handles.keys() - rows.keys()
+    unknown = (review.handles.keys() - rows.keys()) | (review.withdrawn.keys() - results)
     if unknown:
-        raise DGPError(f"unknown credit IDs {sorted(unknown)}")
+        raise DGPError(f"unknown credit or result IDs {sorted(unknown)}")
     write_json(site / "credits.json", {
         "schema_version": 1, "project": "seed42", "project_name": "Seed42", "project_url": PAGES_URL,
         "contributions": [rows[ref] for ref in sorted(rows)],
     })
-    return handles
+    return bylines

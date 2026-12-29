@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.credits import Kind, Status, publish_credits
+from scripts.credits import Attribution, Kind, Status, publish_credits
 from scripts.publish_datasets import collect_pages
 from seed42.challenges import (
     BOARD_SCHEMA,
@@ -163,7 +163,8 @@ def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: Bo
     pages = collect_pages([], [], board, [(path, solution)], None, records=records,
                           empirical_dir=tmp_path / "empirical")
     claims = tmp_path / "handles.json"
-    claims.write_text(json.dumps({"dgps/fit.json": "contributor"}))
+    account = {"handles": {"dgps/fit.json": "contributor"}, "github_user_ids": {"contributor": 789}}
+    claims.write_text(json.dumps(account))
     publish_credits(tmp_path, pages, claims=claims)
     feed = tmp_path / "credits.json"
     first = feed.read_bytes()
@@ -172,11 +173,23 @@ def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: Bo
     assert (visible["kind"], visible["status"]) == (Kind.PROGRAM, Status.SCORED)
     assert checked["id"] != visible["id"] and checked["result_id"] == visible["result_id"]
     assert checked["display_name"] == visible["display_name"] == "Taylor"
-    assert "handle" not in checked and visible["handle"] == "contributor"
+    assert checked["attribution"] == Attribution.CLAIMED
+    assert "handle" not in checked and "github_user_id" not in checked
+    assert visible["attribution"] == Attribution.AUTHENTICATED
+    assert (visible["handle"], visible["github_user_id"]) == ("contributor", 789)
     publish_credits(tmp_path, list(reversed(pages)), claims=claims)
     assert feed.read_bytes() == first
-    for content in ('{"dgps/fit.json":"a","dgps/fit.json":"b"}', '{"dgps/absent.json":"a"}',
-                    '{"dgps/fit.json":"../b"}', '{"dgps/fit.json":"Taylor"}'):
+
+    # A retraction follows the result even when a different byline supplied the proof.
+    claims.write_text(json.dumps({**account, "withdrawn": {checked["result_id"]: "Wrong source."}}))
+    publish_credits(tmp_path, pages, claims=claims)
+    withdrawn = json.loads(feed.read_text())["contributions"]
+    assert {row["id"] for row in withdrawn} == {checked["id"], visible["id"]}
+    assert all(row["status"] == Status.WITHDRAWN for row in withdrawn)
+    for content in ('{"handles":{"dgps/fit.json":"a","dgps/fit.json":"b"}}',
+                    '{"handles":{"dgps/absent.json":"a"}}', '{"handles":{"dgps/fit.json":"../b"}}',
+                    '{"handles":{"dgps/fit.json":"Taylor"}}', '{"withdrawn":{"missing":"Error"}}',
+                    '{"handles":{"dgps/fit.json":"person"},"github_user_ids":{"person":true}}'):
         claims.write_text(content)
         with pytest.raises(DGPError):
             publish_credits(tmp_path, pages, claims=claims)

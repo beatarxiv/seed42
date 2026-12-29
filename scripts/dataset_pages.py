@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from pathlib import Path
 
-from scripts.credits import dataset_credits
+from scripts.credits import Byline, dataset_credits
 from scripts.layout import THEME_INIT_JS, Area, agent_invitation, header
 from scripts.publish_datasets import Page
 from seed42.target import RoundingRule
@@ -198,11 +198,13 @@ def citations(refs: Sequence[str], links: dict[str, str], label: str = "Based on
     return f'<p class="meta">{escape(label)} {names}</p>'
 
 
-def leaderboard(page: Page) -> str:
+def leaderboard(page: Page, bylines: Mapping[str, Byline]) -> str:
     rows = []
     for rank, entry in page.leaderboard():
         authors = dict.fromkeys([entry.dgp.author, *(credit.author for credit in entry.also)])
         label = escape(", ".join(authors))
+        if any(bylines[ref].withdrawal for ref in entry.references if ref in bylines):
+            label += " · Withdrawn"
         score = entry.score
         rows.append(
             f'<tr><td class="num">{rank}</td><td><a href="#{entry.filename[:-5]}">{label}</a>'
@@ -218,12 +220,15 @@ def leaderboard(page: Page) -> str:
     )
 
 
-def history(page: Page, links: dict[str, str], handles: Mapping[str, str]) -> str:
+def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) -> str:
     def byline(ref: str, name: str) -> str:
-        handle = handles.get(ref)
-        if handle is None:
-            return escape(name)
-        return f'<a href="https://beatarxiv.org/contributors/{escape(handle)}/">{escape(name)}</a>'
+        label = escape(name)
+        credit = bylines.get(ref)
+        if credit and credit.handle:
+            label = f'<a href="https://beatarxiv.org/contributors/{escape(credit.handle)}/">{label}</a>'
+        if credit and credit.withdrawal:
+            label += f' · Withdrawn · {escape(credit.withdrawal)}'
+        return label
 
     entries = page.ranked
     source = page.data.target.source
@@ -263,7 +268,7 @@ def history(page: Page, links: dict[str, str], handles: Mapping[str, str]) -> st
             f'Storing the {len(page.data.visible)} visible values directly takes {baseline:,.0f} bits. '
             'Only visible values count here. Notes and credits come from contributors.</p>'
         )
-        body.append(leaderboard(page))
+        body.append(leaderboard(page, bylines))
         body.append("<h2>Programs and notes</h2>")
         for entry in entries:
             score, dgp = entry.score, entry.dgp
@@ -302,7 +307,7 @@ def history(page: Page, links: dict[str, str], handles: Mapping[str, str]) -> st
     return document(f"{page.title} history", "".join(body))
 
 
-def render_datasets(site: Path, pages: Sequence[Page], css: str, *, handles: Mapping[str, str] | None = None) -> None:
+def render_datasets(site: Path, pages: Sequence[Page], css: str, *, bylines: Mapping[str, Byline] | None = None) -> None:
     index = site / "datasets"
     links = {
         ref: f"../{p.slug}/history.html#{e.filename[:-5]}"
@@ -317,4 +322,4 @@ def render_datasets(site: Path, pages: Sequence[Page], css: str, *, handles: Map
     for page in pages:
         folder = index / page.slug
         (folder / "index.html").write_text(start(page), encoding="utf-8")
-        (folder / "history.html").write_text(history(page, links, handles or {}), encoding="utf-8")
+        (folder / "history.html").write_text(history(page, links, bylines or {}), encoding="utf-8")
