@@ -14,7 +14,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping
 
-from .generators import STREAMS
+from .generators import MAX_SKIP_WORDS, STREAMS
 from .transforms import TRANSFORMS
 
 SCHEMA = "seed42/1"
@@ -121,7 +121,14 @@ def parse_value(text: Any, fixed_decimals: int | None = None) -> Value:
         exponent = -fixed_decimals
     else:
         exponent = raw_exponent
-    return Value(text, float(dec), 0.5 * 10.0**exponent, dec, exponent)
+    try:
+        number = float(dec)
+        half_width = 0.5 * (10.0**exponent)
+    except OverflowError as exc:
+        raise WitnessError(f"number out of float64 range: {text!r}") from exc
+    if not math.isfinite(number) or not math.isfinite(half_width):
+        raise WitnessError(f"number out of float64 range: {text!r}")
+    return Value(text, number, half_width, dec, exponent)
 
 
 def parse_claim(raw: Mapping[str, Any]) -> Claim:
@@ -136,8 +143,12 @@ def parse_claim(raw: Mapping[str, Any]) -> Claim:
     if not -(2**31) <= seed < 2**32:
         raise WitnessError("claim: seed must fit in 32 bits")
     skip_words = raw.get("skip_words", 0)
-    if isinstance(skip_words, bool) or not isinstance(skip_words, int) or skip_words < 0:
-        raise WitnessError("claim: skip_words must be a non-negative integer")
+    if (
+        isinstance(skip_words, bool)
+        or not isinstance(skip_words, int)
+        or not 0 <= skip_words <= MAX_SKIP_WORDS
+    ):
+        raise WitnessError(f"claim: skip_words must be an integer in 0..{MAX_SKIP_WORDS}")
     if kind is ClaimKind.RANK:
         if "transform" in raw:
             raise WitnessError("claim: a rank claim names no transform")
@@ -146,8 +157,11 @@ def parse_claim(raw: Mapping[str, Any]) -> Claim:
     name = _require(tr, "kind", str, "claim.transform")
     if name not in TRANSFORMS:
         raise WitnessError(f"claim.transform: unknown kind {name!r} (known: {sorted(TRANSFORMS)})")
-    a = float(_require(tr, "a", (int, float), "claim.transform"))
-    b = float(_require(tr, "b", (int, float), "claim.transform"))
+    try:
+        a = float(_require(tr, "a", (int, float), "claim.transform"))
+        b = float(_require(tr, "b", (int, float), "claim.transform"))
+    except OverflowError as exc:
+        raise WitnessError("claim.transform: a and b must be finite numbers") from exc
     if not math.isfinite(a) or not math.isfinite(b):
         raise WitnessError("claim.transform: a and b must be finite numbers")
     if b == 0.0:

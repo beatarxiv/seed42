@@ -20,6 +20,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Mapping, Sequence
 
 from .generators import (
+    MAX_SKIP_WORDS,
     _STD_NORMAL,
     _engine,
     _np_double,
@@ -40,7 +41,6 @@ MAX_STATEMENTS = 128
 MAX_VARIABLES = 64
 MAX_VECTOR_LEN = 65_536
 MAX_LITERAL_LEN = 65_536
-MAX_SKIP_WORDS = 250_000
 MAX_PATCHES = 4_096
 MAX_OPS = 2_000
 MAX_STACK_DEPTH = 128
@@ -438,29 +438,60 @@ def _unpack_unsigned_bits(payload: bytes, n: int, width: int) -> tuple[int, ...]
     return tuple((bits >> (i * width)) & mask for i in range(n))
 
 
-def _encode_literal_vector(values: Sequence[float]) -> bytes:
+def _literal_scalar(v: int | float) -> int | float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ProgramError("literal contains non-numeric value")
+    if isinstance(v, int):
+        if -(1 << 62) <= v < (1 << 62):
+            return v
+        fv = float(v)
+        if not math.isfinite(fv):
+            raise ProgramError("literal contains non-finite value")
+        return fv
+    if not math.isfinite(v):
+        raise ProgramError("literal contains non-finite value")
+    if v.is_integer() and not (v == 0.0 and math.copysign(1.0, v) < 0.0):
+        iv = int(v)
+        if -(1 << 62) <= iv < (1 << 62):
+            return iv
+    return v
+
+
+def _encode_literal_vector(values: Sequence[int | float]) -> bytes:
     n = len(values)
     if n < 1 or n > MAX_LITERAL_LEN:
         raise ProgramError(f"literal length must be in 1..{MAX_LITERAL_LEN}, got {n}")
-    for v in values:
-        if not math.isfinite(v):
-            raise ProgramError("literal contains non-finite value")
+    normalized_vals = [_literal_scalar(v) for v in values]
 
     seq_buf = bytearray([_OP_LITERAL_SEQ])
     seq_buf.extend(_encode_uleb128(n))
-    for v in values:
+    for v in normalized_vals:
         seq_buf.extend(_encode_scalar(v))
 
-    # Try compact uniformly scaled bit-packed encoding if exact round-trip holds.
+    # Try compact uniformly scaled bit-packed encoding if exact float round-trip holds.
     packed_candidate: bytes | None = None
     try:
-        decs = [Decimal(repr(v)) for v in values]
+        decs = [
+            (Decimal(v) if isinstance(v, int) else Decimal(repr(v))).normalize()
+            for v in normalized_vals
+        ]
         exps = [d.as_tuple().exponent for d in decs]
         if all(isinstance(e, int) for e in exps):
-            min_exp = min(e for e in exps if isinstance(e, int))
+            nonzero_exps = [
+                e for d, e in zip(decs, exps) if d != 0 and isinstance(e, int)
+            ]
+            min_exp = min(nonzero_exps) if nonzero_exps else 0
+            if min_exp > MAX_ROUND_DIGITS:
+                min_exp = MAX_ROUND_DIGITS
             if -MAX_ROUND_DIGITS <= min_exp <= MAX_ROUND_DIGITS:
                 ints = [int(d.scaleb(-min_exp)) for d in decs]
-                if all(float(Decimal(k).scaleb(min_exp)) == v for k, v in zip(ints, values)):
+                if all(
+                    (
+                        (rt := float(Decimal(k).scaleb(min_exp))) == float(v)
+                        and math.copysign(1.0, rt) == math.copysign(1.0, float(v))
+                    )
+                    for k, v in zip(ints, normalized_vals)
+                ):
                     lo = min(ints)
                     span = max(ints) - lo
                     width = span.bit_length()
@@ -747,7 +778,7 @@ class _Compiler:
         if isinstance(node, ast.List):
             if not node.elts or len(node.elts) > MAX_LITERAL_LEN:
                 raise ProgramError(f"list literal must have 1..{MAX_LITERAL_LEN} elements")
-            vals = [float(_extract_const_number(e)) for e in node.elts]
+            vals = [_extract_const_number(e) for e in node.elts]
             self.buf.extend(_encode_literal_vector(vals))
             return
 
@@ -812,7 +843,7 @@ class _Compiler:
                 raise ProgramError("literal() argument must be a list or tuple of numeric constants")
             if not arg.elts or len(arg.elts) > MAX_LITERAL_LEN:
                 raise ProgramError(f"literal() must contain 1..{MAX_LITERAL_LEN} numbers")
-            vals = [float(_extract_const_number(e)) for e in arg.elts]
+            vals = [_extract_const_number(e) for e in arg.elts]
             self.buf.extend(_encode_literal_vector(vals))
             return
 
@@ -1330,7 +1361,16 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
     stack: list[Any] = []
     slots: dict[int, Any] = {}
     op_count = 0
+    total_skip_words = 0
     recorded_patches: set[int] = set()
+
+    def consume_skip(words: int) -> None:
+        nonlocal total_skip_words
+        total_skip_words += words
+        if total_skip_words > MAX_SKIP_WORDS:
+            raise ProgramError(
+                f"cumulative skip words ({total_skip_words}) exceeds limit ({MAX_SKIP_WORDS})"
+            )
 
     def pop_args(k: int) -> list[Any]:
         if len(stack) < k:
@@ -1651,6 +1691,7 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
             seed = _as_int(seed_raw, "seed", lo=-(1 << 31), hi=(1 << 32) - 1)
             n = _as_int(n_raw, "n", lo=1, hi=MAX_VECTOR_LEN)
             skip = _as_int(skip_raw, "skip", lo=0, hi=MAX_SKIP_WORDS)
+            consume_skip(skip)
             stream_name = {
                 _OP_R_RNORM: "r_mt:rnorm",
                 _OP_R_RUNIF: "r_mt:runif",
@@ -1662,11 +1703,13 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
             seed_raw, skip_raw = pop_args(2)
             seed = _as_int(seed_raw, "seed", lo=-(1 << 31), hi=(1 << 32) - 1)
             skip = _as_int(skip_raw, "skip", lo=0, hi=MAX_SKIP_WORDS)
+            consume_skip(skip)
             push(_RStream(seed, skip))
         elif op == _OP_NP_STREAM:
             seed_raw, skip_raw = pop_args(2)
             seed = _as_int(seed_raw, "seed", lo=-(1 << 31), hi=(1 << 32) - 1)
             skip = _as_int(skip_raw, "skip", lo=0, hi=MAX_SKIP_WORDS)
+            consume_skip(skip)
             push(_NpStream(seed, skip))
         elif op == _OP_STREAM_RNORM:
             st, n_raw = pop_args(2)
@@ -1697,6 +1740,7 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
             if not isinstance(st, (_RStream, _NpStream)):
                 raise ProgramError(".skip() requires an r_stream or np_stream")
             words = _as_int(words_raw, "words", lo=0, hi=MAX_SKIP_WORDS)
+            consume_skip(words)
             st.skip(words)
             push(None)
         elif op == _OP_LITERAL_PACKED:

@@ -57,6 +57,7 @@ class Rejection(str, Enum):
     INVALID_PROGRAM = "invalid_program"
     USES_PATCHES = "uses_patches"
     WRONG_LENGTH = "wrong_length"
+    WRONG_SHAPE = "wrong_shape"
     VISIBLE_MISMATCH = "visible_mismatch"
     WITHHELD_MISMATCH = "withheld_mismatch"
     NOT_SHORTER = "not_shorter"
@@ -219,6 +220,8 @@ def grade_solution(entry: BoardEntry, solution: Solution) -> SolutionVerdict:
         return reject(Rejection.USES_PATCHES)
     if len(output.values) != challenge.total_length:
         return reject(Rejection.WRONG_LENGTH)
+    if output.shape not in (challenge.total_shape, (challenge.total_length,)):
+        return reject(Rejection.WRONG_SHAPE)
     try:
         printed = round_series(output.values, visible.precision, visible.rounding)
     except (PlantError, ValueError):

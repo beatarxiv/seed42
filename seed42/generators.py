@@ -18,6 +18,7 @@ from statistics import NormalDist
 from typing import Callable, Iterator
 
 MASK32 = 0xFFFFFFFF
+MAX_SKIP_WORDS = 250_000
 _STD_NORMAL = NormalDist()
 _INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)
 

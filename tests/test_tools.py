@@ -430,3 +430,89 @@ def test_rseed_sorted_recovers_sorted_and_shuffled_rnorm_and_rejects_negative_co
     neg.write_text(_format_seq_line("neg_only", neg_y, ".4f") + "\n")
     neg_res = _run_scanner(built_tools / "rseed_sorted", [str(neg), "auto", "0", "2000"])
     assert int(neg_res.done["targets"]) == 1 and neg_res.hits == ()
+
+
+def test_rseed_sorted_masked_recovers_linear_and_log_with_interior_gaps(
+    built_tools: Path, work_dir: Path
+) -> None:
+    seed = 54321
+    n = 40
+    z = draws("r_mt:rnorm", seed, n)
+    lin_sorted = sorted(50.0 + 8.0 * v for v in z)
+    log_sorted = sorted(math.exp(1.5 + 0.35 * v) for v in z)
+    # Withhold interior ranks 12..23 (keeping extremes 0..2 and 37..39 visible).
+    visible_idx = [i for i in range(n) if not 12 <= i < 24]
+    lin_tokens = " ".join(f"{i}:{lin_sorted[i]:.4f}" for i in visible_idx)
+    log_tokens = " ".join(f"{i}:{log_sorted[i]:.4f}" for i in visible_idx)
+    neg_y = sorted(50.0 + 8.0 * math.sin(i * 0.713) + 0.1234 * i for i in range(n))
+    neg_tokens = " ".join(f"{i}:{neg_y[i]:.4f}" for i in visible_idx)
+
+    targets = work_dir / "rseed_sorted_masked.txt"
+    targets.write_text(
+        "\n".join(
+            [
+                f"masked_lin {n} linear {lin_tokens}",
+                f"masked_log {n} log {log_tokens}",
+                f"neg_ctrl {n} linear {neg_tokens}",
+            ]
+        )
+        + "\n"
+    )
+    res = _run_scanner(
+        built_tools / "rseed_sorted",
+        ["--masked", str(targets), "auto", str(seed - 1000), str(seed + 1000)],
+    )
+    lin_hits = [h for h in res.hits if h.target_id == "masked_lin" and h.seed == seed]
+    log_hits = [h for h in res.hits if h.target_id == "masked_log" and h.seed == seed]
+    assert len(lin_hits) == 1 and lin_hits[0].fields["mode"] == "linear"
+    assert lin_hits[0].fields["exact"] == f"{len(visible_idx)}/{len(visible_idx)}"
+    assert float(lin_hits[0].fields["a"]) == pytest.approx(50.0, abs=1e-3)
+    assert float(lin_hits[0].fields["b"]) == pytest.approx(8.0, abs=1e-3)
+    assert len(log_hits) == 1 and log_hits[0].fields["mode"] == "log"
+    assert log_hits[0].fields["exact"] == f"{len(visible_idx)}/{len(visible_idx)}"
+    assert float(log_hits[0].fields["a"]) == pytest.approx(1.5, abs=1e-3)
+    assert float(log_hits[0].fields["b"]) == pytest.approx(0.35, abs=1e-3)
+    assert not any(h.target_id == "neg_ctrl" for h in res.hits)
+
+
+# --- rseed_fold_any -------------------------------------------------------------------------
+
+
+def test_rseed_fold_any_recovers_shifted_center_fold_and_rejects_negative_control(
+    built_tools: Path, work_dir: Path
+) -> None:
+    seed = 27182
+    z = draws("r_mt:rnorm", seed, 25)
+    u = draws("r_mt:runif", seed, 25)
+    # Non-zero fold center c = 0.75 (normal) and c = 0.35 (uniform) — outside rseed_filter's c=0.
+    folded_norm = [10.0 + 4.0 * abs(v - 0.75) for v in z]
+    folded_unif = [abs(v - 0.35) for v in u]
+
+    seqs = work_dir / "rseed_fold_any.txt"
+    seqs.write_text(
+        "\n".join(
+            [
+                _format_seq_line("fold_norm_c", folded_norm, ".5f"),
+                _format_seq_line("fold_unif_c", folded_unif, ".5f"),
+                _format_seq_line("neg_ctrl", _non_rng_floats(25), ".5f"),
+            ]
+        )
+        + "\n"
+    )
+    res = _run_scanner(
+        built_tools / "rseed_fold_any",
+        [str(seqs), "both", "64", str(seed - 1000), str(seed + 1000)],
+    )
+    norm_hits = [
+        h for h in res.hits
+        if h.target_id == "fold_norm_c" and h.seed == seed and h.fields["stream"] == "rnorm"
+    ]
+    unif_hits = [
+        h for h in res.hits
+        if h.target_id == "fold_unif_c" and h.seed == seed and h.fields["stream"] == "runif"
+    ]
+    assert len(norm_hits) == 1
+    assert float(norm_hits[0].fields["c_lo"]) < 0.75 < float(norm_hits[0].fields["c_hi"])
+    assert len(unif_hits) == 1
+    assert float(unif_hits[0].fields["c_lo"]) < 0.35 < float(unif_hits[0].fields["c_hi"])
+    assert not any(h.target_id == "neg_ctrl" for h in res.hits)

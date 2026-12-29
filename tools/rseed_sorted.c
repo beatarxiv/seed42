@@ -44,9 +44,13 @@
  * can reach the threshold log2(2^32 seeds * 2 signs * K pairs) + 10, where K is the
  * number of pairs searched (largest self-consistent K), or min_bits if that is higher.
  *
- * Usage: rseed_sorted <targets.txt> [min_bits|auto] [seed_lo seed_hi]
- *   targets.txt: "<id> v1 v2 ..." one column per line, values as printed (the number
+ * Usage: rseed_sorted [--masked] <targets.txt> [min_bits|auto|all] [seed_lo seed_hi]
+ *   Default mode: "<id> v1 v2 ..." one column per line, values as printed (the number
  *   of decimals sets each value's rounding step), any order, 15 <= n <= MAX_N.
+ *   --masked mode: "<id> <full_n> <linear|log> <idx0>:<val0> <idx1>:<val1> ..."
+ *   supports sorted samples of total size full_n with withheld interior ranks (as long
+ *   as extremes 0, 1, 2 and full_n-3, full_n-2, full_n-1 are visible) and exact
+ *   log-space rounding intervals when mode is "log".
  * Output: "HIT ..." per confirmed match, then "DONE ...". Diagnostics go to stderr.
  * Set RSEED_SORTED_LIST=1 to list the searched (target, stream) pairs on stderr.
  */
@@ -75,8 +79,11 @@
    is not screened by the index at a sane cost; it is left out and listed. */
 #define PRE_CAP 0.05   /* fraction of seeds passing the four extreme-gap filters */
 #define FULL_CAP 0.005 /* fraction of seeds passing all seven filters */
+#define MASKED_PRE_CAP 0.20
+#define MASKED_FULL_CAP 0.02
 
 static const char *STREAM_NAME[N_STREAMS] = {"runif", "rnorm"};
+static int masked_mode = 0;
 
 /* ---------------------------------------------------------------- R's arithmetic */
 
@@ -215,9 +222,13 @@ static inline uint64_t key_of(const uint32_t *w, int st, int i) {
 /* -------------------------------------------------------------------- targets */
 
 typedef struct {
-    char id[40];
-    int n;
-    double *v, *step, *lo, *hi; /* sorted ascending; [lo, hi] = rounding interval plus slack */
+    char id[48];
+    int n;                    /* full sample size */
+    int m;                    /* visible count (m == n when unmasked) */
+    int is_log;               /* 1 if log-space intervals (--masked with mode "log") */
+    int *pos_of;              /* length n: index in 0..m-1 or -1 when masked; NULL if unmasked */
+    double *raw_v, *raw_step; /* length m: printed values and rounding steps */
+    double *v, *lo, *hi;      /* length m: transformed (linear or log) values and [lo, hi] */
     double bits[N_STREAMS];
     int active[N_STREAMS];
 } target;
@@ -272,6 +283,13 @@ static int cmp_vs(const void *p, const void *q) {
     return a->v < b->v ? -1 : a->v > b->v;
 }
 
+typedef struct { int idx; double v, step; } ivs_pair;
+
+static int cmp_ivs(const void *p, const void *q) {
+    const ivs_pair *a = p, *b = q;
+    return a->idx < b->idx ? -1 : a->idx > b->idx;
+}
+
 /* Evidence in bits that a match is not chance, per stream (see the header).
    With d_i the width of value i's rounding interval and the (a, b) grid chosen so that
    matching anywhere implies matching a grid point within d_i + d_min:
@@ -283,7 +301,7 @@ static int cmp_vs(const void *p, const void *q) {
           over cells of d_min/2 x d_min/2.
    Ties earn their multinomial credit; order earns nothing. */
 static void target_bits(target *t) {
-    const int n = t->n;
+    const int n = t->m;
     double mean = 0, ss = 0, dmin = INFINITY, maxdev = 0;
     for (int i = 0; i < n; i++) mean += t->v[i];
     mean /= n;
@@ -298,7 +316,7 @@ static void target_bits(target *t) {
     double perm = lgamma(n + 1.0) / M_LN2;
     for (int i = 0; i < n;) { /* identical printed values (sorted, so adjacent) */
         int j = i + 1;
-        while (j < n && t->v[j] == t->v[i] && t->step[j] == t->step[i]) j++;
+        while (j < n && t->raw_v[j] == t->raw_v[i] && t->raw_step[j] == t->raw_step[i]) j++;
         perm -= lgamma(j - i + 1.0) / M_LN2;
         i = j;
     }
@@ -327,7 +345,7 @@ static int load_targets(const char *path, int *skipped_short, int *skipped_long)
     while (fgets(line, LINE_MAX_BYTES, f)) {
         char *save = NULL, *tok = strtok_r(line, " \t\r\n", &save);
         if (!tok) continue;
-        char id[40];
+        char id[48];
         snprintf(id, sizeof id, "%s", tok);
         int n = 0, too_long = 0;
         while ((tok = strtok_r(NULL, " \t\r\n", &save))) {
@@ -347,19 +365,119 @@ static int load_targets(const char *path, int *skipped_short, int *skipped_long)
         memset(t, 0, sizeof *t);
         memcpy(t->id, id, sizeof id);
         t->n = n;
-        t->v = malloc(sizeof(double) * 4 * n);
-        t->step = t->v + n;
-        t->lo = t->v + 2 * n;
-        t->hi = t->v + 3 * n;
+        t->m = n;
+        t->is_log = 0;
+        t->pos_of = NULL;
+        t->raw_v = malloc(sizeof(double) * 4 * n);
+        t->raw_step = t->raw_v + n;
+        t->v = t->raw_v;
+        t->lo = t->raw_v + 2 * n;
+        t->hi = t->raw_v + 3 * n;
         double maxabs = 0;
         for (int i = 0; i < n; i++) if (fabs(buf[i].v) > maxabs) maxabs = fabs(buf[i].v);
         for (int i = 0; i < n; i++) {
             /* slack: printing and qnorm differences at the 1e-15 level, never more */
             const double h = 0.5 * buf[i].step * (1 + 1e-9) + 1e-13 * maxabs;
-            t->v[i] = buf[i].v;
-            t->step[i] = buf[i].step;
+            t->raw_v[i] = buf[i].v;
+            t->raw_step[i] = buf[i].step;
             t->lo[i] = buf[i].v - h;
             t->hi[i] = buf[i].v + h;
+        }
+        target_bits(t);
+        n_targets++;
+    }
+    fclose(f);
+    free(line);
+    free(buf);
+    return n_targets;
+}
+
+static int load_targets_masked(const char *path, int *skipped_short, int *skipped_long) {
+    FILE *f = fopen(path, "r");
+    if (!f) { perror(path); exit(2); }
+    char *line = malloc(LINE_MAX_BYTES);
+    ivs_pair *buf = malloc(sizeof *buf * (MAX_N + 1));
+    int cap = 0;
+    while (fgets(line, LINE_MAX_BYTES, f)) {
+        char *save = NULL, *tok = strtok_r(line, " \t\r\n", &save);
+        if (!tok || tok[0] == '#') continue;
+        char id[48];
+        snprintf(id, sizeof id, "%s", tok);
+        tok = strtok_r(NULL, " \t\r\n", &save);
+        if (!tok) continue;
+        const int full_n = atoi(tok);
+        tok = strtok_r(NULL, " \t\r\n", &save);
+        if (!tok) continue;
+        int is_log = 0;
+        if (strcmp(tok, "log") == 0) is_log = 1;
+        else if (strcmp(tok, "linear") != 0) {
+            fprintf(stderr, "invalid mode '%s' in %s (use linear|log)\n", tok, id);
+            exit(2);
+        }
+        if (full_n > MAX_N) { (*skipped_long)++; continue; }
+        if (full_n < MIN_N) { (*skipped_short)++; continue; }
+        int m = 0;
+        while ((tok = strtok_r(NULL, " \t\r\n", &save))) {
+            char *colon = strchr(tok, ':');
+            if (!colon) { fprintf(stderr, "bad token '%s' in %s (expected idx:val)\n", tok, id); exit(2); }
+            *colon = '\0';
+            const int idx = atoi(tok);
+            const char *vstr = colon + 1;
+            if (idx < 0 || idx >= full_n) {
+                fprintf(stderr, "idx %d out of range [0, %d) in %s\n", idx, full_n, id);
+                exit(2);
+            }
+            if (m >= full_n) { fprintf(stderr, "too many entries in %s\n", id); exit(2); }
+            buf[m].idx = idx;
+            buf[m].v = strtod(vstr, NULL);
+            buf[m].step = step_of(vstr);
+            m++;
+        }
+        if (m < MIN_N) { (*skipped_short)++; continue; }
+        qsort(buf, m, sizeof *buf, cmp_ivs);
+        if (n_targets == cap) {
+            cap = cap ? 2 * cap : 64;
+            targets = realloc(targets, sizeof *targets * cap);
+        }
+        target *t = &targets[n_targets];
+        memset(t, 0, sizeof *t);
+        memcpy(t->id, id, sizeof id);
+        t->n = full_n;
+        t->m = m;
+        t->is_log = is_log;
+        t->pos_of = malloc(sizeof(int) * full_n);
+        for (int r = 0; r < full_n; r++) t->pos_of[r] = -1;
+        t->raw_v = malloc(sizeof(double) * 5 * m);
+        t->raw_step = t->raw_v + m;
+        t->v = t->raw_v + 2 * m;
+        t->lo = t->raw_v + 3 * m;
+        t->hi = t->raw_v + 4 * m;
+        double maxabs = 0;
+        for (int i = 0; i < m; i++) if (fabs(buf[i].v) > maxabs) maxabs = fabs(buf[i].v);
+        int ok = 1;
+        for (int i = 0; i < m; i++) {
+            if (t->pos_of[buf[i].idx] >= 0) { ok = 0; break; }
+            t->pos_of[buf[i].idx] = i;
+            t->raw_v[i] = buf[i].v;
+            t->raw_step[i] = buf[i].step;
+            const double h = 0.5 * buf[i].step * (1 + 1e-9) + 1e-13 * maxabs;
+            if (is_log) {
+                if (buf[i].v - h <= 0) { ok = 0; break; }
+                t->v[i] = log(buf[i].v);
+                t->lo[i] = log(buf[i].v - h) - 1e-13;
+                t->hi[i] = log(buf[i].v + h) + 1e-13;
+            } else {
+                t->v[i] = buf[i].v;
+                t->lo[i] = buf[i].v - h;
+                t->hi[i] = buf[i].v + h;
+            }
+        }
+        if (!ok || t->pos_of[0] < 0 || t->pos_of[1] < 0 || t->pos_of[2] < 0 ||
+            t->pos_of[full_n - 3] < 0 || t->pos_of[full_n - 2] < 0 || t->pos_of[full_n - 1] < 0) {
+            fprintf(stderr, "skip %s: missing required extremes, duplicate index, or nonpositive log\n", id);
+            free(t->pos_of);
+            free(t->raw_v);
+            continue;
         }
         target_bits(t);
         n_targets++;
@@ -383,22 +501,44 @@ static void ratio_box(const double *L, const double *U, int a, int b, int n, dou
     out[1] = hi * (1 + 1e-12) + 1e-15;
 }
 
-/* Middle ranks (0-based) for the second filter: m_j = (y(k_j) - y(0))/(y(n-1) - y(0)). */
-static inline int mid_rank(int n, int j) { return j == 0 ? n / 2 : j == 1 ? n / 4 : (3 * n) / 4; }
+/* Middle ranks (0-based) for the second filter: m_j = (y(k_j) - y(0))/(y(n-1) - y(0)).
+   In masked mode, sample n/4, 3n/4, and n/10 to avoid typical middle-block gaps. */
+static inline int mid_rank(int n, int j) {
+    if (masked_mode) return j == 0 ? n / 4 : j == 1 ? (3 * n) / 4 : n / 10;
+    return j == 0 ? n / 2 : j == 1 ? n / 4 : (3 * n) / 4;
+}
 
-/* Rounding intervals in the orientation of an entry: sign -1 reflects (v -> -v). */
-static void oriented(const target *t, int sign, double *L, double *U) {
+/* Rounding intervals in the orientation of an entry: sign -1 reflects (v -> -v).
+   For masked targets, withheld interior ranks inherit monotonic brackets from visible neighbors. */
+static void oriented(const target *t, int sign, double *L, double *U, int *vis_mask) {
     const int n = t->n;
-    for (int k = 0; k < n; k++) {
-        if (sign > 0) { L[k] = t->lo[k]; U[k] = t->hi[k]; }
-        else { L[k] = -t->hi[n - 1 - k]; U[k] = -t->lo[n - 1 - k]; }
+    if (!t->pos_of) {
+        for (int k = 0; k < n; k++) {
+            if (sign > 0) { L[k] = t->lo[k]; U[k] = t->hi[k]; }
+            else { L[k] = -t->hi[n - 1 - k]; U[k] = -t->lo[n - 1 - k]; }
+            if (vis_mask) vis_mask[k] = 1;
+        }
+        return;
     }
+    for (int r = 0; r < n; r++) {
+        const int src_r = sign > 0 ? r : n - 1 - r;
+        const int k = t->pos_of[src_r];
+        if (k >= 0) {
+            if (vis_mask) vis_mask[r] = 1;
+            if (sign > 0) { L[r] = t->lo[k]; U[r] = t->hi[k]; }
+            else { L[r] = -t->hi[k]; U[r] = -t->lo[k]; }
+        } else {
+            if (vis_mask) vis_mask[r] = 0;
+        }
+    }
+    for (int r = 1; r < n; r++) if (t->pos_of[sign > 0 ? r : n - 1 - r] < 0) L[r] = L[r - 1];
+    for (int r = n - 2; r >= 0; r--) if (t->pos_of[sign > 0 ? r : n - 1 - r] < 0) U[r] = U[r + 1];
 }
 
 static int make_entry(int ti, int sign, int st, entry *e, double *L, double *U) {
     const target *t = &targets[ti];
     const int n = t->n;
-    oriented(t, sign, L, U);
+    oriented(t, sign, L, U, NULL);
     if (!(L[n - 1] - U[0] > 0)) return 0; /* range not resolved by the rounding */
     e->t = ti;
     e->sign = sign;
@@ -423,6 +563,7 @@ typedef struct {
     uint64_t keys[MAX_N]; /* order keys of the current stream's draws */
     key_pair kp[MAX_N];
     double zs[MAX_N], L[MAX_N], U[MAX_N];
+    int vm[MAX_N], vi[MAX_N];
     float *calib; /* calibration: the N_BOX ratios per slot and sample seed */
     int calib_row;
     int mid_n; /* length whose middle-rank ratios are in mid[] */
@@ -470,9 +611,13 @@ static void full_check(ctx *T, int st, uint32_t seed, const entry *E, int n) {
     qsort(T->kp, n, sizeof *T->kp, cmp_kp);
     double *zs = T->zs, *L = T->L, *U = T->U;
     for (int k = 0; k < n; k++) zs[k] = getz(T, st, (int)T->kp[k].i);
-    oriented(t, E->sign, L, U);
+    oriented(t, E->sign, L, U, T->vm);
 
-    /* b-interval: intersection over pairs; extremes first (fast rejection), then all pairs */
+    int m = 0;
+    for (int r = 0; r < n; r++) if (T->vm[r]) T->vi[m++] = r;
+    const int *vi = T->vi;
+
+    /* b-interval: intersection over visible pairs; extremes first (fast rejection), then all pairs */
     double blo = 0, bhi = INFINITY;
 #define PAIR(I, J)                                                                 \
     do {                                                                           \
@@ -484,10 +629,10 @@ static void full_check(ctx *T, int st, uint32_t seed, const entry *E, int n) {
         } else if (L[I] > U[J] || L[J] > U[I]) return;                             \
         if (blo > bhi) return;                                                     \
     } while (0)
-    PAIR(n - 1, 0);
-    for (int k = 1; k < n - 1; k++) { PAIR(k, 0); PAIR(n - 1, k); }
-    for (int i = 2; i < n - 1; i++)
-        for (int j = 1; j < i; j++) PAIR(i, j);
+    PAIR(vi[m - 1], vi[0]);
+    for (int p = 1; p < m - 1; p++) { PAIR(vi[p], vi[0]); PAIR(vi[m - 1], vi[p]); }
+    for (int pi = 2; pi < m - 1; pi++)
+        for (int pj = 1; pj < pi; pj++) PAIR(vi[pi], vi[pj]);
 #undef PAIR
     if (!(bhi > 0)) return;
 
@@ -496,32 +641,43 @@ static void full_check(ctx *T, int st, uint32_t seed, const entry *E, int n) {
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt == 1) b = 0.5 * (blo + bhi);
         double alo = -INFINITY, ahi = INFINITY;
-        for (int k = 0; k < n; k++) {
-            if (L[k] - b * zs[k] > alo) alo = L[k] - b * zs[k];
-            if (U[k] - b * zs[k] < ahi) ahi = U[k] - b * zs[k];
+        for (int p = 0; p < m; p++) {
+            const int r = vi[p];
+            if (L[r] - b * zs[r] > alo) alo = L[r] - b * zs[r];
+            if (U[r] - b * zs[r] < ahi) ahi = U[r] - b * zs[r];
         }
         a = attempt == 0 ? simplest_in(alo, ahi) : 0.5 * (alo + ahi);
         int ok = alo <= ahi;
-        for (int k = 0; k < n && ok; k++) {
-            const double y = a + b * zs[k];
-            ok = y >= L[k] && y <= U[k];
+        for (int p = 0; p < m && ok; p++) {
+            const int r = vi[p];
+            const double y = a + b * zs[r];
+            ok = y >= L[r] && y <= U[r];
         }
         if (ok) break;
         if (attempt == 1) return; /* only a numerically empty region: not a match */
     }
-    /* exact: values whose own rounding interval (no slack) holds a + b z */
+    /* exact: visible values whose own rounding interval (no slack) holds a + b z (or exp(a + b z)) */
     int exact = 0;
-    for (int k = 0; k < n; k++) {
-        const int src = E->sign > 0 ? k : n - 1 - k;
-        const double y = E->sign > 0 ? a + b * zs[k] : -(a + b * zs[k]);
-        exact += fabs(y - t->v[src]) <= 0.5 * t->step[src];
+    for (int p = 0; p < m; p++) {
+        const int r = vi[p];
+        const int src_r = E->sign > 0 ? r : n - 1 - r;
+        const int k = t->pos_of ? t->pos_of[src_r] : src_r;
+        const double y = E->sign > 0 ? a + b * zs[r] : -(a + b * zs[r]);
+        const double pred = t->is_log ? exp(y) : y;
+        exact += fabs(pred - t->raw_v[k]) <= 0.5 * t->raw_step[k];
     }
     if (E->sign < 0) { a = -a; b = -b; }
     T->hits++;
 #pragma omp critical(hit_output)
     {
-        fprintf(hit_out, "HIT %s seed=%" PRIu32 " set.seed=%" PRId32 " stream=%s n=%d a=%.12g b=%.12g exact=%d/%d bits=%.0f\n",
-                t->id, seed, (int32_t)seed, STREAM_NAME[st], n, a, b, exact, n, t->bits[st]);
+        if (masked_mode) {
+            fprintf(hit_out, "HIT %s seed=%" PRIu32 " set.seed=%" PRId32 " stream=%s mode=%s n=%d m=%d a=%.12g b=%.12g exact=%d/%d bits=%.0f\n",
+                    t->id, seed, (int32_t)seed, STREAM_NAME[st], t->is_log ? "log" : "linear",
+                    n, m, a, b, exact, m, t->bits[st]);
+        } else {
+            fprintf(hit_out, "HIT %s seed=%" PRIu32 " set.seed=%" PRId32 " stream=%s n=%d a=%.12g b=%.12g exact=%d/%d bits=%.0f\n",
+                    t->id, seed, (int32_t)seed, STREAM_NAME[st], n, a, b, exact, n, t->bits[st]);
+        }
         fflush(hit_out);
     }
 }
@@ -715,13 +871,23 @@ static int cmp_cell(const void *p, const void *q) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2 || argc == 4 || argc > 5) {
-        fprintf(stderr, "usage: %s <targets.txt> [min_bits|auto] [seed_lo seed_hi]\n", argv[0]);
+    int argi = 1;
+    if (argi < argc && strcmp(argv[argi], "--masked") == 0) {
+        masked_mode = 1;
+        argi++;
+    }
+    const int rem = argc - argi;
+    if (rem < 1 || rem == 3 || rem > 4) {
+        fprintf(stderr, "usage: %s [--masked] <targets.txt> [min_bits|auto|all] [seed_lo seed_hi]\n", argv[0]);
         return 2;
     }
-    const double min_bits = (argc > 2 && strcmp(argv[2], "auto") != 0) ? atof(argv[2]) : 0.0;
-    const int64_t seed_lo = argc > 4 ? strtoll(argv[3], NULL, 10) : 0;
-    const int64_t seed_hi = argc > 4 ? strtoll(argv[4], NULL, 10) : (INT64_C(1) << 32);
+    const char *target_path = argv[argi];
+    const int allow_all = (rem > 1 && strcmp(argv[argi + 1], "all") == 0);
+    const double min_bits = (rem > 1 && !allow_all && strcmp(argv[argi + 1], "auto") != 0)
+                                ? atof(argv[argi + 1])
+                                : 0.0;
+    const int64_t seed_lo = rem > 3 ? strtoll(argv[argi + 2], NULL, 10) : 0;
+    const int64_t seed_hi = rem > 3 ? strtoll(argv[argi + 3], NULL, 10) : (INT64_C(1) << 32);
     if (seed_lo < 0 || seed_hi > (INT64_C(1) << 32) || seed_lo >= seed_hi) {
         fprintf(stderr, "need 0 <= seed_lo < seed_hi <= 2^32\n");
         return 2;
@@ -731,22 +897,27 @@ int main(int argc, char **argv) {
     init_state_tables();
 
     int skipped_short = 0, skipped_long = 0;
-    load_targets(argv[1], &skipped_short, &skipped_long);
+    if (masked_mode) load_targets_masked(target_path, &skipped_short, &skipped_long);
+    else load_targets(target_path, &skipped_short, &skipped_long);
     if (n_targets == 0) { fprintf(stderr, "no usable targets\n"); return 2; }
 
-    /* Threshold: largest K whose K-th best pair still clears log2(2^32 * 2 * K) + 10. */
+    /* Threshold: largest K whose K-th best pair still clears log2(2^32 * 2 * K) + 10 (or all if requested). */
     pair_rank *rk = malloc(sizeof *rk * 2 * n_targets);
     int n_rk = 0;
     for (int t = 0; t < n_targets; t++)
         for (int st = 0; st < N_STREAMS; st++) rk[n_rk++] = (pair_rank){targets[t].bits[st], t, st};
     qsort(rk, n_rk, sizeof *rk, cmp_rank);
     int K = 0;
-    for (int k = 1; k <= n_rk; k++) {
-        const double need = 33.0 + log2((double)k) + 10.0;
-        if (rk[k - 1].bits >= need && rk[k - 1].bits >= min_bits) K = k; else break;
+    if (allow_all) {
+        K = n_rk;
+    } else {
+        for (int k = 1; k <= n_rk; k++) {
+            const double need = 33.0 + log2((double)k) + 10.0;
+            if (rk[k - 1].bits >= need && rk[k - 1].bits >= min_bits) K = k; else break;
+        }
     }
     const double auto_thr = 33.0 + log2(K > 0 ? (double)K : 1.0) + 10.0;
-    threshold = auto_thr > min_bits ? auto_thr : min_bits;
+    threshold = allow_all ? -1e9 : (auto_thr > min_bits ? auto_thr : min_bits);
     int active_per[N_STREAMS] = {0, 0}, active_targets = 0;
     for (int k = 0; k < K; k++) {
         target *t = &targets[rk[k].t];
@@ -821,6 +992,8 @@ int main(int argc, char **argv) {
             if (cw < 1e-7) cw = 1e-7;
             slots[sl].scale = 1.0 / cw;
         }
+        const double pre_cap = masked_mode ? MASKED_PRE_CAP : PRE_CAP;
+        const double full_cap = masked_mode ? MASKED_FULL_CAP : FULL_CAP;
         int kept = 0;
         for (int x = 0; x < n_entries; x++) {
             const entry *E = &entries[x];
@@ -833,7 +1006,7 @@ int main(int argc, char **argv) {
                 full += j == N_BOX;
             }
             const double p_pre = (double)pre / CALIB_SEEDS, p_full = (double)full / CALIB_SEEDS;
-            if (p_pre > PRE_CAP || p_full > FULL_CAP) {
+            if (p_pre > pre_cap || p_full > full_cap) {
                 unscreened++;
                 fprintf(stderr, "UNSCREENED %s stream=%s sign=%+d n=%d bits=%.0f pass_extremes=%.3f pass_all=%.4f\n",
                         targets[E->t].id, STREAM_NAME[E->stream], E->sign, targets[E->t].n,
