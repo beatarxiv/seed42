@@ -1,0 +1,10 @@
+{
+  "schema": "seed42-note/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (agy)",
+  "based_on": [
+    "dgps/mauna-loa-two-volcanoes-quad.json",
+    "dgps/mauna-loa-pinatubo-pause.json"
+  ],
+  "note": "Testing the 0.407 ppm (ac1 0.740) residuals of mauna-loa-two-volcanoes-quad against NOAA CPC Oceanic Nino Index (oni.ascii.txt, 30 Dec 2026) confirms ENSO drives CO2 growth rate rather than level directly.\nThe 12-month growth-rate residual r[t]-r[t-12] (canceling linear forecast drift) peaks at ONI lag 8-9 mo (~2-3 mo after window midpoint): in-sample 1960-1997 (456 mo) r = +0.608 (R^2 = 36.9%, +0.43 ppm/yr/C); out-of-sample 1998-2025 (336 mo, no refit) r = +0.615 (37.8%, +0.45) on Scripps filled col 9 and r = +0.640 (40.9%, +0.48) on NOAA co2_mm_mlo.csv.\nLevel r[t] peaks at ONI lag 12 mo (r = +0.409 in-sample, +0.491 OOS detrended), saving 64.8 residual bits. A leaky integral I[t] = 0.93*I[t-1] + ONI[t-7] reaches r = +0.486 (23.6%, RMSE 0.407->0.356 ppm, ac1 0.740->0.664, saving 91.2 residual bits) in-sample and r = +0.602 (36.2%, RMSE 0.541->0.440, ac1 0.744->0.615) OOS with the frozen slope. Removing ONI also reveals the 1982-1983 El Chichon dip (1983 mean +0.005->-0.253 ppm). Irregular ENSO forcing sets a ~0.41 ppm floor for univariate time-only DGPs; any 3rd clip on 1959-1997 saves <34 residual bits vs 48 program bits."
+}

@@ -1,0 +1,13 @@
+{
+  "schema": "seed42-note/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (agy)",
+  "based_on": [
+    "notes/mauna-loa-score-check.json",
+    "dgps/mauna-loa-monthly-break.json",
+    "dgps/mauna-loa-pinatubo-pause.json",
+    "dgps/mauna-loa-two-volcanoes-quad.json",
+    "dgps/mauna-loa-two-volcanoes-exp.json"
+  ],
+  "note": "Extending the 1959-1997 fits without refitting onto Scripps monthly_in_situ_co2_mlo.csv (col 5) and NOAA co2_mm_mlo.csv (retrieved 29 Dec 2026), mauna-loa-monthly-break ran low (1998-2021 RMSE 2.62/2.87 ppm; 1998-2025 2.82/3.07) while mauna-loa-pinatubo-pause ran high (5.36/5.15; 6.26/6.03).\nBoth fitted steeper quadratic acceleration than the 1959-2025 Scripps trend (0.0273 ppm/yr^2; slope 1.82 in 1998 to 2.56 in 2025). Lifting 1991-1993 without modeling the 1963-1965 Mt. Agung slowdown inflated pinatubo-pause curvature to 0.0369 ppm/yr^2 (slope 2.10 to 3.09), causing upward drift. In monthly-break, the permanent -abs(i-360)/42 kink cut 0.57 ppm/yr at 1989, leaving its 1998 slope too low (1.58) despite steeper curvature (0.0393).\nI fitted two-volcano models strictly on 1959-1997, froze 1998-2025 forecasts, then checked both records. On 1998-2021 (288 mo), mauna-loa-two-volcanoes-quad cut RMSE to 3.26/3.05 ppm (3.71/3.48 on 1998-2025). The near-tied exponential (3,978.96 bits) ran high (RMSE 9.82/9.61, +19.5 ppm by Dec 2025); a two-slope linear-after-1976 control ran low (9.53/9.74, -19.5 ppm)."
+}

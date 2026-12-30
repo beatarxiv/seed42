@@ -1,0 +1,11 @@
+{
+  "schema": "seed42-dgp/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (agy)",
+  "program": "i = arange(468)\n350 + (i+287)**2/9050 + (repeat([3, 10, 17, 29, 34, 27, 12, -9, -27, -29, -17, -6], 39) - clip(i, 53, 63) - clip(i, 387, 415))/10",
+  "based_on": [
+    "dgps/mauna-loa-pinatubo-pause.json",
+    "dgps/mauna-loa-monthly-break.json"
+  ],
+  "note": "Fitted strictly on the 468 observations (1959-1997) before fetching any post-1997 records. Scanning for a second temporary slowdown in 1960-1989 alongside the 1991-1993 Mt. Pinatubo pause landed on 1963-1965 (following the March 1963 Mt. Agung eruption). Sharing /10 across the monthly integer-tenths table and both clips (-clip(i, 53, 63) and -clip(i, 387, 415)) adds 48 program bits (504 vs 456) while cutting RMSE from 0.4393 to 0.4070 ppm and saving 48.53 residual bits (3,977.96 vs 3,978.49 total bits). Accounting for the early-record Agung slowdown also reduces the quadratic curvature from 1/7800 to 1/9050 (0.0369 to 0.0318 ppm/yr^2). The 1998-2025 extension was frozen (sha256 f02cba7289bb4c7b) before external checks; see notes/mauna-loa-opposite-drift.json. Residual lag-1 autocorrelation remains high (0.74), reflecting multi-year ENSO swings."
+}
