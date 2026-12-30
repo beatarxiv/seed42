@@ -374,6 +374,11 @@ def test_github_workflows_invoke_site_and_public_checks() -> None:
     ):
         assert required_step in pages_text
 
+    # The job that builds contributed records must not hold the credentials that publish the site.
+    before_deploy, deploy = pages_text.split("\n  deploy:\n")
+    for grant in ("pages: write", "id-token: write"):
+        assert grant in deploy and grant not in before_deploy
+
 
 def _git_run(repo: Path, *args: str) -> str:
     proc = subprocess.run(

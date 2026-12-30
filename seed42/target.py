@@ -15,9 +15,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .witness import SourceKind, Value, WitnessError, parse_value
+from .witness import MAX_VALUE_EXPONENT, SourceKind, Value, WitnessError, parse_value
 
 TARGET_SCHEMA = "seed42-target/1"
+MAX_TARGET_VALUES = 65_536  # the longest output of a seed42-program/1 program
 
 
 class TargetError(ValueError):
@@ -139,8 +140,8 @@ def _parse_precision(raw: Mapping[str, Any]) -> Precision:
             raise TargetError("precision: 'printed' takes no 'decimals'")
         return Precision(kind, None)
     decimals = _require(raw, "decimals", int, "precision")
-    if decimals < 0:
-        raise TargetError("precision: 'decimals' must be a non-negative integer")
+    if not 0 <= decimals <= MAX_VALUE_EXPONENT:
+        raise TargetError(f"precision: 'decimals' must be in 0..{MAX_VALUE_EXPONENT}")
     return Precision(kind, decimals)
 
 
@@ -201,6 +202,8 @@ def parse_target(raw: Mapping[str, Any]) -> Target:
         ) from exc
 
     raw_values = _require(raw, "values", list, "target")
+    if len(raw_values) > MAX_TARGET_VALUES:
+        raise TargetError(f"target: at most {MAX_TARGET_VALUES} values")
     try:
         values = tuple(parse_value(v, fixed_decimals=precision.decimals) for v in raw_values)
     except WitnessError as exc:

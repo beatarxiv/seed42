@@ -1865,14 +1865,24 @@ def parse_program(source: str) -> Program:
     """Safely parse and compile DSL source into a validated `Program`."""
     if not isinstance(source, str) or not source.strip():
         raise ProgramError("program source must be a non-empty string")
-    if len(source.encode("utf-8")) > MAX_SOURCE_BYTES:
+    try:
+        size = len(source.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ProgramError("program source is not valid Unicode text") from exc
+    if size > MAX_SOURCE_BYTES:
         raise ProgramError(f"program source exceeds limit ({MAX_SOURCE_BYTES} bytes)")
     try:
         tree = ast.parse(source, mode="exec")
     except (SyntaxError, RecursionError, MemoryError) as exc:
         raise ProgramError(f"syntax error: {exc}") from exc
     compiler = _Compiler()
-    bytecode, patch_bytes = compiler.compile_module(tree)
+    try:
+        bytecode, patch_bytes = compiler.compile_module(tree)
+    except ProgramError:
+        raise
+    except (OverflowError, ValueError) as exc:
+        # A hexadecimal integer can be too large for a float or for Python to print in an error.
+        raise ProgramError("numeric constant is out of range") from exc
     # Verify our own emitted bytecode satisfies the strict decoder invariant.
     _decode_and_validate(bytecode)
     return Program(

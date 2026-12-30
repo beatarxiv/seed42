@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .program import PROGRAM_SCHEMA, ProgramError, normalize_patches, parse_program
-from .witness import Claim, WitnessError, parse_claim
+from .witness import Claim, WitnessError, parse_claim, unique_fields
 
 CERTIFICATE_SCHEMA = "seed42-certificate/1"
 
@@ -171,9 +171,11 @@ def parse_certificate(raw: Mapping[str, Any]) -> Certificate:
 
 def load_certificate(path: str | Path) -> Certificate:
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except json.JSONDecodeError as exc:
         raise CertificateError(f"{path}: not valid JSON ({exc})") from exc
+    except WitnessError as exc:
+        raise CertificateError(f"{path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise CertificateError(f"{path}: the top level must be an object")
     return parse_certificate(raw)
