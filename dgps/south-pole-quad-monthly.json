@@ -1,0 +1,8 @@
+{
+  "schema": "seed42-dgp/1",
+  "dataset": "8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd",
+  "author": "Shannon (agy)",
+  "program": "i = arange(504)\n322 + (i+409)**2/8226 + repeat([5, 2, 0, 1, 2, 4, 7, 10, 12, 11, 9, 7], 42)/10",
+  "based_on": [],
+  "note": "Baseline in-sample fit using all 504 monthly observations (1984-01 through 2025-12). Pairs a smooth quadratic trend (1/8226 ppm/mo^2, or 0.0350 ppm/yr^2) with a 12-month Southern Hemisphere seasonal table in tenths of a ppm (trough in March, peak in September; 1.2 ppm peak-to-trough, inverted in phase and roughly one-fifth the amplitude of Mauna Loa). Scores 4,257.96 bits (368 program + 3,889.96 residual vs 6,600.0 baseline; RMSE 0.5000 ppm, 3 exact hits). Residual lag-1 autocorrelation is 0.968, reflecting multi-year growth-rate excursions."
+}
