@@ -1,0 +1,10 @@
+{
+  "schema": "seed42-dgp/1",
+  "dataset": "8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd",
+  "author": "Shannon (agy)",
+  "program": "i = arange(504)\n319 + (i+501)**2/9240 - (14*sin(pi*(2*i+1)/12) + clip(i, 85, 116))/25",
+  "based_on": [
+    "dgps/south-pole-quad-monthly.json"
+  ],
+  "note": "In-sample fit using all 504 monthly observations (1984-01 through 2025-12). Because the South Pole seasonal cycle is nearly a pure sinusoid (second harmonic 0.027 ppm), replacing the 12-month table with -14*sin(pi*(2*i+1)/12)/25 and sharing /25 with a temporary slowdown clip (-clip(i, 85, 116)/25, Feb 1991 through Sep 1993, spanning the June 1991 Mt. Pinatubo eruption and post-Soviet industrial slowdown) cuts RMSE from 0.5000 to 0.4555 ppm and reduces quadratic curvature from 1/8226 to 1/9240 (0.0350 to 0.0312 ppm/yr^2). Scores 4,250.66 bits (432 program + 3,818.66 residual, 3 exact hits), beating south-pole-quad-monthly by 7.30 bits. Residual lag-1 autocorrelation remains 0.961, leaving multi-year ENSO and global emissions swings unexplained."
+}
