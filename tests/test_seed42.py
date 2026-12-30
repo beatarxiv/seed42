@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,9 +14,10 @@ import pytest
 
 from seed42.certificate import CertificateError, load_certificate, parse_certificate
 from seed42.generators import STREAMS, draws
-from seed42.target import TargetError, TargetStore, load_target, parse_target
+from seed42.score import matches_target_value
+from seed42.target import RoundingRule, TargetError, TargetStore, load_target, parse_target
 from seed42.verify import FailureReason, Outcome, ReplayKind, main, search_bits, verify, verify_certificate
-from seed42.witness import WitnessError, load_witness, parse_witness
+from seed42.witness import WitnessError, load_witness, parse_value, parse_witness
 
 ROOT = Path(__file__).resolve().parent.parent
 SYNTHETIC = sorted((ROOT / "witnesses" / "synthetic").glob("*.json"))
@@ -168,6 +170,38 @@ def test_search_charge_covers_the_whole_seed_space_and_grows_with_position() -> 
     far = parse_witness(raw("synthetic-r-lognormal-offset-37")).claim
     assert search_bits(near) >= 32
     assert search_bits(far) > search_bits(near)
+
+
+def test_evidence_and_search_charges_agree_with_a_hand_calculation() -> None:
+    """Work the published constants out again, so that editing one cannot pass unnoticed."""
+    recipe = parse_witness(raw("synthetic-r-unseeded-session"))
+    # The values print one decimal or fewer. Two of them pay for the fitted a and b.
+    per_value = sorted(
+        -math.log2(2 * v.half_width / math.sqrt(2 * math.pi) / abs(recipe.claim.b)) for v in recipe.values
+    )
+    assert verify(recipe).evidence_bits == pytest.approx(sum(per_value[:-2]))
+    assert verify(recipe).search_bits == 32 + 2  # seeds, then four streams
+    offset = parse_witness(raw("synthetic-r-lognormal-offset-37"))
+    assert verify(offset).search_bits == pytest.approx(32 + 2 + math.log2(74 + 1))
+
+    # Twenty distinct values in either direction.
+    order = verify(parse_witness(raw("synthetic-r-unseeded-session-rank-only")))
+    assert order.evidence_bits == pytest.approx(math.log2(math.factorial(20)) - 1)
+
+
+@pytest.mark.parametrize("n, outcome", [(16, Outcome.WEAK), (17, Outcome.MATCH), (20, Outcome.MATCH), (21, Outcome.STRONG)])
+def test_an_order_match_needs_ten_bits_beyond_the_search(n: int, outcome: Outcome) -> None:
+    z = draws("r_mt:rnorm", 7, n)
+    record = raw("synthetic-r-unseeded-session-rank-only")
+    record["values"] = [str(sorted(z).index(x) + 1) for x in z]
+    record["claim"].update(seed=7)
+    assert verify(parse_witness(record)).outcome is outcome
+
+
+def test_interval_rounding_stops_at_half_a_printed_unit() -> None:
+    value = parse_value("12.5")
+    assert matches_target_value(12.549, value, RoundingRule.INTERVAL)
+    assert not matches_target_value(12.551, value, RoundingRule.INTERVAL)
 
 
 # --- witness parsing ------------------------------------------------------------------------

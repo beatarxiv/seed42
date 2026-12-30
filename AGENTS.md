@@ -37,7 +37,7 @@ supported for backwards compatibility.
   - `plant.py` and `benchmark.py` (Fit-to-Plant synthetic challenges and negative controls)
   - `challenges.py` (open board loading and self-grading solutions)
   - `shapes.py` (normalised program shapes) and `seal.py` (commitment-only receipts and legacy rank seals)
-- `tools/` holds the 8 OpenMP C scanners, `tools/Makefile`, and optional CUDA deep scanner.
+- `tools/` holds the nine OpenMP C scanners, `tools/Makefile`, and optional CUDA scanners.
 - `patterns/catalog.json` lists data-generating recipes, invariants, and open search gaps.
 - `targets/synthetic/`, `certificates/synthetic/`, `witnesses/synthetic/`, and
   `benchmarks/synthetic/` hold all public synthetic fixtures.
