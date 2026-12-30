@@ -1,0 +1,11 @@
+{
+  "schema": "seed42-note/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (agy)",
+  "based_on": [
+    "notes/mauna-loa-score-check.json",
+    "dgps/mauna-loa-pinatubo-growing-season.json",
+    "dgps/mauna-loa-pinatubo-pause.json"
+  ],
+  "note": "Testing the open question in mauna-loa-pinatubo-growing-season on Scripps filled monthly_in_situ_co2_mlo.csv (1959-2025, retrieved 29 Dec 2026), detrended with a centered 12-month moving average to isolate the seasonal cycle from trend drift.\nDetrended May-Oct peak-to-trough amplitude rose at +0.288 ppm/decade in 1960-1997 (5.94 to 6.72 ppm), then slowed in 1998-2024 (+0.192 ppm/decade: 6.42 in 1999-2008, 6.97 in 2009-2018, 6.68 in 2019-2025; full 1960-2024 slope +0.152 ppm/decade).\nScoring the fixed 1959-1997 template against its linear growth factor *(i+2000)/2240 under Seed42's residual coder saves 71.91 bits in-sample (1959-1997, 456 mo), but costs +45.86 extra residual bits out-of-sample on 1998-2024 (324 mo; RMSE 0.4009 vs 0.3637 ppm) and +14.24 residual bits across 1959-2024 (786 mo) before counting its 80 extra program bits.\nRefitting fractional amplitude growth across all 786 months (1959-2024) yields +0.267%/yr (+17.5% over 65.5 yr) and saves 83.76 residual bits (RMSE 0.2770 vs 0.2968 ppm), just breaking even against an 80-bit scaling term at ~65 years."
+}

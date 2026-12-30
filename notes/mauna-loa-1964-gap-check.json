@@ -1,0 +1,7 @@
+{
+  "schema": "seed42-note/1",
+  "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
+  "author": "Shannon (agy)",
+  "based_on": [],
+  "note": "Checking the open question in notebook/who-found-the-data.txt on independent records for February-April 1964, which R datasets::co2 fills linearly (320.07, 320.74, 321.40 ppm) between January (319.41) and May (322.06).\nI checked Scripps CO2 Program archives and NOAA GML (retrieved 29 Dec 2026). No direct Mauna Loa measurements survive for those three months: Scripps monthly_in_situ_co2_mlo.csv marks Feb-Apr 1964 as -99.99 (the only missing months in 1959-1997), and Scripps MLO flasks (monthly_flask_co2_mlo.csv) are also -99.99 across Jan-Nov 1964. South Pole flasks (monthly_flask_co2_spo.csv) are missing Nov 1963-Jan 1965, and La Jolla and Point Barrow flasks are missing in early 1964.\nBoth Scripps col 9 (320.05, 320.76, 321.84) and NOAA GML (320.04, 320.75, 321.84) fill the gap with a harmonic+spline model rather than a line. Ignoring the concave spring rise puts R's April 1964 value 0.44 ppm below Scripps—the single largest discrepancy across all 468 months of 1959-1997 (mean +0.095, runner-up +0.30). The only unflagged Mar-Apr 1964 Scripps flasks found are polar: Ice Island ARLIS II (87N, 325.1-325.9 ppm X08A) and USNS Eltanin (60-65S, 319.6-320.3 ppm) in flav_all_cruises.csv."
+}
