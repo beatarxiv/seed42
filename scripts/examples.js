@@ -470,6 +470,12 @@
     var scatterMeta = document.getElementById("insp-scatter-meta");
     var replayHead = document.getElementById("insp-replay-head");
 
+    function codeElement(text) {
+      const code = document.createElement("code");
+      code.textContent = text;
+      return code;
+    }
+
     function badgeHtml(kind) {
       if (kind === "exact_values") return '<span class="badge b-exact">exact_values</span>';
       if (kind === "patched") return '<span class="badge b-order">patched</span>';
@@ -538,12 +544,14 @@
       }
       substituteButton.disabled = changedTarget;
 
-      document.getElementById("insp-cert-id").innerHTML = "<code>" + c.id + "</code>";
+      // Contributors choose these names. Never read one as HTML.
+      document.getElementById("insp-cert-id").replaceChildren(codeElement(c.id));
       document.getElementById("insp-badges").innerHTML =
         badgeHtml(c.replay_kind) + ' <span class="badge b-info">' + c.outcome + "</span>";
       document.getElementById("insp-detail").textContent = c.detail;
-      document.getElementById("insp-target-id").innerHTML =
-        "<code>" + c.target.id + "</code> @v" + c.target.version;
+      document.getElementById("insp-target-id").replaceChildren(
+        codeElement(c.target.id), " @v" + c.target.version
+      );
       document.getElementById("insp-digest").innerHTML =
         '<code title="' + c.target.digest + '">' + c.target.digest.slice(0, 16) + "&hellip;</code>";
       document.getElementById("insp-rule").innerHTML =

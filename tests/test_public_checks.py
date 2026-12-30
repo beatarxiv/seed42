@@ -166,6 +166,19 @@ def test_planted_leaks_are_detected(
     assert matching[0].line is not None
 
 
+@pytest.mark.parametrize("article", ["PMID" + ": 12345678", "arXiv" + ":2101.00001"])
+def test_synthetic_records_cannot_point_to_an_article(tmp_path: Path, article: str) -> None:
+    root = _make_clean_repo(tmp_path, with_site=False)
+    (root / "README.md").write_text(f"Method from {article}\n", encoding="utf-8")
+    folder = root / "targets" / "synthetic"
+    folder.mkdir(parents=True)
+    (folder / "case.v1.json").write_text(json.dumps({"source": {"citation": article}}), encoding="utf-8")
+    report = check_public.check_public_repo(root, check_site=False)
+    assert [(f.kind, f.path) for f in report.findings] == [
+        (FindingKind.ARTICLE_ID, "targets/synthetic/case.v1.json")
+    ]
+
+
 def test_cli_exits_nonzero_on_planted_leak(tmp_path: Path) -> None:
     repo = _make_clean_repo(tmp_path)
     (repo / "README.md").write_text(f"Leaked PMC{'1234567'}\n", encoding="utf-8")
@@ -450,6 +463,27 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     assert ("scripts/check_public.py", ViolationKind.PROTECTED_PATH) in kinds
     assert ("targets/synthetic/existing-case.v1.json", ViolationKind.IMMUTABLE_RECORD) in kinds
     assert ("challenges/open/manifest.json", ViolationKind.OUTSIDE_ALLOWLIST) in kinds
+
+    # A record about a published source cannot enter through a synthetic folder.
+    _git_run(repo, "checkout", "-b", "bad-source", base_sha)
+    (repo / "witnesses" / "synthetic").mkdir(parents=True)
+    for name, record in (
+        ("targets/synthetic/made-up.v1.json", {"source": {"kind": "synthetic"}}),
+        ("targets/synthetic/named.v1.json", {"source": {"kind": "published"}}),
+        ("witnesses/synthetic/named.json", {"source": {"kind": "published"}}),
+        ("witnesses/synthetic/unstated.json", {}),
+    ):
+        (repo / name).write_text(json.dumps(record), encoding="utf-8")
+    (repo / "targets/synthetic/large.v1.json").write_bytes(b" " * (check_pr_guard.MAX_RECORD_BYTES + 1))
+    _git_run(repo, "add", ".")
+    _git_run(repo, "commit", "-m", "named source")
+    report = check_pr_guard.check_pr_guard(repo, base_sha, "HEAD")
+    assert {(v.path, v.kind) for v in report.violations} == {
+        ("targets/synthetic/named.v1.json", ViolationKind.SOURCE_NOT_SYNTHETIC),
+        ("witnesses/synthetic/named.json", ViolationKind.SOURCE_NOT_SYNTHETIC),
+        ("witnesses/synthetic/unstated.json", ViolationKind.SOURCE_NOT_SYNTHETIC),
+        ("targets/synthetic/large.v1.json", ViolationKind.OVERSIZE_RECORD),
+    }
 
     # 3. Committing under witnesses/sealed/ is rejected even for maintainers.
     _git_run(repo, "checkout", "-b", "bad-sealed", base_sha)

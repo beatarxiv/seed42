@@ -10,6 +10,7 @@ modify the verifier, leak scanner, CI workflows, or existing pinned targets.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -24,6 +25,7 @@ REGULAR_FILE_MODE = "100644"
 MAX_NEW_DGPS = 16
 # Mirror the scorer without importing the package in the trusted-base guard.
 MAX_DGP_BYTES = 32 * 1024
+MAX_RECORD_BYTES = 1024 * 1024
 
 _SLUG = r"[a-z0-9][a-z0-9-]{2,80}"
 
@@ -36,6 +38,9 @@ ALLOW_NEW_RECORDS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"^notes/{_SLUG}\.json\Z"),
     re.compile(rf"^challenges/submissions/{_SLUG}\.json\Z"),
 )
+
+# Records here name their source. Until named sources open, they must say it is synthetic.
+SYNTHETIC_SOURCE_PREFIXES: tuple[str, ...] = ("targets/synthetic/", "witnesses/synthetic/")
 
 # Paths forbidden for EVERY PR (including maintainers).
 FORBIDDEN_TOP_DIRS: frozenset[str] = frozenset({"leads"})
@@ -72,6 +77,8 @@ class ViolationKind(str, Enum):
     OUTSIDE_ALLOWLIST = "outside_allowlist"
     TOO_MANY_DGPS = "too_many_dgps"
     OVERSIZE_DGP = "oversize_dgp"
+    OVERSIZE_RECORD = "oversize_record"
+    SOURCE_NOT_SYNTHETIC = "source_not_synthetic"
 
 
 @dataclass(frozen=True)
@@ -116,6 +123,13 @@ def changed_files(repo: Path, base_sha: str, head_sha: str) -> list[tuple[str, s
 def _file_mode(repo: Path, rev: str, path: str) -> str:
     out = _git(repo, "ls-tree", rev, "--", path).split()
     return out[0] if out else ""
+
+
+def _says_synthetic(text: str) -> bool:
+    try:
+        return json.loads(text)["source"]["kind"] == "synthetic"
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
 
 
 def _is_forbidden_private_path(path: str) -> bool:
@@ -204,11 +218,21 @@ def check_pr_guard(
             continue
 
         if _matches_record_allowlist(path):
-            if status == "A" and path.startswith(("dgps/", "notes/")):
+            if status == "A":
                 size = int(_git(repo, "cat-file", "-s", f"{head_sha}:{path}"))
-                if size > MAX_DGP_BYTES:
+                small = path.startswith(("dgps/", "notes/", "challenges/submissions/"))
+                limit = MAX_DGP_BYTES if small else MAX_RECORD_BYTES
+                if size > limit:
                     violations.append(GuardViolation(
-                        ViolationKind.OVERSIZE_DGP, path, f"{size} bytes exceeds {MAX_DGP_BYTES}",
+                        ViolationKind.OVERSIZE_DGP if small else ViolationKind.OVERSIZE_RECORD,
+                        path, f"{size} bytes exceeds {limit}",
+                    ))
+                elif path.startswith(SYNTHETIC_SOURCE_PREFIXES) and not _says_synthetic(
+                    _git(repo, "cat-file", "blob", f"{head_sha}:{path}")
+                ):
+                    violations.append(GuardViolation(
+                        ViolationKind.SOURCE_NOT_SYNTHETIC, path,
+                        "a record in this folder needs source.kind 'synthetic'",
                     ))
             if status != "A":
                 violations.append(
