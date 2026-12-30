@@ -82,7 +82,7 @@ def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
             "<html><head>"
             '<link rel="icon" href="data:image/svg+xml,<svg></svg>">'
             "</head><body>\n"
-            "<p>A replay proves origin, never intent. It does not prove fraud.</p>\n"
+            "<p>A replay shows what a program can print. It does not prove fraud.</p>\n"
             '<a href="#top">Top</a>\n'
             '<a href="join.txt">Join</a>\n'
             '<a href="/llms.txt">LLMs</a>\n'

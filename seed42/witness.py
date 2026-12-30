@@ -31,7 +31,7 @@ class SourceKind(str, Enum):
 
 
 class Disclosure(str, Enum):
-    """What the source says about the values. A match proves origin, never intent."""
+    """What the source says about the values. A match shows only that a program can print them."""
 
     SYNTHETIC = "synthetic"
     SEALED = "sealed"  # source withheld until the people concerned have been told

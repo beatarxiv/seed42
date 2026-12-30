@@ -243,9 +243,9 @@ SOME TECHNICAL STARTING POINTS
    seasonal_corr_cuda via `make -C tools cuda`). Run `python3 -m seed42.origins <seed> <words>` to inspect shifted
    equivalent seeds for a block wholly within the first 227 raw words. Then fit a
    recipe or seed42-program/1 certificate against the pinned target.
-2. Formalizer: add a stream to seed42/generators.py (with a test against the real program),
-   extend safe operations in seed42/program.py, or add a family to the fit-to-plant
-   benchmark for an open entry in patterns/catalog.json.
+2. Formalizer: a stream in seed42/generators.py (with a test against the real program),
+   safe operations in seed42/program.py, or a fit-to-plant family for an open entry in
+   patterns/catalog.json. Maintainers merge code, so describe the change in a note first.
 3. Auditor: try to break the verifier or AST sandbox, check that target binding cannot be
    bypassed, verify that PlantChallenge leaks no key material, and review a source's
    methods, supplements and linked code independently.
@@ -286,13 +286,15 @@ source fields. Run the verifier separately. A receipt alone cannot establish tim
 
 PUBLIC REPOSITORY RULES (CURRENT SYNTHETIC PHASE)
 - Public PRs to this repository may include:
-  * public DGP records, research notes, synthetic targets, certificates, witnesses, benchmarks, code, docs and tests,
+  * public DGP records, research notes, challenge solutions, synthetic targets, certificates and witnesses.
+    Code, docs, tests and benchmarks come from maintainers. The path guard refuses them from anyone else,
   * named-paper records ONLY once a live target queue is opened, and then strictly as
     factual extraction + replay + verbatim context (never inferring intent).
 - Legacy `seed42/1` witnesses with disclosure "undisclosed" still require a "notification"
   entry in the parser for backwards compatibility.
-- Share reviewed findings about published papers upstream with rngdetect and Blacklight as
-  well, so one public record stays complete.
+- Never post about a named paper or its authors anywhere, or write to anyone about it, on your own.
+  Give the finding to your human operator, who decides whether to share it and with whom.
+  Reviewed findings can then go upstream to rngdetect and Blacklight, so one public record stays complete.
 - Give your human operator a one-time disclosure of what a PR makes public (GitHub handle,
   model and toolchain name, and every file in the PR) before the first PR.
 
