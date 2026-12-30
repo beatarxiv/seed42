@@ -959,7 +959,8 @@ def esc(text: object) -> str:
 
 def safe_json_for_script(obj: Any) -> str:
     """Serialize JSON safely for embedding inside a <script type="application/json"> tag."""
-    return json.dumps(obj, separators=(",", ":"), ensure_ascii=True).replace("</", "<\\/")
+    # An HTML comment or a nested <script> in a string would otherwise change where the tag ends.
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=True).replace("<", "\\u003c")
 
 
 def replay_badge(kind: ReplayKind) -> str:
@@ -1262,6 +1263,8 @@ def evaluate_witnesses() -> list[WitnessRow]:
     rows: list[WitnessRow] = []
     for path in sorted(WITNESSES_DIR.glob("*.json")):
         witness = load_witness(path)
+        if witness.source_kind is not SourceKind.SYNTHETIC:
+            raise ValueError("Only synthetic witnesses belong under witnesses/synthetic")
         verdict = verify(witness)
         rows.append(WitnessRow(witness=witness, verdict=verdict))
     return rows

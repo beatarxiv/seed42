@@ -152,8 +152,8 @@ def parse_certificate(raw: Mapping[str, Any]) -> Certificate:
             f"a target-bound certificate must not supply {forbidden}; values are resolved from the target"
         )
     cert_id = _require(raw, "id", str, "certificate")
-    if not cert_id:
-        raise CertificateError("certificate: 'id' must be non-empty")
+    if not cert_id or not cert_id.isprintable():
+        raise CertificateError("certificate: 'id' must be one nonempty line")
     program = raw.get("program", cert_id)
     if not isinstance(program, str) or not program:
         raise CertificateError("certificate: 'program' must be a non-empty string")

@@ -157,8 +157,8 @@ def parse_target(raw: Mapping[str, Any]) -> Target:
     if raw.get("schema") != TARGET_SCHEMA:
         raise TargetError(f"schema must be {TARGET_SCHEMA!r}")
     target_id = _require(raw, "id", str, "target")
-    if not target_id:
-        raise TargetError("target: 'id' must be non-empty")
+    if not target_id or not target_id.isprintable():
+        raise TargetError("target: 'id' must be one nonempty line")
     version = _require(raw, "version", int, "target")
     if version < 1:
         raise TargetError("target: 'version' must be >= 1")

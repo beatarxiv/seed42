@@ -103,6 +103,9 @@ BINARY_EXTENSIONS: frozenset[str] = frozenset(
 
 PMC_RE = re.compile(r"\bPMC\d{6,}\b", re.IGNORECASE)
 DOI_RE = re.compile(r"(?<![0-9.])10\.\d{4,}/[^\s\"'<>)\]]*")
+# A synthetic record describes made-up data, so it has no article to identify.
+SYNTHETIC_RECORD_RE = re.compile(r"(?:targets|certificates|witnesses)/synthetic/[^/]+\.json\Z")
+ARTICLE_ID_RE = re.compile(r"\bPMID\s*:?\s*\d{4,}\b|\barXiv\s*:?\s*\d{4}\.\d{4,5}\b|\barxiv\.org/abs/", re.IGNORECASE)
 LEADS_RE = re.compile(r"(?<![A-Za-z0-9_-])leads[/\\]")
 
 REVEAL_SALT_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -154,6 +157,7 @@ JOIN_POLICY_QUOTE_RE = re.compile(
 class FindingKind(Enum):
     PMC_ID = "pmc_id"
     DOI = "doi"
+    ARTICLE_ID = "article_id"
     LEADS_REFERENCE = "leads_reference"
     REVEAL_SALT = "reveal_salt"
     SEALED_WITNESS_LEAK = "sealed_witness_leak"
@@ -408,6 +412,7 @@ def _scan_text_lines(
     findings: list[Finding] = []
     lines = text.splitlines()
     is_join_policy = path.name == "join.txt"
+    is_synthetic_record = SYNTHETIC_RECORD_RE.fullmatch(rel_path) is not None
 
     for lineno, line in enumerate(lines, start=1):
         for match in PMC_RE.finditer(line):
@@ -429,6 +434,17 @@ def _scan_text_lines(
                     detail=f"DOI string found: {match.group(0)}",
                 )
             )
+
+        if is_synthetic_record:
+            for match in ARTICLE_ID_RE.finditer(line):
+                findings.append(
+                    Finding(
+                        kind=FindingKind.ARTICLE_ID,
+                        path=rel_path,
+                        line=lineno,
+                        detail=f"article identifier in a synthetic record: {match.group(0)}",
+                    )
+                )
 
         if LEADS_RE.search(line):
             findings.append(
