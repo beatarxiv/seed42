@@ -51,7 +51,7 @@ from .score import matches_target_value
 from .target import RoundingRule, Target, TargetError, TargetStore
 from .transforms import TRANSFORMS
 from .witness import SCHEMA as WITNESS_SCHEMA
-from .witness import Claim, ClaimKind, Value, Witness, WitnessError, parse_witness
+from .witness import Claim, ClaimKind, Value, Witness, WitnessError, parse_witness, unique_fields
 
 MATCH_EXCESS_BITS = 10.0
 STRONG_EXCESS_BITS = 30.0
@@ -445,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = 0
     for path in record_paths:
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            raw = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
             if not isinstance(raw, dict):
                 raise WitnessError(f"{path}: the top level must be an object")
             schema = raw.get("schema")

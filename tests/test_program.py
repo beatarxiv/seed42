@@ -198,6 +198,13 @@ def test_sandbox_rejects_runtime_bombs_and_domain_errors(source: str) -> None:
         run_program(source)
 
 
+@pytest.mark.parametrize("source", ["{n}", "2**{n}", "[{n}, 1]", "patch(arange(3), {{0: {n}}})", "'\ud800'"])
+def test_unreadable_constants_are_program_errors(source: str) -> None:
+    """One bad submission must get a verdict. Any other exception would stop the whole batch."""
+    with pytest.raises(ProgramError):
+        parse_program(source.format(n="0x" + "f" * 8000))
+
+
 def test_forged_bytecode_and_nested_baseline_repeat_rejected() -> None:
     for forged in (
         b"S42P\x01\x60\x05\x00\x00",

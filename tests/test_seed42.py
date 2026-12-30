@@ -222,6 +222,21 @@ def test_undisclosed_finding_needs_a_notification() -> None:
     assert parse_witness(record).notification is None
 
 
+def test_repeated_json_fields_are_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """With two seeds in one claim, a person and the verifier could each read a different one."""
+    certificate = ROOT / "certificates/synthetic/synthetic-r-lognormal-seed-outside-dictionary.json"
+    for source, load, error in ((certificate, load_certificate, CertificateError),
+                                (SYNTHETIC[0], load_witness, WitnessError)):
+        text = source.read_text()
+        repeated = tmp_path / source.name
+        repeated.write_text(text.replace('"seed":', '"seed": 42, "seed":', 1))
+        assert repeated.read_text() != text
+        with pytest.raises(error):
+            load(repeated)
+        assert main(["--targets", str(ROOT / "targets/synthetic"), str(repeated)]) == 1
+        assert "INVALID" in capsys.readouterr().out
+
+
 def test_load_witness_reports_bad_files(tmp_path: Path) -> None:
     bad = tmp_path / "bad.json"
     bad.write_text("{not json")
@@ -692,6 +707,23 @@ def test_target_validation_and_store_conflict_detection() -> None:
     conflicting_raw["values"][0] = "4.70"
     with pytest.raises(TargetError):
         TargetStore([good, parse_target(conflicting_raw)])
+
+
+@pytest.mark.parametrize("text", ["1E-200000000", "0E-500", "1_000", " 12.5\n", "\u0663", "Infinity", "9" * 65])
+def test_targets_accept_only_plain_bounded_decimal_text(text: str) -> None:
+    target = json.loads((ROOT / "targets/synthetic/synthetic-seasonal-trend-noise.v1.json").read_text())
+    del target["digest"]
+    target.update(values=["1", "2", text], shape=[3], precision={"kind": "printed"})
+    with pytest.raises(TargetError):
+        parse_target(target)
+
+
+def test_a_target_is_no_longer_than_a_program_can_print() -> None:
+    target = json.loads((ROOT / "targets/synthetic/synthetic-seasonal-trend-noise.v1.json").read_text())
+    del target["digest"]
+    target.update(values=["1.0"] * 65_537, shape=[65_537])
+    with pytest.raises(TargetError):
+        parse_target(target)
 
 
 def test_scientific_notation_exponent_and_non_finite_parameters() -> None:

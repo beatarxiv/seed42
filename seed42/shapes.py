@@ -43,7 +43,7 @@ from .generators import STREAMS
 from .program import ProgramError, parse_program
 from .transforms import TRANSFORMS
 from .witness import SCHEMA as WITNESS_SCHEMA
-from .witness import Claim, ClaimKind, Witness, WitnessError, parse_witness
+from .witness import Claim, ClaimKind, Witness, WitnessError, parse_witness, unique_fields
 
 MONOTONE = "monotone"
 RESEEDED = "reseeded:"
@@ -238,7 +238,7 @@ def tally(records: Iterable[Record]) -> Counter[str]:
 
 def _load_record(path: Path) -> Record:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except json.JSONDecodeError as exc:
         raise WitnessError(f"{path}: not valid JSON ({exc})") from exc
     if not isinstance(raw, dict):

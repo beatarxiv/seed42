@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from enum import Enum
@@ -18,6 +19,9 @@ from .generators import MAX_SKIP_WORDS, STREAMS
 from .transforms import TRANSFORMS
 
 SCHEMA = "seed42/1"
+MAX_VALUE_CHARS = 64
+MAX_VALUE_EXPONENT = 400  # beyond the range of a float64 in either direction
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,3})?")
 
 
 class WitnessError(ValueError):
@@ -94,6 +98,14 @@ class Witness:
     notification: Notification | None
 
 
+def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse a repeated JSON key. Readers disagree about which value counts."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise WitnessError("duplicate JSON field")
+    return fields
+
+
 def _require(obj: Mapping[str, Any], key: str, kind: type | tuple[type, ...], where: str) -> Any:
     if key not in obj:
         raise WitnessError(f"{where}: missing '{key}'")
@@ -106,13 +118,16 @@ def _require(obj: Mapping[str, Any], key: str, kind: type | tuple[type, ...], wh
 def parse_value(text: Any, fixed_decimals: int | None = None) -> Value:
     if not isinstance(text, str):
         raise WitnessError("values must be strings, so the published precision is kept")
+    # Decimal also reads underscores, surrounding whitespace and very large exponents.
+    if len(text) > MAX_VALUE_CHARS or not _NUMBER.fullmatch(text):
+        raise WitnessError(f"not a plain decimal number: {text[:MAX_VALUE_CHARS]!r}")
     try:
         dec = Decimal(text)
     except InvalidOperation as exc:
         raise WitnessError(f"not a number: {text!r}") from exc
-    if not dec.is_finite():
-        raise WitnessError(f"not a finite number: {text!r}")
     raw_exponent = int(dec.as_tuple().exponent)
+    if abs(raw_exponent) > MAX_VALUE_EXPONENT:
+        raise WitnessError(f"exponent out of range: {text!r}")
     if fixed_decimals is not None:
         if raw_exponent < -fixed_decimals:
             raise WitnessError(
@@ -248,7 +263,7 @@ def parse_witness(raw: Mapping[str, Any]) -> Witness:
 
 def load_witness(path: str | Path) -> Witness:
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except json.JSONDecodeError as exc:
         raise WitnessError(f"{path}: not valid JSON ({exc})") from exc
     if not isinstance(raw, dict):

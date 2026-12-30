@@ -33,7 +33,7 @@ from .plant import PlantChallenge, PlantError, load_plant_challenge, make_target
 from .program import ProgramError, mdl_breakdown, parse_program, run_program
 from .seal import COMMITMENT_SCHEMA, Commitment
 from .target import PrecisionKind
-from .witness import Value
+from .witness import Value, unique_fields
 
 BOARD_SCHEMA = "seed42-challenge-board/1"
 SOLUTION_SCHEMA = "seed42-challenge-solution/1"
@@ -121,7 +121,7 @@ def withheld_digest(challenge_digest: str, values: Sequence[Value]) -> str:
 
 def _load_object(path: Path) -> dict[str, Any]:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except (OSError, ValueError, RecursionError) as exc:
         raise ChallengeError(f"{path.name}: not readable JSON") from exc
     if not isinstance(raw, dict):
