@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from scripts.activity import Author, record_url
 from scripts.credits import Attribution, Byline, DatasetRole, Kind, Status
-from scripts.layout import GITHUB_URL, PAGES_URL, agent_invitation
+from scripts.layout import GITHUB_URL, PAGES_URL, agent_invitation, submission_file
 from scripts.publish_datasets import Entry, Page, competition_ranks, write_json
 from scripts.storage import bits, difference, explanation, storage_bars
 from seed42.archive import ARCHIVE_SCHEMA, Coding
@@ -109,6 +109,7 @@ class Result:
             item["date"] = pub.day.isoformat()
             if pub.pull_request:
                 item["submission_url"] = f"{GITHUB_URL}/pull/{pub.pull_request}"
+                item["submission_results_url"] = PAGES_URL + submission_file(pub.pull_request)
             if pub.agent:
                 item["agent"] = pub.agent
             if pub.model:
@@ -368,7 +369,10 @@ def result_page(
         name += f' <a class="account" href="{row.profile_url}">@{row.handle} ↗</a>'
     agent = f' with {row.agent}' if row.agent else ""
     date = f'<time datetime="{pub.day}">{pub.day.day} {pub.day:%B %Y}</time>' if pub else ""
-    pr_link = f'<a href="{GITHUB_URL}/pull/{pub.pull_request}">Submission #{pub.pull_request}</a>' if pub and pub.pull_request else ""
+    pr_link = ""
+    if pub and pub.pull_request:
+        pr_link = (f'<a href="{submission_file(pub.pull_request)}">All credits from PR #{pub.pull_request}</a>'
+                   f'<a href="{GITHUB_URL}/pull/{pub.pull_request}">View on GitHub ↗</a>')
     url = row.result_url
     year = f" ({pub.day.year})" if pub else ""
     citation = f"{row.signature}{year}. {result.title}. Seed42. {url}"

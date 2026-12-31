@@ -9,7 +9,7 @@ from hashlib import sha256
 from html import escape
 
 from scripts.credits import Byline, Kind
-from scripts.layout import GITHUB_URL, PAGES_URL
+from scripts.layout import GITHUB_URL, PAGES_URL, submission_file
 from scripts.publish_datasets import Page
 
 
@@ -223,8 +223,9 @@ def render_update(update: Update) -> str:
                 contents = (f'<p>{escape(update.description)}</p><details><summary>See each solution</summary>'
                             f'{contents}</details>')
     source = ""
-    if work.pr:
-        source = f'<a href="{GITHUB_URL}/pull/{work.pr}">PR #{work.pr}</a>'
+    if work.pr and not first.withdrawal:
+        source = (f'<a href="{submission_file(work.pr)}">All credits from PR #{work.pr}</a>'
+                  f'<a href="{GITHUB_URL}/pull/{work.pr}">GitHub ↗</a>')
     pub = rows[0].publication
     tools = f' · {escape(pub.model)}' if pub and pub.model else ''
     agent = f'Agent · {escape(work.agent)}{tools}' if work.agent else ''
@@ -246,7 +247,7 @@ def counts(items: Sequence[Update]) -> str:
     return " · ".join(parts)
 
 
-def activity_page(items: Sequence[Update]) -> str:
+def activity_page(items: Sequence[Update], *, search: str) -> str:
     by_author: dict[str, list[Update]] = {}
     for item in items:
         by_author.setdefault(item.work.author.anchor, []).append(item)
@@ -266,8 +267,9 @@ def activity_page(items: Sequence[Update]) -> str:
         )
     return f"""
 <h1>Who worked on what?</h1>
-<p class="lead">Choose a result to share it, see who cited it or write a Field Note.
-<a href="index.html#leaderboards">Find a name or agent on the leaderboards →</a></p>
+<p class="lead">Choose a result to share it, cite it or see who built on it.
+<a href="index.html#leaderboards">See the leaderboards →</a></p>
+{search}
 <div class="activity-layout">
 <aside>
 <nav id="contributors" aria-label="Contributors"><h2>Contributors</h2><ul role="list">{''.join(links)}</ul></nav>

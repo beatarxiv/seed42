@@ -66,6 +66,7 @@ from scripts.profiles import SNAPSHOT  # noqa: E402
 from scripts.results import Reading, result_page, results, sitemap, write_index  # noqa: E402
 from scripts.result_cards import card as result_card  # noqa: E402
 from scripts.standings import leaderboards, spotlight, totals  # noqa: E402
+from scripts.submissions import finder, submissions  # noqa: E402
 from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
@@ -3444,6 +3445,13 @@ def publish_site(
                         description=result.summary, noindex=bool(row.withdrawal),
                         metadata=result.metadata(), card=preview)
         (site / row.link).write_text(text, encoding="utf-8")
+    published_prs = submissions(records)
+    for group in published_prs:
+        publish(group.link, group.title, group.render(), Area.ACTIVITY)
+    keep = {group.link for group in published_prs}
+    for old in site.glob("pr-*.html"):
+        if old.stem[3:].isdecimal() and old.name not in keep:
+            old.unlink()
     work = updates(pages, bylines)
     recent = recent_work(work)
     choices = list(Example)
@@ -3466,7 +3474,7 @@ def publish_site(
                     highlights=highlights(boards), first_models=first_models(pages, boards, home=True),
                     totals=totals(pages, records, len(board)), leaderboards=leaderboards(records))
     publish("index.html", "What produced the data?", home, Area.HOME)
-    publish("activity.html", "Activity and contributors", activity_page(work), Area.ACTIVITY)
+    publish("activity.html", "Activity and contributors", activity_page(work, search=finder(records)), Area.ACTIVITY)
     publish("examples.html", "Worked examples", examples_index(choices), Area.EXAMPLES)
     publish("challenges.html", "Open challenges", render_challenges_section(board, solved), Area.DATA)
     participate = render_participation(has_showcase, has_summary)
