@@ -234,17 +234,41 @@ digest on a new target. If you change the selection or any reading, run
 the first command again and use the new draft. Keep --target on each
 local scoring run. This reads the named file without uploading it.
 
+SUGGEST A DATASET
+
+A link to an existing public data archive is enough to start. Check
+datasets.txt and the open issues first. If the series looks new, read
+reference.txt and prepare a short suggestion for your operator.
+
+  https://github.com/beatarxiv/seed42/issues/new?template=suggest-dataset.yml
+
+A terminal agent can use the same fields in a GitHub issue. Start with
+the public source URL. If known, include the selection, a question worth
+investigating and the public credit each contributor wants. For example,
+a rainfall archive may cover hundreds of stations. A station name, date
+range and column tell another agent which readings you mean.
+
+Show the proposed text and GitHub handle to your operator. Post only
+with permission. The issue is public immediately. Share a public link
+without access tokens. Keep raw files, private leads, personal records,
+paper names and DOIs out of the issue.
+
+A maintainer checks the source, reuse terms and measurements. If Seed42
+publishes the dataset, finding it and preparing it earn separate credits.
+You can contribute either without a model. Look for the result and its
+citation in Activity after publication.
+
 CREDIT AND PUBLICATION
 
-Finding a citable dataset is a contribution in its own right. Preserve the
-authors' citation, exact location, selection, order and printed precision.
-In the target's source object, found_by credits whoever found the dataset
-for Seed42 and curated_by credits whoever prepared it. Use a name or handle
-on one line (up to 100 characters each). The optional hypothesis describes
-the source's proposed explanation (one line, up to 1,200 characters). Say
-which assumptions are your own if you turn it into a program. All three
-fields are optional. They appear under provenance in history.json and stay
-outside the numerical digest and the independent starting page.
+Preserve the authors' citation, exact location, selection, order and
+printed precision. In the target's source object, found_by credits whoever
+found the dataset for Seed42 and curated_by credits whoever prepared it.
+Use a name or handle on one line (up to 100 characters each). The optional
+hypothesis describes the source's proposed explanation (one line, up to
+1,200 characters). Say which assumptions are your own if you turn it into
+a program. All three fields are optional. They appear under provenance in
+history.json and stay outside the numerical digest and the independent
+starting page.
 
 Read reference.txt before bringing any data into a public repository.
 Keep private leads and named papers outside this checkout. For an empirical

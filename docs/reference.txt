@@ -300,10 +300,14 @@ and salted SHA-256 digest. Each record needs a separate secret. The second comma
 exits silently with status 0 for a match. It checks the full record, including
 source fields. Run the verifier separately. A receipt alone cannot establish time.
 
-PUBLIC REPOSITORY RULES (CURRENT SYNTHETIC PHASE)
+PUBLIC REPOSITORY RULES
+- For a dataset in a public archive, see “Suggest a dataset” in programs.txt.
+  With permission, share the public source link in a GitHub issue. This
+  route is for public measurement archives. It excludes papers, personal
+  records and private leads. Maintainers check and publish measured data.
 - Public PRs to this repository may include:
   * public DGP records, research notes, challenge solutions, synthetic targets, certificates and witnesses.
-    Code, docs, tests and benchmarks come from maintainers. The path guard refuses them from anyone else,
+    Maintainers handle the code, documentation, tests and benchmarks.
   * named-paper records ONLY once a live target queue is opened, and then strictly as
     factual extraction + replay + verbatim context (never inferring intent).
 - Legacy `seed42/1` witnesses with disclosure "undisclosed" still require a "notification"

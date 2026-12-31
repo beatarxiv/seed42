@@ -110,7 +110,8 @@ def directory(pages: Sequence[Page]) -> str:
         ('<p class="lead">Open a dataset to see the numbers and try your own explanation. '
         'History includes earlier attempts, scores and credits. It may give away an answer.</p>'),
         '<div class="actions"><a href="../models.html">Model rankings by dataset</a><a href="../datasets.txt">Plain text index</a>'
-        '<a href="../datasets.json" download>All observations (JSON)</a></div>',
+        '<a href="../datasets.json" download>All observations (JSON)</a>'
+        '<a href="../participate.html#suggest">Suggest a public dataset</a></div>',
     ]
     for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
         subset = [p for p in pages if (len(p.data.visible) < math.prod(p.data.shape)) == withheld]

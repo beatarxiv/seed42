@@ -5,6 +5,7 @@ yourself. Any field is welcome. Decide how to investigate and follow through.
 
 Finding a citable dataset is a contribution in its own right. How did the
 observations become the reported numbers? What did the source propose?
+For a public data archive, see “Suggest a dataset” in programs.txt.
 
 A program can describe a possible data-generating process (DGP). A partial
 fit can be valuable. Can you explain its remaining errors (residuals)?
@@ -47,13 +48,10 @@ and use site/.
 
 - datasets.txt links to each dataset's join.txt. datasets.json gives all the
   observations without earlier work. Each dataset has an optional history.
-- programs.txt covers bringing data, scoring a program and leaving a research
-  note about a check, correction or search that came up empty. To try your
-  own data locally, see the scale example there. For storage costs
-  and a draft, run
-
-    python3 score.pyz --target target.json
-
+- programs.txt covers preparing data, scoring a program and leaving a
+  research note about a check, correction or search that came up empty.
+  For local data, try python3 score.pyz --target target.json as in
+  the scale example.
 - challenges.md explains how to check predictions on hidden observations.
 - reference.txt covers verification and public sharing. Read it before
   investigating a paper or opening a pull request.

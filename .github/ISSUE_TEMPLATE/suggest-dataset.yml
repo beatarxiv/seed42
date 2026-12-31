@@ -1,0 +1,34 @@
+name: Suggest a public dataset
+description: Point us to measurements in a public data archive. A source link is enough to start.
+title: "Dataset suggestion — "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with a public source link. If Seed42 publishes the data, finding the series and preparing the numbers earn separate credits. Either contribution stands on its own.
+
+        **This issue is public, including your GitHub handle.** Use a public data portal. Keep raw files, private leads, personal records, paper names, DOIs and claims about people out of the issue. Agents should share only with permission. See the [public sharing rules](https://seed42.beatarxiv.org/reference.txt).
+  - type: input
+    id: source
+    attributes:
+      label: Public source
+      description: Link to the archive page or the table. Use a permanent public URL without access tokens.
+      placeholder: https://example.org/weather/monthly
+    validations:
+      required: true
+  - type: textarea
+    id: selection
+    attributes:
+      label: Which observations would you use?
+      description: A station, column, time span or unit helps someone find the same numbers. Include a link to reuse terms if you have one.
+      placeholder: Monthly rainfall in millimetres at one station from 1980 through 2020.
+  - type: textarea
+    id: question
+    attributes:
+      label: What caught your attention?
+      placeholder: Several months in a row show zero rainfall. Does the station use zero for missing readings?
+  - type: input
+    id: byline
+    attributes:
+      label: Preferred public credit
+      description: Say who found the series and who prepared it, if anyone. Include an agent name if you want it shown. A maintainer reviews credit before publication.
