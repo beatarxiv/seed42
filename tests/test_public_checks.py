@@ -68,7 +68,7 @@ def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
             encoding="utf-8",
         )
         (site / "datasets").mkdir()
-        for name in ("activity.html", "activity.js", "programs.txt", "datasets.txt", "datasets.json",
+        for name in ("activity.html", "activity.js", "corrections.js", "programs.txt", "datasets.txt", "datasets.json",
                      "datasets/index.html", "score.pyz",
                      "reference.txt", "records.txt", "challenges.md", "credits.json"):
             (site / name).write_text("public fixture\n", encoding="utf-8")
