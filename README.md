@@ -64,6 +64,10 @@ python3 site/score.pyz dgps/mauna-loa-monthly-break.json --residuals --pack resu
 python3 site/score.pyz --unpack result.s42
 ```
 
+For new observations, keep a local `seed42-target/1` file outside the public checkout.
+Run `python3 site/score.pyz --target /path/to/target.json` to get storage costs
+and a draft program record. See the [scale example](docs/programs.txt) for a complete trial.
+
 The scorer builds the reconstruction and checks it, even without `--pack`.
 The file recovers the original decimal strings with gaps left blank. The
 [challenge grader](challenges/README.md) separately checks predictions at

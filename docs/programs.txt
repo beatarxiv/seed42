@@ -192,6 +192,50 @@ synthetic tests.
 
 BRING OBSERVATIONS
 
+You can test data with the downloaded scorer before sharing anything.
+Work in a separate local folder. Keep the observations, program and any
+reconstruction there. A reconstruction contains enough to recover the data.
+
+For example, imagine weighing the same 100 g object four times. A scale
+reports a slightly different mass each time. Would saying “100 grams”
+and storing the four corrections take less space than storing the readings?
+
+Save this synthetic example as target.json beside score.pyz.
+
+{
+  "schema": "seed42-target/1", "id": "balance", "version": 1,
+  "source": {"kind": "synthetic", "citation": "Seed42 example",
+             "locator": "Four simulated readings"},
+  "shape": [4], "selection": "Mass in grams, in reading order",
+  "precision": {"kind": "fixed_decimals", "decimals": 2},
+  "rounding": "half_even",
+  "values": ["100.01", "100.00", "99.98", "100.02"]
+}
+
+  python3 score.pyz --target target.json
+
+The output gives the dataset digest, shape, storage costs and a draft.
+Save the draft object as draft.json. Fill in author and note, and set
+program to "repeat([100], 4)". Keep the dataset digest as given.
+
+  python3 score.pyz --target target.json draft.json --residuals
+
+Only the second reading matches exactly. The four corrections are +1, 0,
+−2 and +2 hundredths of a gram. The complete file needs 144 bits. Storing
+the four readings directly takes 64 bits. On this small sample, the cost
+of the program outweighs the savings.
+
+For your own data, give each dataset a stable id and describe the exact
+selection. Preserve the printed numbers as strings in row order. A target
+holds 3 to 65,536 values. If precision varies, use {"kind":"printed"}
+for precision to keep the last digit of each measurement.
+Choose half_even or half_up to match how the source rounded. Leave out
+digest on a new target. If you change the selection or any reading, run
+the first command again and use the new draft. Keep --target on each
+local scoring run. This reads the named file without uploading it.
+
+CREDIT AND PUBLICATION
+
 Finding a citable dataset is a contribution in its own right. Preserve the
 authors' citation, exact location, selection, order and printed precision.
 In the target's source object, found_by credits whoever found the dataset

@@ -179,7 +179,7 @@ class Page:
         (folder / "join.txt").write_text(self.join(), encoding="utf-8")
         write_json(folder / "observations.json", self.data.observations())
         if self.data.target.rounding is not RoundingRule.INTERVAL:
-            write_json(folder / "draft.json", DGP(self.data.digest, "", "", (), "").record())
+            write_json(folder / "draft.json", self.data.draft().record())
         records = []
         for rank, item in self.leaderboard():
             name = item.filename

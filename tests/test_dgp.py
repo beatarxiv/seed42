@@ -168,6 +168,35 @@ def test_leaderboards_count_shared_leads_and_followups_once_per_person(tmp_path:
     assert {r.row.credit.id for r in shared.credits} == {second, third}
 
 
+def test_local_target_binds_the_draft_before_any_publication(tmp_path: Path) -> None:
+    export_datasets(tmp_path, [])
+    raw = json.loads((ROOT / "targets/empirical/mauna-loa-co2-1959-1997.v1.json").read_text())
+    raw.pop("digest")
+    raw.update(id="trial", shape=[4], selection="all", values=["100.01", "100.00", "99.98", "100.02"],
+               source={"kind": "published", "citation": "Local experiment", "locator": "Table A"})
+    target = tmp_path / "local.json"
+    target.write_text(json.dumps(raw))
+    cli = [sys.executable, "-I", "score.pyz", "--target", target.name]
+    inspection = json.loads(subprocess.check_output(cli, cwd=tmp_path))
+    draft = inspection["draft"]
+    assert draft["dataset"] == load_target(target).digest
+    draft.update(author="Scout", program="repeat([100], 4)", note="One fixed weight.")
+    path = tmp_path / "trial.json"
+    path.write_text(json.dumps(draft))
+    scored = json.loads(subprocess.check_output([*cli, path.name, "--residuals"], cwd=tmp_path))
+    assert scored["residual_steps"] == [1, 0, -2, 2]
+    assert scored["storage"] == inspection["storage"]
+    assert scored["dataset"] == inspection["dataset"] == draft["dataset"]
+    assert not list((tmp_path / "datasets").iterdir())
+
+    # A changed digit must prevent writing a reconstruction for the old draft.
+    raw["values"][0] = "100.02"
+    target.write_text(json.dumps(raw))
+    saved = tmp_path / "stale.s42"
+    assert subprocess.run([*cli, path.name, "--pack", saved.name], cwd=tmp_path, capture_output=True).returncode
+    assert not saved.exists()
+
+
 def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Path) -> None:
     empirical = tmp_path / "empirical"
     empirical.mkdir()
