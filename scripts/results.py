@@ -418,7 +418,7 @@ def result_page(
     if result.entry:
         inspect = ('<a href="#corrections">Corrections</a>'
                    if result.corrections and result.entry.score.archive.correction_bits else "")
-        shortcuts = ('<nav class="work-links" aria-label="On this page">'
+        shortcuts = ('<nav class="result-shortcuts" aria-label="On this page">'
                      f'<a href="#program">Program</a>{inspect}<a href="#cite">Citation</a></nav>')
     intro = f'<p class="lead">{escape(pub.description)}</p>' if pub and pub.description else ""
     download = f'<a class="download-card" href="{image}" download>Download image</a>' if image else ""

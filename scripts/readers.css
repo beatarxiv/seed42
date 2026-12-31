@@ -454,7 +454,8 @@ footer nav { gap:1.3rem; }
 .result-page pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .result-page ul { margin:0; padding-left:1.25rem; }
 .result-page li { margin:.75rem 0; }
-.result-page .work-links { justify-content:start; gap:.5rem 1.25rem; }
+.result-shortcuts { display:flex; flex-wrap:wrap; font-size:.94rem; margin-block:.7rem 1.25rem; }
+.result-shortcuts, .result-page .work-links { justify-content:start; gap:.5rem 1.25rem; }
 .result-page .work-links .invite-actions { margin:0; }
 .result-page aside { background:var(--surface); border-radius:.65rem; border:1px solid var(--line-strong);
   padding:1.3rem; font-size:.97rem; }
