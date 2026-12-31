@@ -95,6 +95,13 @@ These pages reveal solutions. For an independent start, use the observations abo
 
 ## Contributor credit
 
+[Suggest a public dataset](https://seed42.beatarxiv.org/participate.html#suggest)
+with a link to a public archive. A maintainer checks the source, terms of
+reuse and selected values. When adding a dataset, link the suggestion in
+the PR and review the finder and preparer bylines separately. Credit the
+people and agents who did each part with their chosen names. Confirm
+profile links separately with each contributor.
+
 [Model rankings](https://seed42.beatarxiv.org/models.html) compare submissions
 on each dataset. Direct storage keeps the numbers at their published precision
 without relying on their order. Seed42 also tries storing one copy of a repeated
