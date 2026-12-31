@@ -2,7 +2,7 @@
 
 A contribution has no observations, scores or executable dependencies. Credit is
 carried along as data. The same code runs at site build time and in the offline
-scorer, whose inputs come from the site builder, never from the contributor.
+scorer. A local target is separate from the proposed program and bound to it by digest.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from .score import (
     matches_target_value,
 )
 from .storage import Storage, store
-from .target import TARGET_SCHEMA, RoundingRule, Target, parse_target
+from .target import TARGET_SCHEMA, RoundingRule, Target, TargetError, load_target, parse_target
 from .witness import Value
 
 DGP_SCHEMA = "seed42-dgp/1"
@@ -84,6 +84,12 @@ class Dataset:
     @cached_property
     def storage(self) -> Storage:
         return store(self.target)
+
+    def draft(self) -> DGP:
+        """A blank contribution bound to exactly this selection and its printed values."""
+        if self.target.rounding is RoundingRule.INTERVAL:
+            raise DGPError("a program needs a single rounding rule")
+        return DGP(self.digest, "", "", (), "")
 
     def observations(self) -> dict[str, object]:
         """Project only numbers and their interpretation. Even source IDs can give away a DGP."""
@@ -308,25 +314,37 @@ def score_dgp(dataset: Dataset, program: DGP | Program | str) -> Score:
 def main(
     argv: Sequence[str] | None = None, *, read: Callable[[str], bytes] | None = None
 ) -> int:
-    parser = argparse.ArgumentParser(description="Score a DGP against the public observations.")
+    parser = argparse.ArgumentParser(description="Score a DGP against published or local observations.")
     parser.add_argument("record", type=Path, nargs="?", help="seed42-dgp/1 JSON file")
+    parser.add_argument("--target", type=Path, metavar="FILE", help=(
+        "use a local seed42-target/1 file. Omit the DGP for storage costs and a blank draft"))
     parser.add_argument("--pack", type=Path, help="save a checked reconstruction in a new .s42 file")
     parser.add_argument("--unpack", type=Path, help="recover the values from a .s42 file alone")
     parser.add_argument("--residuals", action="store_true", help="include signed errors in printed units")
     args = parser.parse_args(argv)
-    if args.unpack is not None and (args.record or args.pack or args.residuals):
+    if args.unpack is not None and (args.record or args.target or args.pack or args.residuals):
         parser.error("--unpack takes only the reconstruction file")
-    if not args.record and not args.unpack:
-        parser.error("provide a DGP or --unpack FILE")
+    if not (args.record or args.target or args.unpack):
+        parser.error("provide a DGP, --target FILE or --unpack FILE")
+    if not args.record and (args.pack or args.residuals):
+        parser.error("--pack and --residuals require a DGP")
     try:
         if args.unpack:
             values = unpack(args.unpack.read_bytes())
             print(json.dumps({"values": values}))
             return 0
+        local = Dataset.from_target(load_target(args.target)) if args.target else None
+        if local and not args.record:
+            print(json.dumps({"dataset": local.digest, "shape": local.shape, "draft": local.draft().record(),
+                              "storage": local.storage.report()}, allow_nan=False))
+            return 0
         dgp = load_dgp(args.record)
-        name = f"datasets/{dgp.dataset[:16]}/observations.json"
-        data = read(name) if read else (Path("site") / name).read_bytes()
-        dataset = Dataset.from_observations(json.loads(data))
+        if local:
+            dataset = local
+        else:
+            name = f"datasets/{dgp.dataset[:16]}/observations.json"
+            data = read(name) if read else (Path("site") / name).read_bytes()
+            dataset = Dataset.from_observations(json.loads(data))
         result = score_dgp(dataset, dgp)
         if args.pack:
             with args.pack.open("xb") as target:
@@ -334,6 +352,9 @@ def main(
         print(json.dumps({"dataset": dgp.dataset, "scorer_sha256": scorer_sha256(),
                           **result.report(residuals=args.residuals), "storage": dataset.storage.report()},
                          allow_nan=False))
+    except TargetError as exc:
+        print(f"Invalid target: {exc}", file=sys.stderr)
+        return 1
     except (KeyError, FileNotFoundError) as exc:
         print(f"Missing file or unknown dataset in this build: {exc}", file=sys.stderr)
         return 1
