@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from textwrap import shorten
 
 from scripts.layout import PAGES_URL
+from scripts.profiles import Profile, profiles
 from scripts.publish_datasets import Page, write_json
 from seed42.dgp import DGPError, read_record
 from seed42.program import decode_program
@@ -23,6 +24,11 @@ class Kind(str, Enum):
     PROGRAM = "program"
     SOLUTION = "solution"
     NOTE = "note"
+
+
+class DatasetRole(str, Enum):
+    FOUND = "found_by"
+    CURATED = "curated_by"
 
 
 class Status(str, Enum):
@@ -49,6 +55,10 @@ class Contribution:
     target_id: str
     result_id: str | None = None
 
+    @property
+    def role(self) -> DatasetRole | None:
+        return DatasetRole(self.id.partition("#")[2]) if self.kind is Kind.DATASET else None
+
 
 @dataclass(frozen=True)
 class Publication:
@@ -57,6 +67,7 @@ class Publication:
     agent: str | None = None
     model: str | None = None
     description: str | None = None
+    title: str | None = None
 
     @classmethod
     def index(cls, batches: object) -> dict[str, Publication]:
@@ -84,10 +95,15 @@ class Publication:
             for ref, description in records.items():
                 if ref in result:
                     raise DGPError(f"duplicate publication for {ref}")
-                for value in (agent, model, description):
+                title = None
+                if isinstance(description, dict):
+                    if description.keys() != {"title", "description"}:
+                        raise DGPError(f"invalid publication record for {ref}")
+                    title, description = description["title"], description["description"]
+                for value in (agent, model, description, title):
                     if value is not None and (not isinstance(value, str) or not value.strip() or not value.isprintable()):
                         raise DGPError(f"invalid publication text for {ref}")
-                result[ref] = cls(day, pr, agent, model, description)
+                result[ref] = cls(day, pr, agent, model, description, title)
         return result
 
 
@@ -97,14 +113,42 @@ class Byline:
     withdrawal: str | None
     credit: Contribution
     publication: Publication | None
+    profile: Profile | None = None
+
+    @property
+    def name(self) -> str:
+        return self.profile.display_name if self.profile else self.credit.display_name
+
+    @property
+    def agent(self) -> str | None:
+        """Show the reviewed agent once, even when it signed the original record."""
+        agent = self.publication.agent if self.publication else None
+        return agent if agent != self.name else None
+
+    @property
+    def signature(self) -> str:
+        return f"{self.name} with {self.agent}" if self.agent else self.name
+
+    @property
+    def link(self) -> str:
+        """A credit stays addressable across changes to a name, score or model."""
+        return "result-" + sha256(self.credit.id.encode()).hexdigest()[:20] + ".html"
+
+    @property
+    def result_url(self) -> str:
+        return PAGES_URL + self.link
+
+    @property
+    def profile_url(self) -> str | None:
+        return f"https://beatarxiv.org/contributors/{self.handle}/" if self.handle else None
 
 
 def dataset_credits(page: Page) -> Iterator[tuple[str, str, str]]:
     source = page.data.target.source
-    for role, label, name in (("found_by", "Found by", source.found_by),
-                              ("curated_by", "Curated by", source.curated_by)):
+    for role, label, name in ((DatasetRole.FOUND, "Found by", source.found_by),
+                              (DatasetRole.CURATED, "Curated by", source.curated_by)):
         if name:
-            yield f"datasets/{page.data.digest}#{role}", label, name
+            yield f"datasets/{page.data.digest}#{role.value}", label, name
 
 
 def contributions(page: Page) -> Iterator[Contribution]:
@@ -133,7 +177,7 @@ def contributions(page: Page) -> Iterator[Contribution]:
                 summary = f"Matched {score.visible} visible and {entry.withheld_verified} withheld values."
             elif folder == PurePosixPath("dgps"):
                 kind, status = Kind.PROGRAM, Status.SCORED
-                summary = f"{score.total_bits:,.2f} bits for {score.visible} visible values."
+                summary = f"{score.total_bits:,} bits for {score.visible} visible values."
             else:
                 continue  # Imported examples and proof fixtures have no contributor byline.
             yield Contribution(ref, kind, status, author, page.title, summary,
@@ -200,10 +244,12 @@ def record_dates(repository: Path) -> dict[str, date]:
 
 
 def publish_credits(
-    site: Path, pages: Sequence[Page], *, claims: Path, repository: Path | None = None
+    site: Path, pages: Sequence[Page], *, claims: Path, repository: Path | None = None,
+    names: Path | None = None,
 ) -> dict[str, Byline]:
     """Only an explicit, reviewed credit ID can link a byline to a hub profile."""
     review = Review.load(claims)
+    people = profiles(read_record(names), set(review.handles.values())) if names else {}
     dates = record_dates(repository) if repository else {}
     bylines: dict[str, Byline] = {}
     rows: dict[str, dict[str, object]] = {}
@@ -222,10 +268,18 @@ def publish_credits(
             path = (f"targets/empirical/{page.empirical_file}" if credit.kind is Kind.DATASET else credit.id)
             if publication is None and path in dates:
                 publication = Publication(dates[path])
-            bylines[credit.id] = Byline(handle, reason, credit, publication)
+            profile = people.get(handle) if handle and not reason else None
+            byline = Byline(handle, reason, credit, publication, profile)
+            bylines[credit.id] = byline
             row = {k: v for k, v in asdict(credit).items() if v is not None}
+            # The hub opens a specific credit. Its evidence can be shared by several roles.
+            row["url"] = byline.result_url
             if publication:
                 row["date"] = publication.day.isoformat()
+                if publication.title and not reason:
+                    row["title"] = publication.title
+                if publication.description and credit.kind in (Kind.NOTE, Kind.DATASET):
+                    row["summary"] = publication.description
                 if publication.model:
                     row["model"] = publication.model
             row["attribution"] = Attribution.CLAIMED

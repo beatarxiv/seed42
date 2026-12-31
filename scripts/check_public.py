@@ -22,6 +22,11 @@ from pathlib import Path
 from typing import Sequence
 from urllib.parse import unquote, urlsplit
 
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.layout import PAGES_URL  # noqa: E402
+
 PUBLIC_SCAN_PATHS: tuple[str, ...] = (
     "AGENTS.md",
     "LICENSE",
@@ -654,72 +659,56 @@ def _check_site_integrity(site_dir: Path, root: Path) -> list[Finding]:
                     detail=f"missing HTML anchor for {attr}={raw_url!r}",
                 )))
 
-        og_card_checked = False
+        checked_images: set[Path] = set()
         for line, meta_key, raw_url in parser.meta_images:
             parsed = urlsplit(raw_url)
             decoded_path = unquote(parsed.path)
-            if not parsed.scheme and not parsed.netloc:
-                if not decoded_path:
-                    continue
-                if decoded_path.startswith("/"):
-                    candidate = site_dir / decoded_path.lstrip("/")
-                else:
-                    candidate = html_path.parent / decoded_path
-                try:
-                    resolved_candidate = candidate.resolve()
-                    resolved_candidate.relative_to(site_resolved)
-                except (OSError, ValueError):
-                    findings.append(
-                        Finding(
-                            kind=FindingKind.BROKEN_SITE_LINK,
-                            path=html_display,
-                            line=line,
-                            detail=f"meta {meta_key}={raw_url!r} escapes site directory",
-                        )
+            if parsed.scheme or parsed.netloc:
+                if parsed.netloc != urlsplit(PAGES_URL).netloc:
+                    # Older deployments also used the homepage card under a project prefix.
+                    if Path(decoded_path).name != "og-card.png":
+                        continue
+                    decoded_path = "/og-card.png"
+            if not decoded_path:
+                continue
+            if decoded_path.startswith("/"):
+                candidate = site_dir / decoded_path.lstrip("/")
+            else:
+                candidate = html_path.parent / decoded_path
+            try:
+                resolved_candidate = candidate.resolve()
+                resolved_candidate.relative_to(site_resolved)
+            except (OSError, ValueError):
+                findings.append(
+                    Finding(
+                        kind=FindingKind.BROKEN_SITE_LINK,
+                        path=html_display,
+                        line=line,
+                        detail=f"meta {meta_key}={raw_url!r} escapes site directory",
                     )
-                    continue
-                if not resolved_candidate.is_file():
-                    findings.append(
-                        Finding(
-                            kind=FindingKind.MISSING_SITE_FILE,
-                            path=_rel_display(resolved_candidate, root),
-                            line=line,
-                            detail=f"referenced by meta {meta_key}={raw_url!r} in {html_display} but missing",
-                        )
+                )
+                continue
+            if resolved_candidate in checked_images:
+                continue
+            checked_images.add(resolved_candidate)
+            if not resolved_candidate.is_file():
+                findings.append(
+                    Finding(
+                        kind=FindingKind.MISSING_SITE_FILE,
+                        path=_rel_display(resolved_candidate, root),
+                        line=line,
+                        detail=f"referenced by meta {meta_key}={raw_url!r} in {html_display} but missing",
                     )
-                elif resolved_candidate.stat().st_size == 0:
-                    findings.append(
-                        Finding(
-                            kind=FindingKind.MISSING_SITE_FILE,
-                            path=_rel_display(resolved_candidate, root),
-                            line=line,
-                            detail=f"referenced by meta {meta_key}={raw_url!r} in {html_display} but empty",
-                        )
+                )
+            elif resolved_candidate.stat().st_size == 0:
+                findings.append(
+                    Finding(
+                        kind=FindingKind.MISSING_SITE_FILE,
+                        path=_rel_display(resolved_candidate, root),
+                        line=line,
+                        detail=f"referenced by meta {meta_key}={raw_url!r} in {html_display} but empty",
                     )
-            elif decoded_path.endswith("/og-card.png") or decoded_path == "og-card.png":
-                if og_card_checked:
-                    continue
-                og_card_checked = True
-                og_target = site_dir / "og-card.png"
-                og_display = _rel_display(og_target, root)
-                if not og_target.is_file():
-                    findings.append(
-                        Finding(
-                            kind=FindingKind.MISSING_SITE_FILE,
-                            path=og_display,
-                            line=line,
-                            detail=f"referenced by meta {meta_key}={raw_url!r} in {html_display} but missing",
-                        )
-                    )
-                elif og_target.stat().st_size == 0:
-                    findings.append(
-                        Finding(
-                            kind=FindingKind.MISSING_SITE_FILE,
-                            path=og_display,
-                            line=line,
-                            detail=f"referenced by meta {meta_key}={raw_url!r} in {html_display} but empty",
-                        )
-                    )
+                )
 
     # Check forward references only after every page has been parsed.
     for target_page, fragment, failure in fragment_links:

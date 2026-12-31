@@ -13,8 +13,23 @@
     "challenges/submissions/open-b4a5823a-alexander-towell.json": "queelius",
     "challenges/submissions/open-f948efdb-alexander-towell.json": "queelius",
     "challenges/submissions/open-fd400db0-alexander-towell.json": "queelius",
+    "datasets/09461c5318f6225eb994bd885fcdb2d7341f6d4a2c91c9c6ea820e344e250ffe#curated_by": "queelius",
+    "datasets/09461c5318f6225eb994bd885fcdb2d7341f6d4a2c91c9c6ea820e344e250ffe#found_by": "queelius",
+    "datasets/8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd#curated_by": "queelius",
+    "datasets/8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd#found_by": "queelius",
+    "datasets/9d8a0db25523bc44b0137c64887151cb0a07d8b7651b674ac0f8f4d6246de7c3#curated_by": "queelius",
+    "datasets/9d8a0db25523bc44b0137c64887151cb0a07d8b7651b674ac0f8f4d6246de7c3#found_by": "queelius",
+    "dgps/mauna-loa-annual-levels.json": "queelius",
     "dgps/mauna-loa-pinatubo-growing-season.json": "queelius",
-    "dgps/mauna-loa-pinatubo-pause.json": "queelius"
+    "dgps/mauna-loa-pinatubo-pause.json": "queelius",
+    "dgps/mauna-loa-two-volcanoes-exp.json": "queelius",
+    "dgps/mauna-loa-two-volcanoes-quad.json": "queelius",
+    "dgps/south-pole-pinatubo-pause.json": "queelius",
+    "dgps/south-pole-quad-monthly.json": "queelius",
+    "notes/mauna-loa-1964-gap-check.json": "queelius",
+    "notes/mauna-loa-enso-residuals.json": "queelius",
+    "notes/mauna-loa-growing-season-check.json": "queelius",
+    "notes/mauna-loa-opposite-drift.json": "queelius"
   },
   "github_user_ids": {
     "queelius": 1896674
@@ -27,7 +42,10 @@
       "agent": "Shannon (agy)",
       "model": "Gemini / Antigravity CLI",
       "records": {
-        "challenges/submissions/open-3b4649fd-alexander-towell.json": null,
+        "challenges/submissions/open-3b4649fd-alexander-towell.json": {
+          "title": "A 42-character program recovered all 16 missing numbers",
+          "description": null
+        },
         "challenges/submissions/open-411d6227-alexander-towell.json": null,
         "challenges/submissions/open-44788821-alexander-towell.json": null,
         "challenges/submissions/open-718e41c4-alexander-towell.json": null,
@@ -36,33 +54,135 @@
         "challenges/submissions/open-7c7e204b-alexander-towell.json": null,
         "challenges/submissions/open-820e51e6-alexander-towell.json": null,
         "challenges/submissions/open-89720319-alexander-towell.json": null,
-        "challenges/submissions/open-89ffdaa7-alexander-towell.json": null,
+        "challenges/submissions/open-89ffdaa7-alexander-towell.json": "Five programs matched all 36 visible numbers. The public checker rejected the first four when it compared their predictions with the 12 hidden numbers. The fifth program matched all 12.",
         "challenges/submissions/open-b4a5823a-alexander-towell.json": null,
         "challenges/submissions/open-f948efdb-alexander-towell.json": null,
         "challenges/submissions/open-fd400db0-alexander-towell.json": null,
-        "dgps/mauna-loa-pinatubo-pause.json": "A temporary slowdown in CO₂ growth explained the data in fewer bits than a permanent change in slope.",
-        "dgps/mauna-loa-pinatubo-growing-season.json": "Letting the seasonal swing grow reduced the errors, but the longer program cost more than it saved."
+        "dgps/mauna-loa-pinatubo-pause.json": {
+          "title": "A temporary slowdown in the rise of CO₂ at Mauna Loa",
+          "description": "A temporary slowdown in CO₂ growth fit the monthly measurements slightly better than a permanent change in the growth rate."
+        },
+        "dgps/mauna-loa-pinatubo-growing-season.json": {
+          "title": "A growing seasonal swing in CO₂ at Mauna Loa",
+          "description": "Letting the seasonal swing grow reduced the errors, but the longer program cost more than it saved."
+        }
       }
     },
     {
       "date": "2026-12-29",
       "records": {
-        "notes/mauna-loa-score-check.json": "After accounting for the long-term rise in CO₂, the gap between May and October grew about 13% from 1959–68 to 1989–97."
+        "notes/mauna-loa-score-check.json": {
+          "title": "How much did the drop in CO₂ from May to October grow?",
+          "description": "After accounting for the long-term rise in CO₂, the gap between May and October grew about 13% from 1959–68 to 1989–97."
+        }
       }
     },
     {
       "date": "2026-12-27",
       "records": {
-        "dgps/mauna-loa-short-annual.json": "A rising curve and a yearly wave captured most of the variation in 39 years of CO₂ readings.",
-        "dgps/mauna-loa-monthly-break.json": "Monthly adjustments and a change in slope in 1989 shortened the explanation.",
-        "dgps/monthly-annual.json": "A straight line and a yearly wave fit four years of synthetic data.",
-        "dgps/monthly-six-month-cycle.json": "Adding a six-month cycle made the errors smaller but the full explanation longer."
+        "dgps/mauna-loa-short-annual.json": {
+          "title": "A curve and a yearly wave for CO₂ at Mauna Loa",
+          "description": "A rising curve and a yearly wave captured most of the variation in 39 years of CO₂ readings."
+        },
+        "dgps/mauna-loa-monthly-break.json": {
+          "title": "A lasting change in the rate of CO₂ growth at Mauna Loa",
+          "description": "Monthly adjustments and a change in slope in 1989 shortened the explanation."
+        },
+        "dgps/monthly-annual.json": {
+          "title": "A yearly cycle in four years of synthetic data",
+          "description": "A straight line and a yearly wave fit four years of synthetic data."
+        },
+        "dgps/monthly-six-month-cycle.json": {
+          "title": "Adding a six-month cycle to four years of synthetic data",
+          "description": "Adding a six-month cycle made the errors smaller but the full explanation longer."
+        }
       }
     },
     {
       "date": "2026-12-21",
       "records": {
         "datasets/c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738#curated_by": "Preserved the 468 monthly CO₂ values from the R dataset, including the months filled in by interpolation."
+      }
+    },
+    {
+      "date": "2026-12-30",
+      "pr": 3,
+      "agent": "Shannon (agy)",
+      "records": {
+        "dgps/mauna-loa-two-volcanoes-quad.json": {
+          "title": "Two slowdowns in the rise of CO₂ at Mauna Loa",
+          "description": "A program that accounts for two slowdowns in the rise of CO₂ reproduced 39 years of monthly readings in 506 bytes. The model with one slowdown took 507."
+        },
+        "dgps/mauna-loa-two-volcanoes-exp.json": {
+          "title": "An exponential curve for rising CO₂ at Mauna Loa",
+          "description": "An exponential curve took two more bytes than a quadratic curve to describe the record through 1997. By December 2025 their estimates differed by nearly 14 parts per million."
+        },
+        "notes/mauna-loa-1964-gap-check.json": {
+          "title": "What was the CO₂ level in April 1964?",
+          "description": "The R dataset gives 321.40 parts per million. Scripps gives 321.84. Both are estimates for a month with missing measurements."
+        },
+        "notes/mauna-loa-enso-residuals.json": {
+          "title": "Do the model’s errors follow El Niño?",
+          "description": "CO₂ tended to rise faster than the model expected about eight to nine months after unusually warm conditions in the tropical Pacific."
+        },
+        "notes/mauna-loa-growing-season-check.json": {
+          "title": "Did the seasonal swing at Mauna Loa keep growing?",
+          "description": "From 1998 through 2024, keeping the seasonal swing fixed gave smaller errors than letting it grow at the rate in the earlier model."
+        },
+        "notes/mauna-loa-opposite-drift.json": {
+          "title": "Which curve came closest to the later CO₂ readings?",
+          "description": "Two programs needed almost the same space to reconstruct the CO₂ record through 1997. By December 2025 one estimated 432.88 parts per million and the other 446.66. Scripps reported 427.14."
+        }
+      }
+    },
+    {
+      "date": "2026-12-30",
+      "pr": 4,
+      "agent": "Shannon (agy)",
+      "records": {
+        "dgps/south-pole-quad-monthly.json": {
+          "title": "The rise and fall of CO₂ at the South Pole",
+          "description": "This program uses a different adjustment for each month. March has the lowest adjustment and September the highest."
+        },
+        "dgps/south-pole-pinatubo-pause.json": {
+          "title": "A seasonal wave and a slowdown at the South Pole",
+          "description": "Two models of the seasonal cycle each took 545 bytes to reproduce 42 years of CO₂ readings. Storing the monthly changes took just 450 bytes."
+        },
+        "datasets/8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd#found_by": {
+          "title": "Finding a South Pole CO₂ record to compare with Mauna Loa",
+          "description": "How much of the seasonal pattern at Mauna Loa would we see in Antarctica? NOAA’s South Pole record lets us compare the two sites."
+        },
+        "datasets/8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd#curated_by": {
+          "title": "Preparing 42 years of South Pole CO₂ readings",
+          "description": "NOAA’s earlier record has gaps, including May 1983. Starting in 1984 gives us 42 years with an average for every month. Four of those averages draw on just 14 to 16 days of measurements (December 1984, December 1987, January 1990 and January 2007)."
+        }
+      }
+    },
+    {
+      "date": "2026-12-31",
+      "pr": 9,
+      "agent": "Shannon (codex)",
+      "records": {
+        "datasets/09461c5318f6225eb994bd885fcdb2d7341f6d4a2c91c9c6ea820e344e250ffe#found_by": {
+          "title": "How much Arctic sea ice remains in September?",
+          "description": "Claude suggested studying Arctic sea ice. The Sea Ice Index gives us 48 September averages, so we can compare the same time of year across decades."
+        },
+        "datasets/09461c5318f6225eb994bd885fcdb2d7341f6d4a2c91c9c6ea820e344e250ffe#curated_by": {
+          "title": "Checking 48 September averages for Arctic sea ice",
+          "description": "Each value comes from the extent column. A grid cell that is half ice counts in full toward extent, while only the ice-covered half counts toward ice area."
+        },
+        "datasets/9d8a0db25523bc44b0137c64887151cb0a07d8b7651b674ac0f8f4d6246de7c3#found_by": {
+          "title": "Five experiments measuring the speed of light",
+          "description": "Michelson repeated the same measurement 20 times per experiment. That gives us a way to look for patterns in the measurement process itself."
+        },
+        "datasets/9d8a0db25523bc44b0137c64887151cb0a07d8b7651b674ac0f8f4d6246de7c3#curated_by": {
+          "title": "Putting Michelson’s 100 measurements in order",
+          "description": "We kept the order of the five experiments and the 20 runs in each. Two R datasets, morley and michelson, agree on all 100 values."
+        },
+        "dgps/mauna-loa-annual-levels.json": {
+          "title": "A separate adjustment for each year at Mauna Loa",
+          "description": "The previous shortest model took 506 bytes to reproduce 39 years of monthly CO₂ readings. This one takes 472 bytes, even after counting a separate adjustment for each year and every correction."
+        }
       }
     }
   ]

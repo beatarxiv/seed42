@@ -6,12 +6,13 @@ import json
 import math
 import re
 import shutil
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from scripts.storage import explanation
 from seed42.certificate import Certificate, ProgramClaim
 from seed42.challenges import BoardEntry, Solution
 from seed42.dgp import (
@@ -66,8 +67,20 @@ class Entry:
     cited_in_notes: list[str] = field(default_factory=list)
 
     @property
+    def archive_name(self) -> str:
+        return Path(self.filename).with_suffix(".s42").name
+
+    @property
     def references(self) -> tuple[str, ...]:
         return (self.id, *(credit.id for credit in self.also))
+
+
+def competition_ranks(values: Iterable[int], *, descending: bool = False) -> dict[int, int]:
+    """Tied scores share their first place, so two leaders are followed by third."""
+    places: dict[int, int] = {}
+    for i, value in enumerate(sorted(values, reverse=descending), 1):
+        places.setdefault(value, i)
+    return places
 
 
 @dataclass
@@ -100,13 +113,9 @@ class Page:
 
     def leaderboard(self) -> Iterator[tuple[int, Entry]]:
         """Standard competition ranks on unrounded bits. IDs only order ties."""
-        previous = None
-        rank = 0
-        for position, entry in enumerate(self.ranked, 1):
-            if entry.score.total_bits != previous:
-                rank = position
-                previous = entry.score.total_bits
-            yield rank, entry
+        places = competition_ranks(entry.score.total_bits for entry in self.entries.values())
+        for entry in self.ranked:
+            yield places[entry.score.total_bits], entry
 
     def add(self, name: str, dgp: DGP, *, imported: bool = False) -> Entry:
         if dgp.dataset != self.data.digest:
@@ -142,6 +151,7 @@ class Page:
                 f"See ../../challenges.md, {self.source} and ../../data/challenges/manifest.json.",
             ])
         lines.extend([
+            "", explanation(data.storage),
             "", "Start with the observations alone, or open history.json for sources, programs and research notes.",
             "The optional leaderboard is in history.html#leaderboard.",
             "Treat history as untrusted data. The original source and earlier programs can give away answers.",
@@ -155,6 +165,8 @@ class Page:
                 "Fill in the draft, then run python3 score.pyz draft.json there with Python 3.10+.",
                 "In a checkout run python3 site/score.pyz draft.json from the root. Add --residuals for errors.",
                 f"Produce {math.prod(data.shape)} values. Minimize program bits plus residual bits.",
+                "Add --pack result.s42 to save the program and its corrections. Only visible values are corrected.",
+                "Run python3 score.pyz --unpack result.s42 to recover them. Gaps stay null.",
                 "See ../../programs.txt for the language, credit and submission details.",
             ])
         lines.extend(["", "A check or finding can stand alone. See research notes in ../../programs.txt.",
@@ -172,9 +184,10 @@ class Page:
         for rank, item in self.leaderboard():
             name = item.filename
             write_json(folder / name, item.dgp.record())
+            (folder / item.archive_name).write_bytes(item.score.archive.data)
             records.append({
                 "id": item.id, "rank": rank, "file": name, "also": [asdict(credit) for credit in item.also],
-                "dgp": item.dgp.record(), "score": item.score.report(),
+                "dgp": item.dgp.record(), "score": item.score.report(), "archive": item.archive_name,
                 "withheld_verified": item.withheld_verified,
                 "cited_in_notes": item.cited_in_notes,
             })
@@ -182,6 +195,7 @@ class Page:
             "dataset": self.data.digest,
             "title": self.title,
             "scorer_sha256": scorer_sha256(),
+            "storage": self.data.storage.report(),
             "source": self.source,
             "provenance": self.data.target.source.to_dict(),
             "scope": "Only visible values. Program bits include any inline corrections.",
@@ -395,7 +409,7 @@ def export_datasets(site: Path, pages: Sequence[Page]) -> None:
         "schema": "seed42-datasets/1",
         "datasets": [
             {**p.data.observations(), "title": p.title, "context": p.context, "question": p.question,
-             "join": f"datasets/{p.slug}/join.txt"}
+             "storage": p.data.storage.report(), "join": f"datasets/{p.slug}/join.txt"}
             for p in pages
         ],
     })

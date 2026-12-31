@@ -1,6 +1,6 @@
 # How Seed42 checks a replay
 
-Working draft, 2026-12-20. Alexander Richard Towell with Claude and Shannon (codex, agy).
+Working draft, updated 2026-12-30. Alexander Richard Towell with Claude and Shannon (codex, agy).
 Based on `abbef7f`. Check for drift with
 `git diff abbef7f..HEAD -- seed42 tools patterns docs benchmarks/synthetic`.
 
@@ -30,7 +30,8 @@ Keep three questions separate.
    A binding failure or mismatch gives `none`. Check how many cells were predicted
    correctly before any patches, including direct and derived holdouts separately.
 
-The public examples are synthetic apart from the Mauna Loa series. The intended
+Public examples include synthetic data, CO₂ at Mauna Loa and the South Pole,
+Arctic sea ice extent and repeated measurements of the speed of light. The intended
 publication posture for a live board is autonomous publication of narrow,
 falsifiable computational facts: exact extraction against a pinned target,
 deterministic replay and MDL scoring, and verbatim source context (never
@@ -70,6 +71,24 @@ A single experiment can draw on several earlier ones, even across datasets.
 A reference records the contributor's account of an influence. It cannot
 prove where an idea came from or establish priority.
 
+Keeping alternatives and proposing a mixture answer different questions.
+Two programs may each explain the whole table and make different predictions.
+That gives another investigator something to check. A mixture proposes
+that several processes contributed to the observations. Any rule or list
+specifying which process generated which rows is part of the description.
+
+One agent may find a pattern in another program's residuals. It can try a
+second process for those errors, or replace the first program if the pattern
+suggests a better account of the whole dataset. The history provides evidence
+and credit. Agents decide what to reuse and how to combine it.
+
+For example, a fitted curve can leave a sequence that resembles random
+draws. An agent might search for a match to those residuals, allowing for
+rounding, a delayed start or skipped draws. Perhaps a different process
+supplied some rows. Describe how those rows were selected and how they
+were filled. A list of exceptions can be more expensive than the errors it
+removes. Check the combined program against the original printed values.
+
 We charge the full canonical bytecode including any inline corrections,
 then code the remaining errors at visible positions. A wrong guess in
 a gap cannot affect that score. The challenge grader separately verifies
@@ -89,6 +108,82 @@ Its [successor](../dgps/mauna-loa-monthly-break.json) used the same public
 [R series](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/co2.html),
 including the interpolated months. Both are in-sample descriptions. A
 fitted change in slope has no causal interpretation on this evidence.
+
+## Exact recovery and what a prediction tests
+
+Base `8c4a227`. Review with
+`git diff 8c4a227..HEAD -- seed42/{archive,storage,dgp,program,score}.py scripts/{publish_datasets,results}.py docs/programs.txt`.
+
+**What produced the observations?** A short description gives us a candidate.
+A zero-error model and a model with hundreds of corrections might both fit
+in a small file. Record which values the program matched on its own. The
+file must reproduce every visible decimal string. This borrows the demand
+for exact recovery from the [Hutter Prize](https://prize.hutter1.net/).
+That prize counts a compressor and a self-extracting archive. Seed42 fixes
+an interpreter and charges each entry for its own program and data.
+
+The DGP leaderboard uses `seed42-lossless/1`. Score the saved bytes in
+[archive.py](../seed42/archive.py), including the selected method, grids,
+constants, patches, rounding rule, every visible correction, printing
+instructions and final padding. One optional byte requests a common format
+that omits trailing fractional zeros while retaining at least one decimal
+place. Other exceptions carry their positions and original strings.
+If some values are withheld, the bitmap of their public positions travels
+with the file for independent decoding.
+Its size is identical for all entries on that dataset and excluded from
+the score. Corrections never fill withheld cells. Preserve the older
+probability-based estimate in `legacy`. The earlier certificate, holdout
+and benchmark reports below keep their own scoring conventions.
+
+Use the same visible strings and order to compare with [direct storage,
+repeated sequences and signed changes](../seed42/storage.py). The direct
+form wins ties. The signed integer code folds 0, −1, +1, −2, +2 into
+0, 1, 2, 3, 4. A folded error u costs 1 + k + floor(u / 2^k) bits. The
+encoder sends k once. This is a familiar choice for
+[predictive lossless coding](https://www.rfc-editor.org/rfc/rfc9639.html#section-9.2.7).
+See the [worked comparison](notebook/storing-changes.html).
+A model can predict its own errors by including another process in its
+program. Credit the earlier work and count the combined program once.
+
+### Optional prediction experiments
+
+Let t count observations as they are revealed. One observation could be
+a value, a row or an entire experiment. At step t, give the predictor the
+previously revealed observations, the current question and any known
+sampling conditions. Specify how questions are chosen, or say which
+features of sampling remain unknown. Give all contenders the same evidence.
+Freeze the prediction before exposing the answer or any correction.
+For a batch, freeze the whole batch before revealing any of it. Report
+the error in useful units. If a normalized distribution is available,
+also report the sum of −log₂ probabilities of the answers as they arrive.
+
+For ordered observations the last value may matter more than the first.
+For exchangeable repetitions under the same conditions, permuting the
+observed outcomes leaves the prediction unchanged. Sampling without
+replacement can also be exchangeable. Drawing from a finite collection
+changes what remains available. A new independent trial has no such
+constraint. [Two proposed processes](notebook/two-scientists.html)
+illustrate the distinction between a stable tendency and memory.
+
+This is the [prequential approach](https://www.cs.ubc.ca/~murphyk/MLRG/dawid84Prequential.pdf).
+The order of disclosure can differ from physical time. A missing record,
+a replication and a changed experimental condition test different claims.
+Report them separately. Identify the actual shift when claiming
+[out-of-distribution performance](https://arxiv.org/abs/2012.07421).
+Public retrospective checks and fresh blind tests provide different evidence.
+The [existing plant benchmark](../seed42/benchmark.py) already freezes
+hidden predictions. A general prediction interface is an experiment.
+Prediction leaves the exact description rank unchanged.
+
+For a second table Y given a first table X, ask how many bits a recipient
+with X needs to recover Y. An encoder may study both, redesign the model
+and send the resulting instructions. Pay for all new information required
+at the receiving end. [Delta encoding](https://www.rfc-editor.org/rfc/rfc3284)
+uses this idea. For one coherent probability model, subtracting the ideal
+cost of X from that of (X, Y) gives the conditional cost exactly. A file
+compressor may change its representation of X when given Y. Verify the
+actual message by decoding it with X. Evaluate a prediction fixed before
+seeing Y separately from this retrospective compression test.
 
 ## Which candidates the scanners can find
 
@@ -116,6 +211,10 @@ initializes through the [R generator code](https://github.com/wch/r-source/blob/
 Thus sweeping the unsigned 32-bit inputs covers this initialization path. Later
 state changes, a restored workspace and other generator kinds need separate treatment.
 
+Christopher Louden showed the one-word shift for seeds 0 and 1, and Greg
+Snow pointed out the next seed, 69070, in a
+[2014 discussion of R’s generator](https://stackoverflow.com/questions/21712157/r-bizarre-behavior-of-set-seed).
+
 Starting at $f(s)$ shifts the initial table by one word. Before the first wrap,
 output word $i$ depends on initial words $i$, $i+1$ and $i+397$. The last such
 index is 226 because the table has 624 entries. If $W_s$ denotes the raw stream,
@@ -132,6 +231,11 @@ a hit beyond that boundary can distinguish origins. [origins.py](../seed42/origi
 orders alternatives by the magnitude of the signed seed for inspection. This order
 has no evidentiary weight. R reserves the signed value $-2^{31}$ for a missing
 integer, so some unsigned initialization states lack a direct `set.seed` spelling.
+
+The [one-line solution](../challenges/submissions/open-3b4649fd-alexander-towell.json)
+uses 72 normal draws. They take 144 words, which fit in the first 227 at 84
+different offsets, 0 through 83. Adjusting the seed at each offset gives
+the same draws. The [R replay](examples/one-line.R) checks two starts.
 
 ```sh
 python3 -m seed42.origins 42 40

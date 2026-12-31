@@ -897,9 +897,9 @@ class _Compiler:
                 bound = [call.args[0], call.args[1], call.args[2]]
             else:
                 raise ProgramError("arange() takes 1 to 3 arguments")
-            for a in bound:
-                assert a is not None
-                self._compile_expr(a, depth + 1)
+            for argument in bound:
+                assert argument is not None
+                self._compile_expr(argument, depth + 1)
             self.buf.append(_OP_ARANGE)
             return
 
@@ -955,10 +955,10 @@ class _Compiler:
             "standardize": (_OP_STANDARDIZE, ("v", "ddof"), {"ddof": ast.Constant(0)}),
             "orthogonalize": (_OP_ORTHOGONALIZE, ("z", "x"), {}),
         }
-        opcode, params, defaults = specs[fn]
-        bound = _bind_args(fn, call, params, defaults)
-        for arg in bound:
-            self._emit_opt_expr(arg, depth + 1)
+        opcode, parameters, defaults = specs[fn]
+        bound = _bind_args(fn, call, parameters, defaults)
+        for argument in bound:
+            self._emit_opt_expr(argument, depth + 1)
         self.buf.append(opcode)
 
 
@@ -969,7 +969,7 @@ def _format_const(val: int | float) -> str:
     return repr(val)
 
 
-def _decode_and_validate(data: bytes) -> tuple[str, int]:
+def _decode_and_validate(data: bytes, *, prefix: bool = False) -> tuple[str, int, int]:
     """Validate every bytecode instruction and reconstruct canonical DSL source."""
     if not isinstance(data, (bytes, bytearray)):
         raise ProgramError("bytecode must be bytes")
@@ -1008,7 +1008,7 @@ def _decode_and_validate(data: bytes) -> tuple[str, int]:
         pos += 1
 
         if op == _OP_END:
-            if pos != len(raw):
+            if not prefix and pos != len(raw):
                 raise ProgramError("trailing bytes after END opcode in bytecode")
             saw_end = True
             break
@@ -1150,32 +1150,32 @@ def _decode_and_validate(data: bytes) -> tuple[str, int]:
             stream_expr, arg = pop_args(2)
             push(f"{stream_expr}.{method}({arg})")
         elif op == _OP_LITERAL_PACKED:
-            n, pos = _decode_uleb128(raw, pos, max_value=MAX_LITERAL_LEN)
-            if n < 1:
+            literal_count, pos = _decode_uleb128(raw, pos, max_value=MAX_LITERAL_LEN)
+            if literal_count < 1:
                 raise ProgramError("literal length must be >= 1")
             exp, pos = _decode_sleb128(raw, pos, min_value=-MAX_ROUND_DIGITS, max_value=MAX_ROUND_DIGITS)
-            lo, pos = _decode_sleb128(raw, pos, min_value=-(1 << 62), max_value=(1 << 62) - 1)
+            minimum, pos = _decode_sleb128(raw, pos, min_value=-(1 << 62), max_value=(1 << 62) - 1)
             if pos >= len(raw):
                 raise ProgramError("truncated packed literal width")
             width = raw[pos]
             pos += 1
             if width > 64:
                 raise ProgramError(f"packed literal bit width out of range: {width}")
-            nbytes = (n * width + 7) // 8
+            nbytes = (literal_count * width + 7) // 8
             if pos + nbytes > len(raw):
                 raise ProgramError("truncated packed literal payload")
-            deltas = _unpack_unsigned_bits(raw[pos : pos + nbytes], n, width)
+            deltas = _unpack_unsigned_bits(raw[pos : pos + nbytes], literal_count, width)
             pos += nbytes
-            vals = [float(Decimal(lo + d).scaleb(exp)) for d in deltas]
+            vals = [float(Decimal(minimum + d).scaleb(exp)) for d in deltas]
             if not all(math.isfinite(v) for v in vals):
                 raise ProgramError("non-finite value in packed literal")
             push(f"literal([{', '.join(repr(v) for v in vals)}])")
         elif op == _OP_LITERAL_SEQ:
-            n, pos = _decode_uleb128(raw, pos, max_value=MAX_LITERAL_LEN)
-            if n < 1:
+            literal_count, pos = _decode_uleb128(raw, pos, max_value=MAX_LITERAL_LEN)
+            if literal_count < 1:
                 raise ProgramError("literal length must be >= 1")
             vals_repr: list[str] = []
-            for _ in range(n):
+            for _ in range(literal_count):
                 val, pos = _decode_scalar(raw, pos)
                 vals_repr.append(repr(float(val)))
             push(f"literal([{', '.join(vals_repr)}])")
@@ -1184,12 +1184,12 @@ def _decode_and_validate(data: bytes) -> tuple[str, int]:
             prev_idx = -1
             items_repr: list[str] = []
             for _ in range(count):
-                idx, pos = _decode_uleb128(raw, pos, max_value=MAX_VECTOR_LEN - 1)
-                if idx <= prev_idx:
+                patch_index, pos = _decode_uleb128(raw, pos, max_value=MAX_VECTOR_LEN - 1)
+                if patch_index <= prev_idx:
                     raise ProgramError("patch indices in bytecode must be strictly increasing")
-                prev_idx = idx
+                prev_idx = patch_index
                 val, pos = _decode_scalar(raw, pos)
-                items_repr.append(f"{idx}: {repr(float(val))}")
+                items_repr.append(f"{patch_index}: {repr(float(val))}")
             patch_bytes += pos - start_pos
             (v,) = pop_args(1)
             push(f"patch({v}, {{{', '.join(items_repr)}}})")
@@ -1201,7 +1201,7 @@ def _decode_and_validate(data: bytes) -> tuple[str, int]:
     if len(stack) != 1:
         raise ProgramError(f"bytecode must leave exactly 1 output on stack, left {len(stack)}")
     stmts.append(stack[0])
-    return "\n".join(stmts), patch_bytes
+    return "\n".join(stmts), patch_bytes, pos
 
 
 # --- Bytecode VM execution ------------------------------------------------------------------
@@ -1768,11 +1768,11 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
             n, pos = _decode_uleb128(raw, pos, max_value=MAX_LITERAL_LEN)
             if n < 1:
                 raise ProgramError("literal length must be >= 1")
-            vals: list[float] = []
+            literals: list[float] = []
             for _ in range(n):
-                v, pos = _decode_scalar(raw, pos)
-                vals.append(float(v))
-            push(tuple(vals))
+                scalar_value, pos = _decode_scalar(raw, pos)
+                literals.append(float(scalar_value))
+            push(tuple(literals))
         elif op == _OP_PATCH:
             count, pos = _decode_uleb128(raw, pos, max_value=MAX_PATCHES)
             pairs: list[tuple[int, float]] = []
@@ -1782,8 +1782,8 @@ def _execute_bytecode(raw: bytes, *, apply_patches_flag: bool = True) -> Program
                 if idx <= prev_idx:
                     raise ProgramError("patch indices in bytecode must be strictly increasing")
                 prev_idx = idx
-                v, pos = _decode_scalar(raw, pos)
-                pairs.append((idx, float(v)))
+                scalar_value, pos = _decode_scalar(raw, pos)
+                pairs.append((idx, float(scalar_value)))
             (vec_raw,) = pop_args(1)
             vec = _as_vector(vec_raw, "patch")
             for idx, _ in pairs:
@@ -1904,13 +1904,19 @@ def encode_program(program: Program | str) -> bytes:
 
 def decode_program(data: bytes) -> Program:
     """Validate and decode canonical `seed42-program/1` bytecode back into a `Program`."""
-    canonical_source, patch_bytes = _decode_and_validate(data)
+    canonical_source, patch_bytes, _ = _decode_and_validate(data)
     return Program(
         source=canonical_source,
         bytecode=bytes(data),
         grammar=PROGRAM_SCHEMA,
         patch_byte_count=patch_bytes,
     )
+
+
+def decode_program_prefix(data: bytes) -> Program:
+    """Read one program up to its END instruction, leaving later payload bytes alone."""
+    source, patches, size = _decode_and_validate(data[:MAX_BYTECODE_BYTES], prefix=True)
+    return Program(source=source, bytecode=bytes(data[:size]), grammar=PROGRAM_SCHEMA, patch_byte_count=patches)
 
 
 def run_program(program: Program | str, *, apply_patches: bool = True) -> ProgramOutput:
@@ -1937,8 +1943,25 @@ def _encode_packed_ints(ints: Sequence[int], min_exp: int) -> bytes:
     return bytes(buf)
 
 
-def encode_baseline(target: Target) -> bytes:
-    """Frozen baseline encoding of `target`: min(packed integer-scaled array, repeating literal)."""
+def _shortest_period(xs: Sequence[int]) -> int:
+    """Compute the smallest repeating width, allowing an incomplete last block.
+
+    A shift by k works when the first and last n-k values agree. The KMP
+    prefix function finds the longest such overlap in a single pass.
+    """
+    overlap = [0] * len(xs)
+    width = 0
+    for i in range(1, len(xs)):
+        while width and xs[i] != xs[width]:
+            width = overlap[width - 1]
+        if xs[i] == xs[width]:
+            width += 1
+        overlap[i] = width
+    return len(xs) - width
+
+
+def encode_baseline(target: Target, *, allow_repeat: bool = True) -> bytes:
+    """Frozen baseline. Disable pattern coding for the direct storage comparison."""
     values = target.values
     n = len(values)
     if target.precision.kind is PrecisionKind.FIXED_DECIMALS and target.precision.decimals is not None:
@@ -1960,13 +1983,11 @@ def encode_baseline(target: Target) -> bytes:
                 packed = _encode_packed_ints(ints, min_exp)
                 options.append(packed)
                 # Exact repeating-pattern literal (period k in 1 .. n // 2).
-                for k in range(1, n // 2 + 1):
-                    if all(ints[i] == ints[i % k] for i in range(n)):
-                        rep = bytearray([_BASE_REPEAT])
-                        rep.extend(_encode_uleb128(k))
-                        rep.extend(_encode_packed_ints(ints[:k], min_exp))
-                        options.append(bytes(rep))
-                        break
+                if allow_repeat and n >= 2 and (k := _shortest_period(ints)) <= n // 2:
+                    rep = bytearray([_BASE_REPEAT])
+                    rep.extend(_encode_uleb128(k))
+                    rep.extend(_encode_packed_ints(ints[:k], min_exp))
+                    options.append(bytes(rep))
         except (InvalidOperation, ValueError, OverflowError):
             pass
 

@@ -19,6 +19,8 @@ from seed42.certificate import (
     load_certificate,
     parse_certificate,
 )
+from seed42.archive import unpack
+from seed42.dgp import Dataset, score_dgp
 from seed42.generators import draws
 from seed42.program import (
     BYTECODE_MAGIC,
@@ -39,6 +41,7 @@ from seed42.program import (
     parse_program,
     run_program,
 )
+from seed42.storage import Method, recover, store
 from seed42.target import Target, TargetStore, load_target, parse_target
 from seed42.verify import FailureReason, Outcome, ReplayKind, main, verify_certificate
 
@@ -382,6 +385,50 @@ def test_correlated_two_column_joint_dgp() -> None:
 
 
 # --- Baseline codec & patch MDL accounting --------------------------------------------------
+
+
+def test_lossless_storage_selects_the_shortest_method_and_preserves_the_printed_numbers() -> None:
+    for readings, method in [
+        ([str(x) for x in range(-200, 100)], Method.CHANGES),
+        (["1.3", "-2.7"] * 32 + ["1.3"], Method.REPEAT),
+        (["1.25", "1.26", "1.23"], Method.DIRECT),
+        (["0.1234567890123456789012345678912345", "-0.0070", "2"], Method.DIRECT),
+    ]:
+        storage = store(_make_target(readings, decimals=None))
+        assert storage.method is method
+        assert storage.default_bits <= storage.direct_bits
+        for stream in (storage.direct, storage.default):
+            assert recover(stream, len(readings)) == tuple(readings)
+
+
+def test_archive_prices_and_preserves_rounding_spelling_and_signed_errors() -> None:
+    for readings, decimals, rounding, source, expected_steps in [
+        (["5.2", "-1.00", "0.00"], 2, "half_even", "[5.20, -1, 0]", (0, 0, 0)),
+        (["1.3", "2.00", "0", "-1.1"], None, "half_up", "[1.25, 2.01, 0, -1.25]", (0, -1, 0, 2)),
+        (["-0.00", "0.01", "0.00"], 2, "half_even", "[0, 0.02, 0]", (0, -1, 0)),
+    ]:
+        target = _make_target(readings, decimals=decimals, rounding=rounding)
+        score = score_dgp(Dataset.from_target(target), source)
+        assert score.residual_steps == expected_steps
+        assert unpack(score.archive.data) == tuple(readings)
+        assert recover(store(target).default, len(readings)) == tuple(readings)
+        for bad in (score.archive.data[:-1], score.archive.data + b"\x00"):
+            with pytest.raises(ProgramError):
+                unpack(bad)
+
+
+def test_shared_printing_rule_is_charged_once_and_keeps_decimal_places() -> None:
+    readings = ["346.0", "346.31", "346.5", "347.0"] * 16
+    target = _make_target(readings)
+    fixed = _make_target([f"{Decimal(x):.2f}" for x in readings])
+    score = score_dgp(Dataset.from_target(target), "repeat([346, 346.3, 346.5, 347], 16)")
+    assert score.archive.spelling_bits == 8
+    assert unpack(score.archive.data) == tuple(readings)
+    original, uniform = store(target), store(fixed)
+    assert original.direct_bits == uniform.direct_bits + 8
+    assert original.default_bits == uniform.default_bits + 8
+    for stream in (original.direct, original.default):
+        assert recover(stream, len(readings)) == tuple(readings)
 
 
 def test_baseline_round_trip_and_repeating_pattern_advantage() -> None:

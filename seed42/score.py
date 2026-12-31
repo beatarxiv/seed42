@@ -324,15 +324,22 @@ def matches_target_value(predicted: float, value: Value, rounding: RoundingRule)
     return rounded == value.decimal
 
 
+def quantize_on_grid(predicted: float, exponent: int, rounding: RoundingRule) -> Decimal:
+    """Round from just a prediction and the grid. Decoders never receive a target value."""
+    if rounding is RoundingRule.INTERVAL:
+        raise ScoreError("an interval does not specify a unique rounding rule")
+    mode = ROUND_HALF_EVEN if rounding is RoundingRule.HALF_EVEN else ROUND_HALF_UP
+    return _quantize_decimal(_normalize_float(predicted, "predicted"), exponent, mode)
+
+
 def quantize_for_target(predicted: float, value: Value, rounding: RoundingRule) -> Decimal:
     """Quantize a finite prediction onto the printed grid of `value` under `rounding`."""
-    pred = _normalize_float(predicted, "predicted")
     if rounding is RoundingRule.INTERVAL:
+        pred = _normalize_float(predicted, "predicted")
         if matches_target_value(pred, value, RoundingRule.INTERVAL):
             return value.decimal
         return _quantize_decimal(pred, value.exponent, ROUND_HALF_EVEN)
-    mode = ROUND_HALF_EVEN if rounding is RoundingRule.HALF_EVEN else ROUND_HALF_UP
-    return _quantize_decimal(pred, value.exponent, mode)
+    return quantize_on_grid(predicted, value.exponent, rounding)
 
 
 def _rounded_mean_decimal(
@@ -1114,9 +1121,9 @@ def score_program(
     # residual-correction patches for every remaining unpatched mismatch so a
     # non-lossless program can never claim free compression with patch_bits=0.
     mdl_patch_map: dict[int, float] = dict(ext_patch_map)
-    for i, (pred, val) in enumerate(zip(after_vals, target.values)):
-        if not matches_target_value(pred, val, target.rounding):
-            mdl_patch_map[i] = val.number
+    for i, (pred, observation) in enumerate(zip(after_vals, target.values)):
+        if not matches_target_value(pred, observation, target.rounding):
+            mdl_patch_map[i] = observation.number
 
     try:
         if len(mdl_patch_map) <= MAX_PATCHES and all(idx < MAX_VECTOR_LEN for idx in mdl_patch_map):

@@ -13,13 +13,14 @@ import math
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
-from functools import lru_cache
+from dataclasses import asdict, dataclass, field
+from functools import cached_property, lru_cache
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
 from typing import TypeGuard
 
+from .archive import ARCHIVE_SCHEMA, Archive, Coding, pack, unpack
 from .program import MAX_VECTOR_LEN, Program, ProgramError, parse_program, run_program
 from .score import (
     ResidualFamily,
@@ -28,11 +29,13 @@ from .score import (
     grid_residual_step,
     matches_target_value,
 )
+from .storage import Storage, store
 from .target import TARGET_SCHEMA, RoundingRule, Target, parse_target
+from .witness import Value
 
 DGP_SCHEMA = "seed42-dgp/1"
 NOTE_SCHEMA = "seed42-note/1"
-SCORER_MODULES = ("__init__", "dgp", "generators", "program", "score", "target", "transforms", "witness")
+SCORER_MODULES = ("__init__", "archive", "dgp", "generators", "program", "score", "storage", "target", "transforms", "witness")
 MAX_RECORD_BYTES = 32_768
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -77,6 +80,10 @@ class Dataset:
         return cls(target.digest, target, target.shape, tuple(range(len(target.values))))
 
     complete = from_target  # Original spelling.
+
+    @cached_property
+    def storage(self) -> Storage:
+        return store(self.target)
 
     def observations(self) -> dict[str, object]:
         """Project only numbers and their interpretation. Even source IDs can give away a DGP."""
@@ -140,22 +147,49 @@ class DGP:
 
 
 @dataclass(frozen=True)
+class LegacyScore:
+    """Original probability-based score, kept for comparing previous reports."""
+
+    family: ResidualFamily
+    residual_bits: float
+    total_bits: float
+
+
+@dataclass(frozen=True)
 class Score:
     visible: int
     exact: int
     exact_before_patches: int | None
-    program_bits: float
-    inline_patch_bits: float
-    residual_bits: float
-    total_bits: float
+    program_bits: int
+    inline_patch_bits: int
     baseline_bits: float
-    family: ResidualFamily
     residual_steps: tuple[int | None, ...]
+    archive: Archive = field(repr=False)
+    legacy: LegacyScore
+
+    @property
+    def family(self) -> Coding:
+        return self.archive.coding
+
+    @property
+    def total_bits(self) -> int:
+        return self.archive.bits
+
+    @property
+    def residual_bits(self) -> int:
+        """All remaining paid bits, including the format, grid and final byte padding."""
+        return self.total_bits - self.program_bits
 
     def report(self, *, residuals: bool = False) -> dict[str, object]:
-        result = asdict(self)
-        if not residuals:
-            del result["residual_steps"]
+        result: dict[str, object] = {
+            "scoring": ARCHIVE_SCHEMA, "visible": self.visible, "exact": self.exact,
+            "exact_before_patches": self.exact_before_patches, "program_bits": self.program_bits,
+            "inline_patch_bits": self.inline_patch_bits, "baseline_bits": self.baseline_bits,
+            "family": self.family, "residual_bits": self.residual_bits, "total_bits": self.total_bits,
+            "reconstruction": self.archive.report(), "legacy": asdict(self.legacy),
+        }
+        if residuals:
+            result["residual_steps"] = self.residual_steps
         return result
 
 
@@ -242,7 +276,9 @@ def score_dgp(dataset: Dataset, program: DGP | Program | str) -> Score:
     predictions = [output.values[i] for i in dataset.visible]
     residual = compute_residual_code(predictions, dataset.target)
     steps: list[int | None] = [None] * len(output.values)
+    cells: list[Value | None] = [None] * len(output.values)
     for i, value in zip(dataset.visible, dataset.target.values, strict=True):
+        cells[i] = value
         steps[i] = grid_residual_step(output.values[i], value, dataset.target.rounding)
     exact = steps.count(0)
     before: int | None = exact
@@ -259,11 +295,13 @@ def score_dgp(dataset: Dataset, program: DGP | Program | str) -> Score:
                     matches_target_value(raw.values[i], value, dataset.target.rounding)
                     for i, value in zip(dataset.visible, dataset.target.values, strict=True)
                 )
+    corrections = tuple(steps)
     return Score(
+        archive=pack(program, dataset.target.rounding, tuple(cells), corrections),
         visible=len(predictions), exact=exact, exact_before_patches=before,
-        program_bits=program.bit_length, inline_patch_bits=program.inline_patch_bits,
-        residual_bits=residual.total_bits, total_bits=program.bit_length + residual.total_bits,
-        baseline_bits=compute_baseline_bits(dataset.target), family=residual.family, residual_steps=tuple(steps),
+        program_bits=int(program.bit_length), inline_patch_bits=int(program.inline_patch_bits),
+        baseline_bits=compute_baseline_bits(dataset.target), residual_steps=corrections,
+        legacy=LegacyScore(residual.family, residual.total_bits, program.bit_length + residual.total_bits),
     )
 
 
@@ -271,17 +309,31 @@ def main(
     argv: Sequence[str] | None = None, *, read: Callable[[str], bytes] | None = None
 ) -> int:
     parser = argparse.ArgumentParser(description="Score a DGP against the public observations.")
-    parser.add_argument("record", type=Path, help="seed42-dgp/1 JSON file")
+    parser.add_argument("record", type=Path, nargs="?", help="seed42-dgp/1 JSON file")
+    parser.add_argument("--pack", type=Path, help="save a checked reconstruction in a new .s42 file")
+    parser.add_argument("--unpack", type=Path, help="recover the values from a .s42 file alone")
     parser.add_argument("--residuals", action="store_true", help="include signed errors in printed units")
     args = parser.parse_args(argv)
+    if args.unpack is not None and (args.record or args.pack or args.residuals):
+        parser.error("--unpack takes only the reconstruction file")
+    if not args.record and not args.unpack:
+        parser.error("provide a DGP or --unpack FILE")
     try:
+        if args.unpack:
+            values = unpack(args.unpack.read_bytes())
+            print(json.dumps({"values": values}))
+            return 0
         dgp = load_dgp(args.record)
         name = f"datasets/{dgp.dataset[:16]}/observations.json"
         data = read(name) if read else (Path("site") / name).read_bytes()
         dataset = Dataset.from_observations(json.loads(data))
         result = score_dgp(dataset, dgp)
+        if args.pack:
+            with args.pack.open("xb") as target:
+                target.write(result.archive.data)
         print(json.dumps({"dataset": dgp.dataset, "scorer_sha256": scorer_sha256(),
-                          **result.report(residuals=args.residuals)}, allow_nan=False))
+                          **result.report(residuals=args.residuals), "storage": dataset.storage.report()},
+                         allow_nan=False))
     except (KeyError, FileNotFoundError) as exc:
         print(f"Missing file or unknown dataset in this build: {exc}", file=sys.stderr)
         return 1

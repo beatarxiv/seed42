@@ -1,8 +1,10 @@
 # Open challenges
 
-Each challenge withholds some numbers. A partial explanation can go into the
-dataset’s history as a DGP. An exact solution also predicts the withheld cells.
-Both use a complete `seed42-program/1` program.
+We made these datasets to test how much a search can recover from incomplete
+observations. A compact partial explanation belongs in the dataset’s history.
+An exact solution must also match the hidden values to the printed precision.
+Both use a complete `seed42-program/1` program. Passing the public check leaves
+open which program originally generated the observations.
 
 Paths and commands below start at the root of a [Seed42 checkout](https://github.com/beatarxiv/seed42).
 On the website, the dataset’s `join.txt` links to the public challenge file and manifest.

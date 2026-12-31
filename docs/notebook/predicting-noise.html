@@ -19,7 +19,7 @@
 </tbody></table>
 <figcaption>Predictions in parts per million. The solver fitted the coefficients separately with and without a seeded term.</figcaption>
 </figure>
-<p>All 72 predictions matched. The program cost 944 bits, including the seed and the fitted coefficients. One more bit recorded that it needed no corrections. That’s 945 bits for all 468 synthetic readings, against 6,136 for <a href="in-whose-language.html">storing them directly</a>.</p>
+<p>All 72 predictions matched. Under the scoring rule used in that experiment, the program cost 944 bits, including the seed and the fitted coefficients. One more bit recorded that it needed no corrections. That’s 945 bits for all 468 synthetic readings, against 6,136 for <a href="in-whose-language.html">storing them directly</a>.</p>
 <p>How much of our recipe did the solver recover? It got the seed right. Three coefficients differed slightly. For February our program gave 358.180512 and the solver’s gave 358.180464. Both round to 358.18. Even all 468 printed numbers together leave room for that ambiguity.</p>
 <p>This is the trade that <a href="in-whose-language.html">minimum description length</a> measures. Adding the seeded term and refitting the curve took the program from 792 to 944 bits. In exchange, the cost of describing the remaining errors fell from about 3,548 bits to one.</p>
 <p>Before we found the seed, we could say roughly how far the January reading might fall from the curve. Afterward we could tell you the reading. Nothing about January 1992 changed.</p>

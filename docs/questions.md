@@ -43,7 +43,7 @@ distributions. The mixture sums over both possible types. No type labels
 were observed.
 
 Both programs assign probabilities 41%, 9%, 9% and 41% to No-No, No-Yes,
-Yes-No and Yes-Yes. Each program costs 216 bits. Any number of independent
+Yes-No and Yes-Yes. Each program costs 192 bits. Any number of independent
 pairs leaves their relative weights unchanged. A third answer is different.
 
 | First two answers | Mixture predicts yes | Memory predicts yes | Pooled | Expected gain in bits |
@@ -53,8 +53,10 @@ pairs leaves their relative weights unchanged. A third answer is different.
 | No, No | 10.98% | 18% | 14.49% | 0.007244 |
 | Yes, Yes | 89.02% | 82% | 85.51% | 0.007244 |
 
-After a switch the mixture gives the two types equal odds again. Memory
-still favors repeating the latest answer. Following up after a switch gives
+Compare the first two rows. Each person said yes once and no once. If
+preferences are stable, only the counts matter. Reversing the order
+leaves the next prediction at 50%. Under Memory the most recent answer
+matters. Reversing the order changes the prediction from 82% to 18%. Following up after a switch gives
 about 11.7 times the expected information of following up after two matching
 answers, assuming an existing record is equally easy to follow up in either
 group. In row 2, a third yes raises the weight of Memory to 62.12%. A no
