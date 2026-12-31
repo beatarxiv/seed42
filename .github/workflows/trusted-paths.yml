@@ -1,0 +1,63 @@
+# This file runs from main. Keep the ordinary read-only PR check in ci.yml
+# as an early exit before building a contribution.
+name: Trusted contribution check
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  inspect:
+    name: Inspect changes with the base branch policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Read Git objects only. Never check out, install or run the submitted tree here.
+      - name: Compare the submitted commit with its base
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          HEAD_OWNER_ID: ${{ github.event.pull_request.head.repo.owner.id }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "$HEAD_SHA"
+          python3 -I scripts/check_pr_guard.py \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" \
+            --head-repo "$HEAD_REPO" --base-repo "$BASE_REPO"
+
+  report:
+    # pull_request_target runs on the base. Report the verdict on the exact
+    # proposed commit so branch protection can require it there.
+    name: Report the path verdict
+    needs: inspect
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      statuses: write
+    steps:
+      - name: Set the required commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          VERDICT: ${{ needs.inspect.result }}
+        run: |
+          state=failure
+          if [[ "$VERDICT" == success ]]; then state=success; fi
+          gh api --method POST --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f context='Seed42 / trusted paths' -f state="$state" \
+            -f description="Base branch path check: $VERDICT" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
