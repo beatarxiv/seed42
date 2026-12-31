@@ -17,6 +17,7 @@ from scripts.publish_datasets import Page, challenge_page, collect_pages, export
 from scripts.models import model_boards
 from scripts.results import ModelRank, results
 from scripts.standings import standings
+from scripts.submissions import submissions
 from seed42.archive import Coding
 from seed42.certificate import load_certificate
 from seed42.challenges import BoardEntry
@@ -136,12 +137,20 @@ def test_leaderboards_count_shared_leads_and_followups_once_per_person(tmp_path:
         (0, 1, 1, 0), (1, 2, 0, 1)]
     first_id = bylines[first].credit.result_id
     assert first_id is not None
-    claims.write_text(json.dumps({"withdrawn": {followup: "Incorrect comparison.", first_id: "Bad fit."}}))
+    # A shared submission can include more than one author, surviving records,
+    # and a later correction. Only active, reviewed credits belong to its page.
+    claims.write_text(json.dumps({
+        "withdrawn": {followup: "Incorrect comparison.", first_id: "Bad fit."},
+        "publications": [{"date": "2026-12-30", "pr": 3, "records": dict.fromkeys((first, second, third))}],
+    }))
     remaining = results([page], publish_credits(tmp_path, [page], claims=claims))
     assert remaining[first].model_rank is None
     assert remaining[second].model_rank == ModelRank(1, 2, False, 0)
     assert remaining[third].model_rank and remaining[third].model_rank.position == 2
     assert all(not s.cited_by and not s.notes for s in standings(remaining))
+    shared, = submissions(remaining)
+    assert shared.number == 3
+    assert {r.row.credit.id for r in shared.credits} == {second, third}
 
 
 def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Path) -> None:
@@ -193,9 +202,12 @@ def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Pa
     feed = json.loads((site / "credits.json").read_text())["contributions"]
     pages_by_credit = results(pages, bylines)
     assert len({r["url"] for r in feed}) == 2
+    published, = submissions(pages_by_credit)
+    assert {r.row.credit.id for r in published.credits} == ids
     for item in feed:
         page_record = pages_by_credit[item["id"]].record()
         assert item["url"] == page_record["url"] != page_record["evidence_url"]
+        assert page_record["submission_results_url"] == "https://seed42.beatarxiv.org/pr-4.html"
     standing, = standings(pages_by_credit)
     assert standing.datasets == 1
     render_datasets(site, pages, "")

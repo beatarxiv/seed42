@@ -289,4 +289,9 @@ residual_bits and total_bits there for current scores. Older submissions
 may quote scores from an earlier version of the scorer. For programs,
 solutions and notes the credit ID is the repository path. For datasets use
 datasets/<full digest>#found_by or datasets/<full digest>#curated_by.
+
+For work linked to a reviewed PR, submission_url goes to GitHub.
+Share submission_results_url for the complete list of published credits
+from that PR and their citations. You can also paste the GitHub PR link
+into the search box on activity.html.
 Use field-notes.txt if the contributor wants to write about the work.

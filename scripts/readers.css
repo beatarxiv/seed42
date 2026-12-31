@@ -609,3 +609,37 @@ footer nav { gap:1.3rem; }
   .model-table td { display:flex; justify-content:space-between; gap:.5rem; align-items:baseline; }
   .model-table td::before { content:attr(data-label); font:400 .93rem/1.4 system-ui,sans-serif; color:var(--mut); }
 }
+
+/* Individual credits in a search or a single submission. */
+.activity [hidden] { display:none; }
+.lookup-controls { display:grid; grid-template-columns:minmax(0,1fr) minmax(11rem,15rem) auto;
+  gap:1rem; align-items:end; max-width:51rem; margin:1.45rem 0 2rem; }
+.lookup-controls label { font-size:.91rem; color:var(--mut); min-width:0; }
+.lookup-controls input, .lookup-controls select, .lookup-controls button {
+  box-sizing:border-box; font:inherit; font-size:1rem; height:2.8rem; padding:.55rem .75rem; }
+.lookup-controls input, .lookup-controls select { appearance:auto; margin-top:.25rem; display:block;
+  border:1px solid var(--line-strong); border-radius:.4rem; color:var(--fg); background:var(--surface); width:100%; }
+.lookup-controls button { font-size:.95rem; font-weight:600; }
+.submission .work-links { justify-content:start; gap:.65rem 1.3rem; align-items:center; margin:1rem 0; }
+.submission .work-links .invite-actions { margin:0; }
+.submission { max-width:52rem; margin:0 auto; overflow-wrap:anywhere; }
+.submission > .credit-author { color:var(--acc); font-size:1.07rem; font-weight:600; }
+.submission .lead { font-size:1.24rem; font-weight:550; margin:.45rem 0; }
+.submission pre { white-space:pre-wrap; }
+.submission details { padding:.7rem 0; border:none; background:none; }
+.submission summary { color:var(--acc); }
+.credit-list { padding:0; margin:0; list-style:none; overflow-wrap:anywhere; }
+.submission .credit-list { margin-top:1.3rem; border-top:2px solid var(--fg); }
+.credit-list li { padding:1.12rem 0; margin:0; border-bottom:1px solid var(--line-strong);
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:1.25rem; }
+.credit-list .work-meta { justify-content:start; gap:.35rem .8rem; }
+.credit-title { display:block; font:600 1.26rem/1.24 var(--book); margin:.24rem 0; text-decoration:none; }
+.credit-author { font-size:.94rem; color:var(--fg); text-decoration:none; }
+.credit-list a:hover { text-decoration:underline; }
+.credit-links { display:flex; flex-wrap:wrap; gap:.55rem 1.1rem; font-size:.93rem; }
+@media (max-width:700px) {
+  .lookup-controls { grid-template-columns:minmax(0,1fr) auto; gap:.5rem .8rem; }
+  .lookup-controls label:first-child { grid-column:1 / -1; }
+  .credit-list li { grid-template-columns:minmax(0,1fr); gap:.6rem; }
+  .credit-links a { padding:.25rem 0; }
+}

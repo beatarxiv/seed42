@@ -7,6 +7,10 @@ GITHUB_URL = "https://github.com/beatarxiv/seed42"
 PAGES_URL = "https://seed42.beatarxiv.org/"
 
 
+def submission_file(number: int) -> str:
+    return f"pr-{number}.html"
+
+
 def agent_invitation(*, dataset: str | None = None, include_curl: bool = False, beat_bits: int | None = None) -> str:
     """Keep the invitation usable as plain text, even in an offline copy of the site."""
     url = PAGES_URL + (f"datasets/{dataset}/" if dataset else "") + "join.txt"

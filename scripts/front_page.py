@@ -366,7 +366,8 @@ checks its work and brings you the result.</p>
 each <a href="participate.html#credit">accepted result</a> gets a link and a citation
 under your chosen name or handle.</p>
 <nav class="my-work" aria-label="Follow your work">
-<a class="more-link" href="#leaderboards">Find your rank ↓</a>
+<a class="more-link" href="activity.html">Find your work →</a>
+<a href="#leaderboards">Your rank ↓</a>
 {'<a href="#dataset-leaders">Dataset leaders ↓</a>' if highlights else ''}
 {'<a href="#first-models">First models ↓</a>' if first_models else ''}
 <a href="examples.html">Examples</a>
