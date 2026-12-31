@@ -454,7 +454,8 @@ footer nav { gap:1.3rem; }
 .result-page pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .result-page ul { margin:0; padding-left:1.25rem; }
 .result-page li { margin:.75rem 0; }
-.result-page .work-links { justify-content:start; gap:.5rem 1.25rem; }
+.result-shortcuts { display:flex; flex-wrap:wrap; font-size:.94rem; margin-block:.7rem 1.25rem; }
+.result-shortcuts, .result-page .work-links { justify-content:start; gap:.5rem 1.25rem; }
 .result-page .work-links .invite-actions { margin:0; }
 .result-page aside { background:var(--surface); border-radius:.65rem; border:1px solid var(--line-strong);
   padding:1.3rem; font-size:.97rem; }
@@ -643,3 +644,33 @@ footer nav { gap:1.3rem; }
   .credit-list li { grid-template-columns:minmax(0,1fr); gap:.6rem; }
   .credit-links a { padding:.25rem 0; }
 }
+
+/* Inspect the actual signed corrections carried by a reconstruction. */
+#corrections, .result-page #program { scroll-margin-top:6rem; }
+.corrections { margin:1.35rem 0 1.8rem; padding:1.15rem 0; border-block:1px solid var(--line-strong); }
+.corrections figcaption { color:var(--mut); font-size:1rem; }
+.corrections figcaption strong { color:var(--fg); font:600 1.28rem/1.35 var(--book); }
+.reading-values { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); text-align:center;
+  background:var(--surface); border:1px solid var(--line); border-radius:.45rem; margin:.9rem 0 1rem; padding:.75rem 0; }
+.reading-values div { padding-inline:.18rem; }
+.reading-values div + div { border-left:1px solid var(--line); }
+.reading-values dt { font-size:clamp(.8rem,3.5vw,.95rem); color:var(--mut); }
+.reading-values dd { font:600 clamp(.95rem,4.1vw,1.16rem)/1.55 var(--mono); margin:.1rem 0 0; }
+.corrections .plot-note { font-size:.93rem; margin:.75rem 0 1.2rem; }
+.plot { display:grid; grid-template-columns:fit-content(25%) minmax(0,1fr); column-gap:.6rem;
+  color:var(--mut); font-size:.81rem; font-variant-numeric:tabular-nums; }
+.plot-axis { display:flex; flex-direction:column; justify-content:space-between; align-items:end; line-height:1; }
+.plot-area { position:relative; border-block:1px solid var(--line); }
+.plot-area svg { display:block; width:100%; height:9.3rem; }
+.plot-area.selectable { cursor:crosshair; }
+.plot-cursor { position:absolute; top:0; bottom:0; width:2px; background:var(--fg); transform:translateX(-1px); }
+.plot-cursor::after { content:""; position:absolute; top:-.2rem; left:1px; transform:translateX(-50%);
+  height:.48rem; width:.48rem; background:var(--fg); border-radius:50%; }
+.plot-ends { display:flex; justify-content:space-between; gap:.65rem; margin-top:.35rem; grid-column:2; }
+.plot-ends span:last-child { text-align:right; }
+.plot input { grid-column:2; cursor:pointer; accent-color:var(--acc); width:100%; margin:.15rem 0; height:2rem; }
+.plot-controls:not([hidden]) { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; margin-block:.35rem 1rem; }
+.plot-controls .btn { min-height:2.6rem; }
+.plot-controls button[data-move] { font-size:1.15rem; width:2.8rem; padding:0; justify-content:center; }
+.plot-controls button[disabled] { cursor:default; opacity:.5; }
+.correction-file { display:inline-block; font-size:.93rem; }

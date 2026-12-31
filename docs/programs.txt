@@ -117,7 +117,15 @@ of predicting them in the submitted program so it is counted too.
 exact counts matches after the program's own patches and before the
 scorer adds corrections. exact_before_patches is null if removing the
 patches leaves no comparable output. With --residuals, residual_steps
-gives observed minus predicted. Null cells stay null.
+gives observed minus predicted in steps of the reported precision.
+At two decimal places, a step is 0.01. Null cells stay null.
+
+When you want to build on a published program, results.json gives its
+corrections_url. The rows follow observations.json in the same flat
+order, with null for withheld positions. Each visible row has a label
+and three decimal strings. For example, model "315.34" plus correction
+"+0.08" recovers reported "315.42". These values describe a fit to
+the visible data. The file also names the dataset digest and program_url.
 
 The earlier probability-based score is in legacy.total_bits. The earlier
 legacy.family and legacy.residual_bits used a quantized Gaussian or Laplace

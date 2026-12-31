@@ -9,6 +9,7 @@ from html import escape
 from statistics import mean
 
 from scripts.activity import record_url
+from scripts.corrections import ModelValue
 from scripts.credits import Byline
 from scripts.layout import agent_invitation
 from scripts.publish_datasets import Entry, Page
@@ -54,10 +55,9 @@ def first_months(page: Page, entry: Entry) -> str:
         steps = entry.score.residual_steps[i]
         if steps is None:
             raise ValueError("The station example needs the first three months")
-        difference = Decimal(steps).scaleb(value.exponent)
-        correction = f"{difference:+.2f}" if steps else "0.00"
-        rows.append(f'<tr><th scope="row">{month}</th><td>{value.decimal - difference:.2f}</td>'
-                    f'<td>{correction}</td><td>{value.text}</td></tr>')
+        reading = ModelValue.from_steps(month, value, steps)
+        rows.append(f'<tr><th scope="row">{month}</th><td>{reading.model}</td>'
+                    f'<td>{reading.correction}</td><td>{reading.reported}</td></tr>')
     return f"""
 <figure class="paper-figure first-months">
 <figcaption><strong>Mauna Loa, 1959</strong><span>Parts per million</span></figcaption>

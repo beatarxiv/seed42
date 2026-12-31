@@ -15,7 +15,7 @@ from scripts.credits import DatasetRole, Kind, Status, publish_credits
 from scripts.dataset_pages import render_datasets
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from scripts.models import model_boards
-from scripts.results import ModelRank, results
+from scripts.results import ModelRank, results, write_index
 from scripts.standings import standings
 from scripts.submissions import submissions
 from seed42.archive import Coding
@@ -127,6 +127,19 @@ def test_leaderboards_count_shared_leads_and_followups_once_per_person(tmp_path:
     claims.write_text(json.dumps({"handles": {first: "jo", second: "jo"}}))
     bylines = publish_credits(tmp_path, [page], claims=claims)
     work = results([page], bylines)
+    # Show the rounded program after its patches, keeping withheld cells private.
+    write_index(tmp_path, work)
+    published = json.loads((tmp_path / "results.json").read_text())["results"]
+    items = {item["credit_id"]: item for item in published}
+    old = tmp_path / Path(items[first]["corrections_url"]).name
+    assert old.is_file()
+    download = json.loads((tmp_path / Path(items[third]["corrections_url"]).name).read_text())
+    assert download["program_url"] == items[third]["program_url"]
+    assert download["dataset"] == page.data.digest
+    assert download["shape"] == list(page.data.shape)
+    rows = download["rows"]
+    assert [r and r["reported"] for r in rows] == page.data.observations()["values"]
+    assert (rows[6]["model"], rows[6]["correction"]) == ("99.00", "-93.00")
     board, = model_boards(work)
     assert [m.rank.position for m in board.models] == [1, 1, 3]
     assert work[first].model_rank == work[second].model_rank == ModelRank(1, 3, True, 0)
@@ -144,6 +157,8 @@ def test_leaderboards_count_shared_leads_and_followups_once_per_person(tmp_path:
         "publications": [{"date": "2026-12-30", "pr": 3, "records": dict.fromkeys((first, second, third))}],
     }))
     remaining = results([page], publish_credits(tmp_path, [page], claims=claims))
+    write_index(tmp_path, remaining)
+    assert not old.exists()
     assert remaining[first].model_rank is None
     assert remaining[second].model_rank == ModelRank(1, 2, False, 0)
     assert remaining[third].model_rank and remaining[third].model_rank.position == 2

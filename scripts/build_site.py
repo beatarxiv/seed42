@@ -3553,7 +3553,7 @@ def main() -> int:
     )
     out = site / "index.html"
     (site / "site.css").write_text(CSS, encoding="utf-8")
-    for script in ("common.js", "examples.js", "activity.js"):
+    for script in ("common.js", "examples.js", "activity.js", "corrections.js"):
         shutil.copyfile(ROOT / "scripts" / script, site / script)
 
     bench_note = f", {len(bench.families)} benchmark families" if bench is not None else ", no benchmark summary"

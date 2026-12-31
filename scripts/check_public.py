@@ -54,6 +54,7 @@ REQUIRED_SITE_FILES: tuple[tuple[str, bool], ...] = (
     ("index.html", True),
     ("activity.html", True),
     ("activity.js", True),
+    ("corrections.js", True),
     ("join.txt", True),
     ("llms.txt", True),
     ("programs.txt", True),
