@@ -83,7 +83,9 @@
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      feedback("Selected for copying");
+      feedback("Text selected");
+      // The citation may be inside a disclosure well below its copy button.
+      targetEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { feedback("Copied!"); }, selectForCopy);
