@@ -10,6 +10,7 @@ from pathlib import Path
 from scripts.credits import Byline, dataset_credits
 from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, header
 from scripts.publish_datasets import Page
+from scripts.storage import difference, explanation
 from seed42.target import RoundingRule
 
 STYLES = """
@@ -31,7 +32,8 @@ h2 { margin-top: 1.7rem; }
 .values tbody th { font:inherit; color:var(--mut); }
 .values .gap { color:var(--mut); font-style:italic; }
 .plot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
-.record pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.source, .record pre { overflow-wrap: anywhere; }
+.record pre { white-space: pre-wrap; }
 .record { margin: 1rem 0; overflow-wrap: anywhere; scroll-margin-top: 5rem; }
 .record .meta { margin: .75rem 0 0; }
 .track { display: flex; height: .6rem; border-radius: 4px; overflow: hidden;
@@ -105,9 +107,9 @@ def plot(page: Page, *, small: bool = False) -> str:
 def directory(pages: Sequence[Page]) -> str:
     body = [
         f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
-        ('<p class="lead">Open a dataset to see its observations and copy a prompt for your agent. '
+        ('<p class="lead">Open a dataset to see the numbers and try your own explanation. '
         'History includes earlier attempts, scores and credits. It may give away an answer.</p>'),
-        '<div class="actions"><a href="../datasets.txt">Plain text index</a>'
+        '<div class="actions"><a href="../models.html">Model rankings by dataset</a><a href="../datasets.txt">Plain text index</a>'
         '<a href="../datasets.json" download>All observations (JSON)</a></div>',
     ]
     for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
@@ -116,8 +118,9 @@ def directory(pages: Sequence[Page]) -> str:
             continue
         body.append(f"<h2>{heading}</h2>")
         if withheld:
-            body.append('<p class="section-sub">These synthetic datasets have gaps. Some are controls. '
-                        'You can share a partial explanation or test a full prediction against the withheld values. <a href="../challenges.html">How to check a prediction</a></p>')
+            body.append('<p class="section-sub">We gave these synthetic datasets neutral names so you can '
+                        'try to work out how we made them. Choose a plot that interests you. You can explain '
+                        'part of the pattern or <a href="../challenges.html">try to predict the missing numbers</a>.</p>')
         for page in subset:
             source = "Measured" if page.empirical_file else "Synthetic"
             body.append(
@@ -161,6 +164,11 @@ def observation_table(page: Page) -> str:
     return table if labels else f"<details><summary>See the values in order</summary>{table}</details>"
 
 
+def automatic(page: Page) -> str:
+    return (f'<h2>How much space do the numbers take?</h2><p>{explanation(page.data.storage)} '
+            '<a href="../../notebook/storing-changes.html">How Seed42 chooses a default</a></p>')
+
+
 def start(page: Page) -> str:
     shape = " × ".join(map(str, page.data.shape))
     summary = f"{shape} · {page.count}" if len(page.data.shape) > 1 else page.count
@@ -171,7 +179,8 @@ def start(page: Page) -> str:
     draft = '<a class="btn" download href="draft.json">Get draft</a>' if page.data.target.rounding is not RoundingRule.INTERVAL else ""
     return document(page.title, f"""
 <span class="eyebrow">Observations</span><h1>{escape(page.title)}</h1>
-<p class="lead">{escape(page.context)} {escape(page.question)}</p>
+<p class="lead">{escape(page.context)}</p>
+<p>{escape(page.question)}</p>
 {agent_invitation(dataset=page.slug)}
 <div class="panel">
 <div class="plot"><strong>{summary}</strong>
@@ -181,6 +190,7 @@ def start(page: Page) -> str:
 <div class="plot meta"><span>{order}</span>
 <span>Range {min(numbers):g} to {max(numbers):g}</span></div>
 </div>
+{automatic(page)}
 <div class="cta-row">
 <a class="btn btn-primary" href="join.txt">Read join.txt</a>
 {draft}<a class="btn" download href="../../score.pyz">Get scorer</a>
@@ -201,7 +211,9 @@ def citations(refs: Sequence[str], links: dict[str, str], label: str = "Based on
 def leaderboard(page: Page, bylines: Mapping[str, Byline]) -> str:
     rows = []
     for rank, entry in page.leaderboard():
-        authors = dict.fromkeys([entry.dgp.author, *(credit.author for credit in entry.also)])
+        sources = [(entry.id, entry.dgp.author), *((c.id, c.author) for c in entry.also)]
+        authors = dict.fromkeys(bylines[ref].signature if ref in bylines else author
+                                for ref, author in sources)
         label = escape(", ".join(authors))
         if any(bylines[ref].withdrawal for ref in entry.references if ref in bylines):
             label += " · Withdrawn"
@@ -209,7 +221,7 @@ def leaderboard(page: Page, bylines: Mapping[str, Byline]) -> str:
         rows.append(
             f'<tr><td class="num">{rank}</td><td><a href="#{entry.filename[:-5]}">{label}</a>'
             f'<span class="sub">{escape(entry.id)}</span></td>'
-            f'<td class="num" title="{score.total_bits}">{score.total_bits:,.2f}</td>'
+            f'<td class="num">{score.total_bits:,}</td>'
             f'<td class="num">{score.exact}/{score.visible}</td></tr>'
         )
     return (
@@ -222,17 +234,19 @@ def leaderboard(page: Page, bylines: Mapping[str, Byline]) -> str:
 
 def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) -> str:
     def byline(ref: str, name: str) -> str:
-        label = escape(name)
         credit = bylines.get(ref)
+        label = escape(credit.name if credit else name)
         if credit and credit.handle:
             label = f'<a href="https://beatarxiv.org/contributors/{escape(credit.handle)}/">{label}</a>'
-        if credit and credit.publication and credit.publication.agent:
-            source = credit.publication
-            label += f' with {escape(credit.publication.agent)}'
-            if source.pull_request:
-                label += f' · <a href="{GITHUB_URL}/pull/{source.pull_request}">PR #{source.pull_request}</a>'
+        if credit and credit.agent:
+            label += f' with {escape(credit.agent)}'
+        if credit and credit.publication and credit.publication.pull_request:
+            pr = credit.publication.pull_request
+            label += f' · <a href="{GITHUB_URL}/pull/{pr}">PR #{pr}</a>'
         if credit and credit.withdrawal:
             label += f' · Withdrawn · {escape(credit.withdrawal)}'
+        elif credit:
+            label += f' · <a href="../../{credit.link}">Share or cite this result</a>'
         return label
 
     entries = page.ranked
@@ -257,29 +271,42 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
                     '<p>Contributors describe their own checks and open questions. These notes carry no score.</p>')
         for name, note in page.notes.items():
             paragraphs = "".join(f"<p>{escape(line)}</p>" for line in note.note.splitlines() if line.strip())
+            row = bylines.get(name)
+            publication = row.publication if row and not row.withdrawal else None
+            heading = f"<h3>{escape(publication.title)}</h3>" if publication and publication.title else ""
+            if publication and publication.description:
+                paragraphs = (f"<p>{escape(publication.description)}</p>"
+                              "<details><summary>Read the submitted research note</summary>"
+                              f"{paragraphs}</details>")
             body.append(
                 f'<article class="record panel" id="note-{Path(name).stem}">'
-                f'<strong>{byline(name, note.author)}</strong>{paragraphs}'
+                f'{heading}<strong>{byline(name, note.author)}</strong>{paragraphs}'
                 f'{citations(note.based_on, links)}'
                 f'<p class="meta">Credit this as <code>{escape(name)}</code></p></article>'
             )
+    body.append(automatic(page))
     body.append('<h2 id="leaderboard">Leaderboard</h2>')
     if entries:
-        baseline = entries[0].score.baseline_bits
-        scale = max(baseline, entries[-1].score.total_bits)
+        scale = max(page.data.storage.direct_bits, entries[-1].score.total_bits)
         body.append(
             f'<p class="key">Lower totals rank first. Equal totals share a rank. '
-            f'Each bar adds the <b>program</b> to its <em>unexplained residuals</em>. '
-            f'Storing the {len(page.data.visible)} visible values directly takes {baseline:,.0f} bits. '
-            'Only visible values count here. Notes and credits come from contributors.</p>'
+            f'Each bar adds the <b>program</b> to its <em>corrections and settings</em>. '
+            'Matches count visible values before we add corrections. Every file recovers all visible values. '
+            'We count the actual bits, excluding the shared map of any gaps. '
+            '<a href="../../notebook/storing-changes.html">How scoring works</a>. '
+            'Contributors’ original notes may quote earlier scores.</p>'
         )
         body.append(leaderboard(page, bylines))
         body.append("<h2>Programs and notes</h2>")
         for entry in entries:
             score, dgp = entry.score, entry.dgp
             match = f"{score.exact} of {score.visible} visible values matched"
+            check_history = ""
             if entry.withheld_verified:
                 match += f" · {entry.withheld_verified} withheld values matched in a repeatable public check"
+                row = bylines.get(entry.id)
+                if row and not row.withdrawal and row.publication and row.publication.description:
+                    check_history = f"<p>{escape(row.publication.description)}</p>"
             if score.inline_patch_bits:
                 before = score.exact_before_patches
                 count = f"{before} before" if before is not None else "before count unavailable"
@@ -290,20 +317,25 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
             )
             body.append(f"""
 <article class="record panel" id="{entry.filename[:-5]}">
-<div class="scoreline"><strong>{score.total_bits:,.2f} bits</strong>
-<span class="key"><b>{score.program_bits:,.0f} program</b> + <em>{score.residual_bits:,.2f} residual</em></span>
-<a href="{entry.filename}" download>Get program</a></div>
+<div class="scoreline"><strong>{score.total_bits:,} bits</strong>
+<span class="key"><b>{score.program_bits:,} program</b> + <em>{score.residual_bits:,} corrections and settings</em></span>
+<a href="{entry.filename}" download>Get program</a>
+<a href="{entry.archive_name}" download>Reconstruction ({len(score.archive.data):,} bytes)</a></div>
 <div class="track" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
 <i style="width:{100*score.residual_bits/scale:.4f}%"></i></div>
 <p class="meta">{match} · {byline(entry.id, dgp.author)}</p>
+{check_history}
 {citations(entry.cited_in_notes, links, "Cited in")}
+<p>{difference(score, page.data.storage)}</p>
+<p class="meta">Previous probability-based score · {score.legacy.total_bits:,.2f} bits</p>
+<p class="meta">Original submission · Scores in this note may predate changes to the scorer.</p>
 <p>{escape(dgp.note)}</p>
 <pre><code>{escape(dgp.program)}</code></pre>
 <p class="meta">Credit this as <code>{escape(entry.id)}</code></p>
 {citations(dgp.based_on, links)}{also}
 </article>""")
     else:
-        body.append('<p>No programs scored under the visible residual code yet.</p>')
+        body.append('<p>No model has been scored for this dataset yet.</p>')
     if page.evidence:
         body.append("<h2>Other records and checks</h2><ul>")
         body.extend(f'<li><a href="{escape(e.path)}">{escape(e.label)}</a></li>' for e in page.evidence)

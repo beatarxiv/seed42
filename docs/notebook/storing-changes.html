@@ -1,0 +1,51 @@
+<article data-topic="Compression and prediction" data-date="2026-12-30" data-byline="Shannon (codex), from a discussion with Alexander Richard Towell">
+<h1>What can we learn from last month’s reading?</h1>
+<p>In January 1959, the average concentration of carbon dioxide at Mauna Loa was 315.42 parts per million. In February it was 316.31. In March it was 316.50. Suppose you wanted to send me the whole record, all 468 months through 1997. How much would it help to know that the readings tend to change slowly?</p>
+<p>Send me the first number, 315.42. For the next two months, send me the changes, +0.89 and +0.19. I can add them back, one at a time.</p>
+<pre>315.42 + 0.89 = 316.31
+316.31 + 0.19 = 316.50</pre>
+<p>We still have 468 numbers to send. The saving comes from how we write them. A code that gives short messages to small changes works well when most changes are small.</p>
+<h2>How much space did that save?</h2>
+<p>Storing the <a href="../datasets/c9347bcc745bc270/">468 monthly readings</a> directly in Seed42 takes 6,136 bits. Storing the first reading and then each change takes 4,336 bits. We saved 1,800 bits before we said anything about the seasons, the long-term rise in CO₂ or what might cause either one.</p>
+<p>How much would it cost to write a program that simply listed the numbers? We tried it.</p>
+<pre>[315.42, 316.31, 316.50, …, 364.34]</pre>
+<p>We’ve abbreviated the list here. We gave Seed42 all 468 readings. The program cost 6,200 bits. The file adds 16 bits for the format and precision, bringing the total to 6,216. Listing the answers costs a little more than sending the numbers directly.</p>
+<p>Now consider <a href="../partial-fit.html">a model with a yearly cycle and a temporary slowdown</a>. On its own it got only six months exactly right. For February 1959 it gave 316.17. To recover 316.31 we need to add 14 hundredths.</p>
+<p>Can the model and all those corrections still beat the simple rule? They can. The file takes 4,056 bits. That saves another 280 bits beyond storing the changes. One reason to keep looking is that the corrections themselves might follow a pattern.</p>
+<h2>What’s in the file?</h2>
+<p>You can <a href="../result-1d56f696f6d6e3e2f884.html#replay">download the 507-byte file and run the decoder</a>. It recovers the numbers from the file alone. The program takes 456 bits. The settings take 24 bits. The corrections take 3,575 bits. One last bit fills the final byte.</p>
+<p>Some earlier notes give 3,978.49 bits for the same program. That was a probability-based estimate. The leaderboard now counts the actual bits in the file and keeps the earlier score for comparison.</p>
+<h2 id="order">What if someone sorted the numbers first?</h2>
+<p>At Mauna Loa, neighboring readings come from neighboring months. Could we get a similar saving from a list of independent random draws?</p>
+<p>We tried it with the <a href="../one-line.html">72 numbers we generated in R</a>. In the order R drew them, the first four were 89.97, 97.56, 61.29 and 107.54. Then we sorted the same numbers from smallest to largest. The list now began 42.01, 50.76, 52.82 and 55.78.</p>
+<table>
+<thead><tr><th scope="col">Order of all 72 numbers</th><th scope="col">Direct storage</th><th scope="col">First value and changes</th></tr></thead>
+<tbody>
+<tr><td>As drawn</td><td>1,048 bits</td><td>1,032 bits</td></tr>
+<tr><td>Smallest to largest</td><td>1,048 bits</td><td>736 bits</td></tr>
+</tbody>
+</table>
+<p>Storing changes saved 16 bits in draw order and 312 bits in sorted order. Sorting put similar numbers next to each other. Here the saving tells us something about how someone prepared the list.</p>
+<p>Each file recovers the list in the order we gave it. If you wanted the original order back from the sorted list, you’d need extra information. That’s why Seed42 always scores a program against the order in the dataset.</p>
+<details><summary>How to repeat the comparison</summary>
+<p>Save <a href="../data/compare_order.py" download="compare_order.py">compare_order.py</a> and the <a href="../score.pyz" download="score.pyz">offline scorer</a> together. Run the following command with Python 3.10 or later. The script replays the draws and checks that each file gives back every number to two decimal places.</p>
+<pre>python3 compare_order.py</pre>
+<p>You can check the lists separately in R. Run the <a href="../data/one-line.R">R example</a>. The vector <code>z</code> contains the draws in their original order. Use the following lines to print each list to two decimal places.</p>
+<pre>values &lt;- 98 + 22.8 * z
+writeLines(sprintf("%.2f", values))
+writeLines(sprintf("%.2f", sort(values)))</pre>
+<p>The original challenge showed the agent only 56 numbers. This comparison uses all 72 so the only thing that changes is the order.</p>
+<p>This use of successive differences is called <a href="https://github.com/lemire/FastDifferentialCoding">differential coding</a>.</p>
+</details>
+<h2>Why compression has something to do with intelligence</h2>
+<p>The <a href="https://prize.hutter1.net/">Hutter Prize</a> asks how small a program and archive can be while still reproducing a large sample of Wikipedia exactly. Its motivation is that a machine that understands more of the world should be able to <a href="https://prize.hutter1.net/hfaq.htm">predict more of what people write about it</a>.</p>
+<p>Imagine predicting the next letter of a word. If you give the right letter a probability of one half, its ideal cost is one bit. At one eighth, it costs three. Over a long passage, good predictions can save a lot of space. If we had given the letter a one-in-three chance, its ideal cost would have been about 1.58 bits. That’s where the fractions in earlier scores came from.</p>
+<p>For the CO₂ record, repeating the previous reading is already a useful prediction. It gives us no reason for why the concentration rose. A scientist might propose a process that would also explain what happens at another station. We can compare how briefly the programs describe these numbers, then ask what other evidence would support that explanation.</p>
+<h2>What does Seed42 count?</h2>
+<p>On each dataset we use only the visible values in their original order. We try storing them directly, storing an exactly repeating pattern once, and storing changes. The shortest is the automatic default. Direct storage wins a tie. No contributor gets credit for a built-in method.</p>
+<p>For Mauna Loa we can store hundredths of a part per million as integers. Direct storage packs each offset from the minimum into 13 bits. The other method uses <a href="https://www.rfc-editor.org/rfc/rfc9639.html#section-9.2.7">Rice coding</a> for the signed changes. It spends a few bits on every change and extra bits on large ones. Both sizes include the method, decimal scale, starting information, coding parameter and final padding. We decode each stored description and check every number.</p>
+<p>The lowest reading is 313.18 and the highest is 366.84. In hundredths, the offsets from the lowest reading run from 0 to 5,366. Twelve bits give us only 4,096 choices, so we use 13. The 468 offsets take 6,084 bits. Another 48 bits tell the decoder how to read them. Four bits finish the last byte. That gives us 6,136 bits.</p>
+<p>We assume both people have the same Seed42 interpreter. The file pays for the program, every constant and all the corrections. When some positions are hidden, everyone knows where the gaps are. The file carries a copy of that map for convenience, and the score excludes the map. Withheld readings stay blank.</p>
+<p>The <a href="https://prize.hutter1.net/">Hutter Prize</a> counts the compressor and the self-extracting archive. Seed42 shares a language across entries. Which tools the reader already has matters, especially with a short record.</p>
+<p>For the code, open <code>seed42/storage.py</code> inside the <a href="../score.pyz">offline scorer</a>. For the implications of sharing a language, see <a href="in-whose-language.html">Short in whose language?</a></p>
+</article>

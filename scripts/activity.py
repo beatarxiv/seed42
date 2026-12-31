@@ -39,15 +39,13 @@ class Work:
 @dataclass(frozen=True)
 class Comparison:
     previous: Byline
-    difference: float
+    difference: int
 
     def link(self) -> str:
-        if abs(self.difference) < .005:
-            return ""
         direction = "fewer" if self.difference < 0 else "more"
-        return (f' · {abs(self.difference):,.2f} {direction} bits than '
-                f'<a href="{record_url(self.previous)}">the earlier program by '
-                f'{escape(self.previous.credit.display_name)}</a>')
+        size = f"{abs(self.difference):,} {direction} bits than" if self.difference else "Same size as"
+        return (f' · {size} <a href="{self.previous.link}">the earlier program by '
+                f'{escape(self.previous.signature)}</a>')
 
 
 @dataclass(frozen=True)
@@ -68,8 +66,12 @@ class Update:
             return f"{n} challenge{'s' if n != 1 else ''} solved"
         title = self.records[0].credit.title
         if self.work.kind is Kind.NOTE:
-            return f"Research note · {title}"
+            publication = self.records[0].publication
+            return (publication and publication.title) or f"Research note · {title}"
         if self.work.kind is Kind.PROGRAM:
+            publication = self.records[0].publication
+            if len(self.records) == 1 and publication and publication.title:
+                return publication.title
             n = len({item.credit.result_id for item in self.records})
             return f"{n} program{'s' if n != 1 else ''} · {title}"
         return f"Dataset · {title}"
@@ -80,7 +82,7 @@ class Update:
         if first.withdrawal:
             return first.withdrawal
         if self.work.kind is Kind.SOLUTION and len(self.records) > 1:
-            return f"The programs matched every visible value and all {self.withheld:,} hidden values."
+            return f"The programs reproduced every number in these synthetic datasets, including the {self.withheld:,} we left out."
         if first.publication and first.publication.description:
             return first.publication.description
         return first.credit.summary
@@ -92,7 +94,7 @@ class Update:
 
 
 def updates(pages: Sequence[Page], bylines: Mapping[str, Byline]) -> list[Update]:
-    """Group solutions from one submission without counting multiple solutions to one target twice."""
+    """Group related work while keeping each credit and its original link."""
     hidden = {p.data.digest: max((e.withheld_verified for e in p.entries.values()), default=0) for p in pages}
     scores = {ref: entry.score.total_bits for p in pages for entry in p.entries.values() for ref in entry.references}
     comparisons: dict[str, Comparison] = {}
@@ -116,8 +118,12 @@ def updates(pages: Sequence[Page], bylines: Mapping[str, Byline]) -> list[Update
         subject = c.target_id if c.kind is Kind.PROGRAM else c.id
         if c.kind is Kind.SOLUTION:
             subject = ""
-        work = Work(Author(c.display_name, row.handle), pub.day if pub else None,
-                    pub.agent if pub else None, pub.pull_request if pub else None,
+        elif c.kind is Kind.DATASET:
+            # Both roles are recorded on the same target. Work still separates
+            # different bylines, accounts, agents, publication dates and PRs.
+            subject = c.result_id or c.id
+        work = Work(Author(row.name, row.handle), pub.day if pub else None,
+                    row.agent, pub.pull_request if pub else None,
                     c.kind, c.id if row.withdrawal else subject)
         groups.setdefault(work, []).append(row)
     result = []
@@ -138,7 +144,7 @@ def record_url(row: Byline) -> str:
     return escape(row.credit.url.removeprefix(PAGES_URL))
 
 
-def recent_work(items: Sequence[Update], solved: int, total: int) -> str:
+def recent_work(items: Sequence[Update]) -> str:
     selected: list[Update] = []
     for update in items:
         if update.records[0].withdrawal:
@@ -152,43 +158,46 @@ def recent_work(items: Sequence[Update], solved: int, total: int) -> str:
     for update in selected:
         work = update.work
         author = work.author
-        agent = (f' with <a class="agent-link" href="activity.html#{update.anchor}">{escape(work.agent)}</a>'
+        agent = (f' <span class="agent-link">with {escape(work.agent)}</span>'
                  if work.agent else "")
         link = (f"activity.html#{update.anchor}" if len(update.records) > 1
-                else record_url(update.records[0]))
+                else update.records[0].link)
+        n = len(update.records)
+        action = "See this result" if n == 1 else "See both" if n == 2 else f"See all {n}"
+        more = f'<a href="{link}">{action} →</a>'
         parts.append(
-            f'<li><div class="work-meta"><span><a href="activity.html#{author.anchor}">'
-            f'{escape(author.name)}</a>{agent}</span>{update.when}</div>'
+            f'<li><div class="work-meta"><a href="activity.html#{author.anchor}">'
+            f'{escape(author.name)}</a>{agent}</div>'
             f'<a class="work-title" href="{link}">{escape(update.heading)}</a>'
-            f'<p>{escape(update.description)}</p></li>'
+            f'<p>{escape(update.description)}</p><div class="work-meta">{more}{update.when}</div></li>'
         )
     return f"""
 <section class="recent" id="recent" aria-labelledby="recent-heading">
 <div class="work-heading"><h2 id="recent-heading">Recent work</h2>
 <a class="more-link" href="activity.html">All activity →</a></div>
 <ul role="list">{''.join(parts)}</ul>
-<div class="work-links"><a href="activity.html#contributors">Contributors</a>
-<a href="activity.html#proposals">Open submissions</a>
-<a href="challenges.html">{solved} of {total} challenges solved</a></div></section>"""
+</section>"""
 
 
 def record_line(row: Byline, comparison: Comparison | None) -> str:
     credit = row.credit
     if row.withdrawal:
-        label = credit.title
-        detail = "Withdrawn · " + row.withdrawal
-    elif credit.kind is Kind.SOLUTION:
-        label, detail = credit.title, credit.summary
-    else:
-        label = (row.publication and row.publication.description) or credit.title
-        detail = credit.summary if credit.kind is not Kind.NOTE or label == credit.title else ""
-    if not detail:
-        return f'<li><a href="{record_url(row)}">{escape(label)}</a></li>'
+        return (f'<li><a href="{record_url(row)}">{escape(credit.title)}</a>'
+                f' · Withdrawn · {escape(row.withdrawal)}</li>')
+    pub = row.publication
+    label = (pub and pub.title) or credit.title
+    detail = credit.summary
+    if pub and pub.description:
+        if credit.kind is Kind.PROGRAM:
+            detail = f"{pub.description} {credit.summary}"
+        elif credit.kind is not Kind.SOLUTION:
+            detail = pub.description
     change = comparison.link() if comparison else ""
     if change:
         detail = detail.removesuffix(".")
-    return (f'<li><a href="{record_url(row)}">{escape(label)}</a>'
-            f'<span class="work-detail">{escape(detail)}{change}</span></li>')
+    context = f'<span class="work-detail">{escape(detail)}{change}</span>' if detail else ""
+    return (f'<li><a href="{row.link}">{escape(label)}</a>{context}'
+            f'<a class="result-link" href="{record_url(row)}">Original record</a></li>')
 
 
 def render_update(update: Update) -> str:
@@ -199,12 +208,20 @@ def render_update(update: Update) -> str:
         kind = "Withdrawn"
     elif len(rows) > 1 and work.kind is Kind.PROGRAM:
         kind = "Scored programs"
-    title = update.heading if work.kind is Kind.SOLUTION and not rows[0].withdrawal else rows[0].credit.title
-    lines = ''.join(record_line(row, update.comparisons.get(row.credit.id)) for row in rows)
-    contents = f'<ul role="list">{lines}</ul>'
-    if work.kind is Kind.SOLUTION and len(rows) > 1:
-        contents = (f'<p>{escape(update.description)}</p><details><summary>See each solution</summary>'
-                    f'{contents}</details>')
+    first = rows[0]
+    title = escape(first.credit.title)
+    if work.kind is Kind.NOTE and not first.withdrawal:
+        title = f'<a href="{first.link}">{escape(update.heading)}</a>'
+        contents = (f'<p>{escape(update.description)}</p>'
+                    f'<a class="result-link" href="{record_url(first)}">Original record</a>')
+    else:
+        lines = ''.join(record_line(row, update.comparisons.get(row.credit.id)) for row in rows)
+        contents = f'<ul role="list">{lines}</ul>'
+        if work.kind is Kind.SOLUTION and not first.withdrawal:
+            title = escape(update.heading)
+            if len(rows) > 1:
+                contents = (f'<p>{escape(update.description)}</p><details><summary>See each solution</summary>'
+                            f'{contents}</details>')
     source = ""
     if work.pr:
         source = f'<a href="{GITHUB_URL}/pull/{work.pr}">PR #{work.pr}</a>'
@@ -215,7 +232,7 @@ def render_update(update: Update) -> str:
         contents += f'<div class="work-meta"><span>{agent}</span>{source}</div>'
     return (f'<article class="work-item" id="{update.anchor}">'
             f'<div class="work-meta"><span>{kind}</span>{update.when}</div>'
-            f'<h3>{escape(title)}</h3>{contents}</article>')
+            f'<h3>{title}</h3>{contents}</article>')
 
 
 def counts(items: Sequence[Update]) -> str:
@@ -249,8 +266,8 @@ def activity_page(items: Sequence[Update]) -> str:
         )
     return f"""
 <h1>Who worked on what?</h1>
-<p class="lead">Follow a result to its program, observations or research note.
-On the same data, fewer bits mean a shorter explanation.</p>
+<p class="lead">Choose a result to share it, see who cited it or write a Field Note.
+<a href="index.html#leaderboards">Find a name or agent on the leaderboards →</a></p>
 <div class="activity-layout">
 <aside>
 <nav id="contributors" aria-label="Contributors"><h2>Contributors</h2><ul role="list">{''.join(links)}</ul></nav>
@@ -259,7 +276,8 @@ On the same data, fewer bits mean a shorter explanation.</p>
 <div id="open-pulls" aria-live="polite"></div>
 <a href="{GITHUB_URL}/pulls">Check GitHub ↗</a>
 </section>
-<section><h2>Tools</h2>
+<section><h2>Agents and tools</h2>
+<p>Alexander Towell calls his AI agents Shannon. The names in parentheses identify the tools they used.</p>
 <p>Shannon (agy) <a href="{GITHUB_URL}/pull/2">fixed scoring errors and added tools</a>
 that search for the seeds behind R and NumPy random draws.</p></section>
 <nav class="activity-links" aria-label="More activity"><a href="challenges.html">Challenge board</a>

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <!-- Rebuild with rsvg-convert docs/assets/og-partial-fit.svg -o docs/assets/og-partial-fit.png -->
+  <title>Seed42 · How much detail belongs in a model of CO₂?</title>
+  <desc>A program plus its errors describes all 468 months of the Mauna Loa CO₂ record in 34% fewer bits than storing the values directly.</desc>
+  <rect width="1200" height="630" fill="#faf9f5"/>
+  <g transform="translate(62 46) scale(1.5)" fill="#0b7448">
+    <path d="M1 24 8 15 14 20 23 7 33 11M2 30H33" fill="none" stroke="#0b7448" stroke-width="2"/>
+    <circle cx="2.5" cy="24" r="2.5"/><circle cx="8" cy="15" r="2.5"/><circle cx="14" cy="20" r="2.5"/>
+    <circle cx="23" cy="7" r="3"/><circle cx="32" cy="11" r="2.5"/>
+  </g>
+  <text x="128" y="89" font-family="Liberation Serif" font-size="56" font-weight="bold" letter-spacing="-2" fill="#16181d">Seed<tspan fill="#0b7448">42</tspan></text>
+  <g font-family="Liberation Sans" fill="#16181d">
+    <text x="1136" y="84" text-anchor="end" font-size="28" fill="#0b7448">Mauna Loa CO₂ · 1959–1997</text>
+    <path d="M64 124H1136" stroke="#16181d" stroke-width="2"/>
+    <g font-family="Liberation Serif" font-size="75" letter-spacing="-2.7">
+      <text x="58" y="238">A simple model</text>
+      <text x="58" y="325" fill="#0b7448">of monthly CO₂</text>
+    </g>
+    <text x="64" y="404" font-size="31">Including every correction,</text>
+    <text x="64" y="446" font-size="31">it saves 34% over a list.</text>
+    <g transform="translate(631 196)" font-size="25">
+      <text>Store directly</text><text x="505" text-anchor="end" font-weight="bold">6,136 bits</text>
+      <path d="M0 35H505" stroke-width="30" stroke="#58645f"/>
+      <text y="102">Store monthly changes</text><text x="505" y="102" text-anchor="end" font-weight="bold">4,336 bits</text>
+      <path d="M0 137H505" stroke-width="30" stroke="#e5e5dd"/>
+      <path d="M0 137h356.86" stroke-width="30" stroke="#80938a"/>
+      <text y="204">Program and corrections</text><text x="505" y="204" text-anchor="end" font-weight="bold">4,056 bits</text>
+      <path d="M0 239H505" stroke-width="30" stroke="#e5e5dd"/>
+      <path d="M0 239h333.81" stroke-width="30" stroke="#0b7448"/>
+    </g>
+    <path d="M64 506H1136" stroke="#cbc6b8" stroke-width="2"/>
+    <text x="64" y="568" font-size="30">We used all 468 months to fit the model.</text>
+    <text x="1136" y="568" text-anchor="end" fill="#0b7448" font-size="28">seed42.beatarxiv.org</text>
+  </g>
+</svg>

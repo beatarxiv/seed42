@@ -1,0 +1,3 @@
+Arctic sea ice in September
+Researchers use satellite observations to map the ice each day. They count the full area of each grid cell where ice covers at least 15%. The first value, 7.05, means that this area averaged 7.05 million square kilometres in September 1979. There’s one value for each September through 2026. The satellite data source changed in 2025.
+September ice extent rose from 3.57 million square kilometres in 2012 to 5.21 million in 2013. How much of the variation across all 48 Septembers can a short program explain?

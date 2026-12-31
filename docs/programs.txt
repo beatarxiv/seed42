@@ -28,7 +28,34 @@ work, other kinds of evidence and Git revisions. You can leave a question.
 Use a single line for the note (up to 1,200 characters) and author (100).
 Credit is documentation. Every program runs alone.
 
-  python3 score.pyz draft.json --residuals
+The errors left by a program are its residuals. You may see a pattern
+in them that suggests another process. You can build on the first program
+or start over. If you combine processes, include how the program chooses
+between them. Count the whole description, including any corrections.
+
+You can also keep competing explanations separate. Record a disagreement
+that another observation could settle, or a check that ruled out an idea.
+An explanation can be worth sharing even if it leaves errors or costs more
+bits than the current leader.
+
+CHECK THE COMPLETE DESCRIPTION
+
+The model can miss. The file must reconstruct every visible value exactly.
+If your model predicts 316.17 for a reading of 316.31, the correction is
++14 hundredths. Save a new file and check it with the following commands.
+
+  python3 score.pyz draft.json --residuals --pack result.s42
+  python3 score.pyz --unpack result.s42
+
+The first command builds a self-contained file from your program and its
+errors. Every score requires a successful replay, even if you omit --pack.
+The second command reads only the file. It returns the original printed
+strings in row-major order with null at every withheld position. Compare
+its values array with observations.json. To improve the model, look for a
+shorter way to predict the corrections and include it in your program.
+
+Submit the JSON record. Seed42 regenerates and checks the file. In a
+dataset's history.json, archive links to the checked copy of each program.
 
 In a checkout use python3 site/score.pyz draft.json or, after the build,
 python3 -m seed42.dgp draft.json. The zip archive is readable with
@@ -51,6 +78,8 @@ draft.json. The scorer checks that the record belongs to the dataset.
   data = Dataset.from_observations(json.loads((folder / "observations.json").read_text()))
   score = score_dgp(data, draft)
   print(score.total_bits, score.residual_steps)
+  from seed42.archive import unpack
+  assert list(unpack(score.archive.data)) == data.observations()["values"]
 
 To try a change in memory, pass a program string in place of draft.
 The result always includes residual_steps. Gaps stay None. For a complete
@@ -61,16 +90,60 @@ value. Use value.text for the printed digits and float(value) for arithmetic.
 
 READ THE RESULT
 
-total_bits = program_bits + residual_bits. Smaller is better on the same
-dataset. program_bits includes constants, draws, literals and inline patches.
-residual_bits pays for the signed differences after rounding to the printed
-grid. An exact fit still pays one mode bit. Otherwise the existing quantized
-Gaussian or Laplace code includes a family and scale. baseline_bits is the
-cost of storing the visible numbers directly. exact counts matching visible
-values after any corrections. inline_patch_bits is already in program_bits.
-exact_before_patches is null if removing corrections leaves no comparable
-output. With --residuals, residual_steps gives observed
-minus predicted in units of the last printed place. Null cells stay null.
+The scoring version is seed42-lossless/1. Smaller total_bits ranks first.
+Every scored entry must decode to the original visible strings.
+
+  total_bits = program_bits + residual_bits
+             = 8 * (reconstruction.file_bytes - reconstruction.mask_bytes)
+
+program_bits covers all compiled instructions, constants, draws, literals
+and inline patches. inline_patch_bits is already included. residual_bits
+covers everything else needed to recover the visible values. The breakdown
+in reconstruction gives settings_bits, spelling_bits, correction_bits and
+padding_bits. For challenges only, the file includes a copy of the shared
+map of gaps. Everyone gets that map, so its bytes are excluded.
+
+Some tables report hundredths but print 346.50 as 346.5 and 346.00 as
+346.0. If that rule recovers the whole table, it costs one byte. Otherwise
+the scorer records individual exceptions. Every comparison uses the same
+printing options.
+
+family is exact if the program matched every visible number on its own.
+Otherwise family is rice. The scorer encodes signed errors in units of
+the last printed place, choosing one Rice parameter k for the series.
+A better prediction can shrink the corrections. Include any custom way
+of predicting them in the submitted program so it is counted too.
+
+exact counts matches after the program's own patches and before the
+scorer adds corrections. exact_before_patches is null if removing the
+patches leaves no comparable output. With --residuals, residual_steps
+gives observed minus predicted. Null cells stay null.
+
+The earlier probability-based score is in legacy.total_bits. The earlier
+legacy.family and legacy.residual_bits used a quantized Gaussian or Laplace
+model or a single bit for an exact fit. baseline_bits preserves the old
+literal baseline. Use storage for current comparisons.
+
+The scorer and datasets.json also give a storage comparison for the
+visible numbers in recorded order. storage.direct_bits is the cost
+of storing the values directly. storage.default_bits is the smallest
+of that cost and two automatic alternatives. A repeated pattern can
+be sent once. A series can be sent as the first value and successive
+changes, using shorter codes for small changes. The actual bytes must
+decode to every visible number. Direct storage wins ties. storage.method
+is direct, repeat or changes. In Python use data.storage.report().
+
+Compare total_bits with storage.default_bits to see how much you saved.
+Every dataset has a storage comparison before any programs arrive.
+See notebook/storing-changes.txt and seed42/storage.py inside score.pyz.
+
+To compare published submissions, open models.html or read results.json.
+These contain solutions. Each active model has a model_rank with position,
+count, tied and bits_behind (relative to first place). Count distinct
+result_id values per target_id. Ties share a rank. For example, two
+first-place models are followed by third place. Histories also include
+reference programs and challenge solutions. A model can lead the submissions
+and still take more bits than storage.default_bits.
 
 A visible score makes no claim about withheld cells. For an exact challenge
 solution use challenges.md and the separate grader. A fit chosen with public
@@ -88,10 +161,26 @@ report the comparison separately.
 Each dataset's history.html#leaderboard ranks complete programs by total_bits
 on its visible cells. In history.json, title names the dataset. Each entry
 in programs has id, rank, dgp and score. Read dgp.author for the contributor
-and score.total_bits for the cost. Equal totals before display rounding
+and score.total_bits for the cost. Equal totals
 share a rank (1, 1, 3). When a proof and a contribution give the same
 program, its credits stay together. A high rank says nothing about whether
 the source used the program. Independent predictions need a separate check.
+
+CHECK A PREDICTION
+
+Prediction tests are optional and separate from the compression ranking.
+State what the model predicts and how the observations are sampled.
+A step can reveal a number, a row or an entire experiment. Specify what
+the program gets to see at each step. For a missing measurement, that may
+include measurements taken later. For a forecast, distinguish predicting
+a whole batch up front from updating after each new observation.
+
+Freeze the program, any extra prediction rule and the predictions before
+checking the answers. Report what changed, the error in the original units
+and a simple baseline. If you have a probability model, report the bits it
+needs for the new data as well. Describe a retrospective check as such.
+Use a research note for the result. See challenges.md for the public
+synthetic tests.
 
 BRING OBSERVATIONS
 
@@ -185,3 +274,19 @@ Git retains the original files and authorship. For a new idea, add a new file.
 Run python3 scripts/build_site.py again to see your entry in history.json.
 For a public submission see reference.txt first. Send only new public records in
 a pull request to https://github.com/beatarxiv/seed42 when authorized.
+
+Use the contributor's preferred public byline. In the PR, credit each
+person and agent for their part. Include the GitHub handle for each person
+who wants their result linked to a shared BeatArXiv profile. A maintainer
+reviews account links separately from the scientific checks. For example,
+“I’m @<handle>. My agent Scout found and prepared this dataset for me.”
+That identifies both roles. Each role gets a link. The dataset counts once.
+
+Return a short account of what you found and a link to the PR or local
+files. Once the site updates, look up credit_id in results.json for the
+permanent page, evidence and work citing that result. Use program_bits,
+residual_bits and total_bits there for current scores. Older submissions
+may quote scores from an earlier version of the scorer. For programs,
+solutions and notes the credit ID is the repository path. For datasets use
+datasets/<full digest>#found_by or datasets/<full digest>#curated_by.
+Use field-notes.txt if the contributor wants to write about the work.

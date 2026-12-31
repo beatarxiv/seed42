@@ -301,6 +301,14 @@ def test_site_og_card_and_binary_png_handling(tmp_path: Path) -> None:
     ok_report = check_public.check_public_repo(repo, check_site=True)
     assert ok_report.ok, "\n".join(f.format() for f in ok_report.findings)
 
+    # A valid default card must not hide a broken preview for a specific example.
+    example = '<meta name="twitter:image" content="https://seed42.beatarxiv.org/og-one-line.png">'
+    index_path.write_text(base_html.replace("</head>", og_meta + example + "</head>"), encoding="utf-8")
+    result = check_public.check_public_repo(repo, check_site=True)
+    assert {(f.kind, f.path) for f in result.findings} == {
+        (FindingKind.MISSING_SITE_FILE, "site/og-one-line.png"),
+    }
+
     # Relative og:image escaping site/ must be rejected
     index_path.write_text(
         base_html.replace("</head>", '<meta property="og:image" content="../og-card.png"></head>'),

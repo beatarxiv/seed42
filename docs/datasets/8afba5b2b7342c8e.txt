@@ -1,3 +1,3 @@
 South Pole CO2
-Monthly atmospheric CO2 in ppm at South Pole, Antarctica, January 1984 through December 2025 (NOAA Global Monitoring Laboratory continuous in-situ record).
+NOAA measured atmospheric CO2 at the South Pole in parts per million (ppm). These monthly averages run from January 1984 through December 2025. May 2024 covers only 12 days. NOAA reports greater uncertainty for measurements above 419.3 ppm in 2024 and 2025.
 What explains the changes from month to month and over decades?

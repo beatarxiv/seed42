@@ -7,8 +7,8 @@
     "public": true,
     "found_by": "Shannon (agy)",
     "curated_by": "Shannon (agy)",
-    "citation": "G. Petron et al. (2026), Atmospheric Carbon Dioxide Dry Air Mole Fractions from continuous measurements at South Pole, Antarctica (NOAA Global Monitoring Laboratory, Version 2026-08-11, CO2_X2019 scale, CC0-1.0).",
-    "locator": "co2_spo_surface-insitu_1_ccgg_MonthlyData.txt (1984-01 to 2025-12, value column, monthly mean ppm)"
+    "citation": "G. Pétron, P. Handley, J. Hakala, J. Kofler, K. W. Thoning, A. Crotwell, A. Clarke, J. Fernandez, I. Crocker, R. Burgener, B. Thomas, A. Colton, S. Jordan, L. Longren, M. Doneghey, M. Trudeau, T. Mefford, S. DeVogel, A. Searle, X. Lan, J. Mauss, C. Smith, B. Vasel, S. Morris, J. Miller and J. Mund (2026), Atmospheric Carbon Dioxide Dry Air Mole Fractions from continuous measurements at Mauna Loa, Hawaii, Utqiaġvik, Alaska, American Samoa and South Pole, 1973-present. Version 2026-08-11, National Oceanic and Atmospheric Administration (NOAA), Global Monitoring Laboratory (GML), Boulder, Colorado, USA",
+    "locator": "https://gml.noaa.gov/aftp/data/trace_gases/co2/in-situ/surface/txt/co2_spo_surface-insitu_1_ccgg_MonthlyData.txt (January 1984 through December 2025, value column, monthly mean ppm, CO2_X2019 scale, CC0-1.0)."
   },
   "shape": [
     504

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -11,6 +13,8 @@ import pytest
 from scripts.activity import recent_work, updates
 from scripts.credits import Attribution, Kind, Status, publish_credits
 from scripts.publish_datasets import collect_pages
+from scripts.results import results, write_index
+from scripts.standings import standings
 from seed42.challenges import (
     BOARD_SCHEMA,
     BoardEntry,
@@ -27,8 +31,10 @@ from seed42.challenges import (
 )
 from seed42.dgp import DGP, DGPError
 from seed42.plant import PlantKey, PlantSpec, SearchBudgetHint, make_plant_from_program
+from seed42.program import baseline_bits
 from seed42.seal import CommitmentError, check_reveal, seal_commitment
 from seed42.target import Precision, PrecisionKind
+from seed42.witness import parse_value
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAM = "100 + 15 * r_rnorm(987654, 40)"
@@ -152,6 +158,19 @@ def test_published_board_and_submissions_are_valid() -> None:
     best_solutions(board, [load_solution(p, board=board) for p in paths])
 
 
+@pytest.mark.skipif(shutil.which("Rscript") is None, reason="R required for the reader example")
+def test_reader_replay_matches_the_public_challenge_and_both_gaps() -> None:
+    entry = load_board()["open-3b4649fd"]
+    challenge = entry.challenge
+    output = subprocess.check_output(["Rscript", "--vanilla", ROOT / "docs/examples/one-line.R"], text=True)
+    target = challenge.visible_target
+    values = [parse_value(line, target.precision.decimals) for line in output.splitlines()]
+    assert len(values) == challenge.total_length
+    assert tuple(values[i] for i in challenge.visible_indices) == target.values
+    hidden = [values[i] for i in challenge.withheld_indices]
+    assert withheld_digest(challenge.challenge_digest, hidden) == entry.withheld_sha256
+
+
 def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: BoardEntry, tmp_path: Path) -> None:
     board = {entry.challenge.plant_id: entry}
     draft = DGP(entry.dataset.digest, "Taylor", PROGRAM, (), "An exact visible fit.")
@@ -191,10 +210,41 @@ def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: Bo
     publish_credits(tmp_path, list(reversed(pages)), claims=claims)
     assert feed.read_bytes() == first
 
+    # A preferred name or alias on the hub is visible only on the reviewed credit.
+    names = tmp_path / "profiles.json"
+    # Single-line aliases can use join controls, including Persian names and emoji.
+    aliases = ("Tay", "علی\u200cرضا", "Tay 🧑\u200d🔬")
+    people = [{"handle": "Contributor", "display_name": "A.\u00a0Taylor", "aliases": aliases}]
+    names.write_text(json.dumps({"schema_version": 1, "count": len(people), "profiles": people}))
+    linked = publish_credits(tmp_path, pages, claims=claims, names=names)
+    assert feed.read_bytes() == first
+    assert linked[visible["id"]].link == bylines[visible["id"]].link
+    records = results(pages, linked)
+    assert records[visible["id"]].metadata()["author"]["alternateName"] == aliases
+    assert "author" not in records[checked["id"]].metadata()
+    write_index(tmp_path, records)
+    shared = {r["credit_id"]: r for r in json.loads((tmp_path / "results.json").read_text())["results"]}
+    assert shared[visible["id"]]["name"] == "A.\u00a0Taylor" and shared[checked["id"]]["name"] == "Taylor"
+    assert "profile_url" not in shared[checked["id"]]
+    assert "model_rank" not in shared[checked["id"]]
+    assert shared[visible["id"]]["model_rank"]["count"] == 1
+    # A hidden value verified by the grader cannot inflate the savings on visible data.
+    direct = baseline_bits(entry.dataset.target)
+    for credit in (checked, visible):
+        result = shared[credit["id"]]
+        assert result["baseline_bits"] == direct
+        assert result["storage"]["direct_bits"] == direct
+        assert result["bits_saved_vs_default"] == result["storage"]["default_bits"] - result["total_bits"]
+    assert sorted((r.solved, r.programs) for r in standings(records)) == [(0, 1), (1, 0)]
+
     # A retraction follows the result even when a different byline supplied the proof.
     claims.write_text(json.dumps({**account, "withdrawn": {checked["result_id"]: "Wrong source."}}))
     withdrawn_bylines = publish_credits(tmp_path, pages, claims=claims)
-    assert not recent_work(updates(pages, withdrawn_bylines), solved=0, total=1)
+    assert not recent_work(updates(pages, withdrawn_bylines))
+    retracted = results(pages, withdrawn_bylines)
+    assert not standings(retracted)
+    assert all(r.record()["status"] == Status.WITHDRAWN and "program_url" not in r.record()
+               for r in retracted.values())
     withdrawn = json.loads(feed.read_text())["contributions"]
     assert {row["id"] for row in withdrawn} == {checked["id"], visible["id"]}
     assert all(row["status"] == Status.WITHDRAWN for row in withdrawn)

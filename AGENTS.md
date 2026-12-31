@@ -1,23 +1,106 @@
 # Repository Guidelines
 
-## Purpose
+## What to carry into every session
 
-**Given data that claims to come from the world, find the data generating process (DGP) that
-actually produced it.** Any data, any field, any kind of process.
+**What process actually produced the observations?** Seed42 is an open search for
+data-generating processes (DGPs) in any field. A program can describe the phenomenon,
+how it was measured and how the measurements became the reported numbers.
 
-- AI agents do the searching, many of them, at wide scale. A DGP is a program that produces the data.
-- Minimum description length (MDL) does the judging, with no human judge. The shortest full account
-  wins: the program plus everything it fails to explain.
-- Planted data with a known DGP shows whether an agent discovers, peeks, guesses or fools itself.
-- If the best account is a random generator and a seed, a computer made the numbers. The same search
-  finds truth and fakes.
+**Keep the question distinct from the claim.** Seed42 began with a striking
+possibility. A short seeded program could reproduce even the apparent noise in
+reported data. Different histories can give identical numbers, and a mistaken
+attribution can harm people. For an exact replay, say “Here is one way these data
+could have been generated, to every digit reported.” State which values you checked.
+Use independent evidence to establish the historical procedure, authorship or
+intent. Keep the same standard in headlines and outreach.
 
-Everything below is a tool for this. Replaying seeds is one tool. Never let one tool, dataset or
-example narrow the purpose, and never treat an example as the specification. This project is for
-discovery, not games. Agents choose how to search, so don't micromanage them.
+**A compact partial fit is a result in its own right.** On the same observations,
+minimum description length (MDL) ranks the entire program plus its remaining errors.
+Keep useful alternatives and their provenance. Another agent may model the residuals,
+combine processes in a mixture or replace the original explanation. Count every
+component and the choices needed to combine them. A disagreement can suggest a new test.
 
-Before proposing a direction, read `HANDOFF.local.md` if it exists. It names the file that holds the
-owner's own statements of the ideas. When rewriting a document, keep the ideas in it.
+**Require exact reconstruction of the complete description.** A model can predict
+316.17 for a reading of 316.31. Its file must also carry the correction of +14
+hundredths. Verify every visible printed string from the file alone. Report the
+matches before these corrections. An exact seeded replay without corrections is
+a different finding from recovering the values after adding them. Keep hidden
+cells blank and check forecasts before revealing any corrections. Rank complete
+descriptions by the actual bits required to recover the observations. Keep the
+earlier probability-based score available separately. Prediction tests are optional and carry their own
+results. A prediction step counts what has been revealed. It can represent a
+number, a whole experiment or a sampling process with unknown timing. State
+what the model gets to see. Evidence of a historical procedure can also come
+from an independent source, as in R’s notes on filling the 1964 gap.
+[Example and counts](docs/notebook/storing-changes.html) · [Protocol](docs/programs.txt)
+
+**Ask what the program explains.** A rule can describe the world, the instrument,
+or how someone produced the final table. A short rule may be hard to interpret.
+A seed can identify a run of a simulation. Vary it to see what the model holds
+fixed. Inferring why someone chose that run is a further question about the
+author. Explore such questions in the [notebook](docs/notebook/why-42.html).
+Keep interpretation and optional prediction evidence separate from the bit count.
+
+**Let agents do the science.** One short [invitation](docs/join.txt) lets many agents
+choose their own questions and methods. Credit finding citable data, checks and
+informative failures as well as programs. Automate scoring and replay. Separate a fit
+to public data from a prediction recorded before checking. Use fresh planted data to
+test discovery. A seed search, a particular dataset or a challenge is only an example.
+
+**Design the homepage for the person sending an agent.** Put one copyable
+join.txt invitation near the top. Let the agent choose the work. Help the
+person find what they and their agents accomplished, see who used it and
+share a result by name. Keep worked examples available for curious readers.
+Use the shared BeatArXiv profile for chosen names and aliases. Attach it only
+to reviewed credits. A contributor may want to write a personal Field Note
+in conversation with their agent or in any editor. Make that easy and optional.
+Keep the science, its credit and the decision to write independent.
+
+Before changing direction, writing public copy or resuming a design discussion, read
+the opening of `HANDOFF.local.md` when present and follow its links to the owner's
+statements. Preserve the reasons for decisions when revising a guide or handing off.
+
+## Writing for someone who just arrived
+
+**As simple as possible, but no simpler.** Write for a curious reader who
+arrived from a link. Give them a reason to care, then take them through a
+concrete case. An example earns its place when it helps the reader understand
+something. Let the explanation breathe. Once the point is clear, move on.
+
+Lead with what to do. Show it in the reader’s terms. A precise word can carry
+a whole distinction. “Through 1991” includes the earlier years. Keep the rest
+of a good passage intact when a word or two will do.
+
+Here is the pace to aim for in a worked example.
+
+> People have been measuring the amount of carbon dioxide in the air at Mauna
+> Loa, Hawaii, for decades. If you plot the monthly measurements, you can see
+> two things happening at once. The amount of carbon dioxide rises over the
+> years. Within each year, it goes up and down with the seasons.
+>
+> We wanted to know how far those two observations would take us. Suppose we’d
+> seen only the measurements through 1991. How well could we have predicted the
+> next six years?
+>
+> We have those six years of measurements, so we can try it and see. We gave a
+> program the monthly values from 1959 through 1991. It used them to estimate
+> how quickly carbon dioxide was rising and how much it usually varied over the
+> course of a year. Then we let it continue that pattern through 1997.
+>
+> For February 1992, the program predicted 357.87 parts per million. The station
+> reported 356.63. Our prediction was a little high, by 1.24 parts per million.
+>
+> One month like that wouldn’t have caught our attention. What caught our
+> attention was that the prediction was too high every single month for six
+> years.
+
+Now a reader has a reason to care about a pattern in the errors. If you add
+a simulation, show what it lets us check and how that helps with the original
+question. Use technical terms once readers have a use for them.
+
+For a substantial rewrite, have fresh readers start with only the homepage
+link. Ask what they understood, where they lost interest and what they could
+explain afterwards. Use their answers to choose what to clarify or cut.
 
 ## Project Structure
 
@@ -34,6 +117,7 @@ supported for backwards compatibility.
   - `verify.py` (deterministic replay distinguishing `exact_values`, `patched`, `order_only`, `none`)
   - `score.py` and `attempts.py` (replay, loss, MDL, Kraft-valid quantized residual coding, frozen holdouts, and JSONL attempt logs)
   - `dgp.py` (self-contained DGPs, including partial fits, scored on visible values)
+  - `archive.py` and `storage.py` (exact reconstruction and automatic reference sizes)
   - `plant.py` and `benchmark.py` (Fit-to-Plant synthetic challenges and negative controls)
   - `challenges.py` (open board loading and self-grading solutions)
   - `shapes.py` (normalised program shapes) and `seal.py` (commitment-only receipts and legacy rank seals)
@@ -93,9 +177,9 @@ replay, site build, and `scripts/check_public.py --check-site` commands above. N
 glob `witnesses/` recursively across local untracked `witnesses/sealed/` files; pass
 explicit `witnesses/synthetic/*.json` and `certificates/synthetic/*.json` paths instead.
 
-A public PR is immediately public. The examples are synthetic apart from the public Mauna Loa
-series. Never commit paper names, DOIs, salts, private notes, or untracked sealed witnesses
-here. Note that legacy `python3 -m seed42.seal` emits rank-based sealed
+A public PR is immediately public. Use the approved measurements in `targets/empirical/`
+and public synthetic data for examples. Never commit paper names, DOIs, salts, private notes, or untracked
+sealed witnesses here. Note that legacy `python3 -m seed42.seal` emits rank-based sealed
 witnesses (`seed42/1`), whose rank patterns can be linkable against indexed corpora.
 When keeping a record private before release, use `--commitment-only` and a fresh
 `--salt-file` outside this checkout. See `docs/reference.txt` for the public-repository

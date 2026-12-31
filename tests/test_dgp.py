@@ -10,9 +10,14 @@ from zipfile import ZipFile
 
 import pytest
 
-from scripts.credits import Kind, Status, publish_credits
+from scripts.activity import updates
+from scripts.credits import DatasetRole, Kind, Status, publish_credits
 from scripts.dataset_pages import render_datasets
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
+from scripts.models import model_boards
+from scripts.results import ModelRank, results
+from scripts.standings import standings
+from seed42.archive import Coding
 from seed42.certificate import load_certificate
 from seed42.challenges import BoardEntry
 from seed42.dgp import DGP, MAX_RECORD_BYTES, Dataset, DGPError, Note, load_dgp, load_note, parse_dgp, score_dgp
@@ -47,6 +52,7 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     assert report["dataset"] == challenge.challenge_digest
     history = json.loads((directory / "history.json").read_text())
     assert (history["title"], history["scorer_sha256"]) == (sample["title"], report["scorer_sha256"])
+    assert report["storage"] == sample["storage"] == history["storage"] == page.data.storage.report()
     score = score_dgp(page.data, source)
     assert score == score_dgp(page.data, load_dgp(path)) == score_dgp(page.data, parse_program(source))
     assert (score.total_bits, list(score.residual_steps)) == (report["total_bits"], report["residual_steps"])
@@ -56,6 +62,20 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     assert report["program_bits"] == parse_program(source).bit_length
     assert report["inline_patch_bits"] == parse_program(source).inline_patch_bits > 0
     assert report["total_bits"] == report["program_bits"] + report["residual_bits"]
+    # Recover the printed strings from only the file. The blind positions must stay blank,
+    # even when the program guessed one of them correctly and explicitly patched the other.
+    saved = tmp_path / "trial.s42"
+    result = json.loads(subprocess.check_output([*cmd, "--pack", saved.name], cwd=tmp_path))
+    assert saved.read_bytes() == score.archive.data
+    assert result["total_bits"] == result["reconstruction"]["bits"] == 8 * (saved.stat().st_size - 1)
+    assert result["family"] == Coding.RICE and result["legacy"]["family"] != Coding.EXACT
+    reader = tmp_path / "reader.pyz"
+    with ZipFile(tmp_path / "score.pyz") as full, ZipFile(reader, "w") as bare:
+        for name in full.namelist():
+            if not name.startswith("datasets/"):
+                bare.writestr(name, full.read(name))
+    recovered = subprocess.check_output([sys.executable, "-I", reader, "--unpack", saved.name], cwd=tmp_path)
+    assert json.loads(recovered)["values"] == observations["values"]
     # Same directory prefix, different pin. A short output also cannot claim to predict a full array.
     for update in (
         {"dataset": page.slug + "f" * 48},
@@ -73,6 +93,55 @@ def test_download_scores_visible_cells_in_place_and_charges_the_entire_program(t
     programs = json.loads((directory / "history.json").read_text())["programs"]
     assert {row["id"]: row["rank"] for row in programs} == {"trial-2": 1, "trial-5": 1, "trial-6": 3}
     assert [row["score"]["exact"] for row in programs] == [6, 6, 5]
+
+    # Two differently sized errors need the same number of bytes. The old probability
+    # estimate would break the tie, as would a ranking that used the number of bits before padding.
+    for size in (2, 4):
+        page.add(f"miss-{size}", DGP(page.data.digest, "Test", f"patch(arange(8), {{0: 0.0{size}}})", (), "Miss."))
+    export_datasets(tmp_path, [page])
+    records = json.loads((directory / "history.json").read_text())["programs"]
+    left, right = (row for row in records if row["id"].startswith("miss-"))
+    assert left["score"]["legacy"]["total_bits"] != right["score"]["legacy"]["total_bits"]
+    assert left["score"]["total_bits"] == right["score"]["total_bits"]
+    assert left["rank"] == right["rank"]
+    for row in records:
+        cost = row["score"]
+        file = directory / row["archive"]
+        extras = cost["reconstruction"]
+        assert 8 * (file.stat().st_size - extras["mask_bytes"]) == cost["total_bits"]
+        assert sum(extras[k] for k in ("settings_bits", "spelling_bits", "correction_bits", "padding_bits")) == cost["residual_bits"]
+
+
+def test_leaderboards_count_shared_leads_and_followups_once_per_person(tmp_path: Path) -> None:
+    spec = PlantSpec("test-table", "hidden", (4, 2), Precision(PrecisionKind.FIXED_DECIMALS, 2),
+                     withheld_indices=(2, 5))
+    challenge, _ = make_plant_from_program(spec, "arange(8)")
+    page = challenge_page(BoardEntry(challenge, "0" * 64, "1" * 64))
+    claims = tmp_path / "review.json"
+    first, second, third = ("dgps/first.json", "dgps/second.json", "dgps/third.json")
+    for ref, index, author in ((first, 2, "Jo"), (second, 5, "J. Lee"), (third, 6, "Alex")):
+        page.add(ref, DGP(page.data.digest, author, f"patch(arange(8), {{{index}: 99}})", (), "One change."))
+    followup = "notes/check.json"
+    page.notes[followup] = Note(page.data.digest, "Alex", (first, second), "Both match the same values.")
+    claims.write_text(json.dumps({"handles": {first: "jo", second: "jo"}}))
+    bylines = publish_credits(tmp_path, [page], claims=claims)
+    work = results([page], bylines)
+    board, = model_boards(work)
+    assert [m.rank.position for m in board.models] == [1, 1, 3]
+    assert work[first].model_rank == work[second].model_rank == ModelRank(1, 3, True, 0)
+    assert work[third].model_rank and work[third].model_rank.bits_behind > 0
+    assert work[followup].model_rank is None
+    assert work[first].cited_by == work[second].cited_by == (followup,)
+    assert sorted((s.leading, s.programs, s.notes, s.cited_by) for s in standings(work)) == [
+        (0, 1, 1, 0), (1, 2, 0, 1)]
+    first_id = bylines[first].credit.result_id
+    assert first_id is not None
+    claims.write_text(json.dumps({"withdrawn": {followup: "Incorrect comparison.", first_id: "Bad fit."}}))
+    remaining = results([page], publish_credits(tmp_path, [page], claims=claims))
+    assert remaining[first].model_rank is None
+    assert remaining[second].model_rank == ModelRank(1, 2, False, 0)
+    assert remaining[third].model_rank and remaining[third].model_rank.position == 2
+    assert all(not s.cited_by and not s.notes for s in standings(remaining))
 
 
 def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Path) -> None:
@@ -101,12 +170,34 @@ def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Pa
     export_datasets(site, pages)
     claims = tmp_path / "claims.json"
     claims.write_text("{}")
-    publish_credits(site, pages, claims=claims)
+    unclaimed = publish_credits(site, pages, claims=claims)
+    assert len(updates(pages, unclaimed)) == 2
     roles = [row for row in json.loads((site / "credits.json").read_text())["contributions"]
              if row["target_id"] == pin]
     assert {row["display_name"] for row in roles} == {"Scout", "Curator"}
     assert len({row["id"] for row in roles}) == 2 and len({row["result_id"] for row in roles}) == 1
     assert all(row["kind"] == Kind.DATASET and row["status"] == Status.REPORTED for row in roles)
+
+    # One person may find and prepare a dataset in the same submission.
+    # Keep both original credits and their links, even when they share a name on the hub.
+    ids = {row["id"] for row in roles}
+    profiles = tmp_path / "profiles.json"
+    profiles.write_text(json.dumps({"schema_version": 1, "count": 1, "profiles": [
+        {"handle": "researcher", "display_name": "A. Researcher"}]}))
+    claims.write_text(json.dumps({"handles": dict.fromkeys(ids, "researcher"), "publications": [
+        {"date": "2026-12-30", "pr": 4, "agent": "Scout", "records": dict.fromkeys(ids)}]}))
+    bylines = publish_credits(site, pages, claims=claims, names=profiles)
+    activity, = updates(pages, bylines)
+    assert activity.work.author.handle == "researcher" and activity.work.agent == "Scout"
+    assert {r.credit.role for r in activity.records} == {DatasetRole.FOUND, DatasetRole.CURATED}
+    feed = json.loads((site / "credits.json").read_text())["contributions"]
+    pages_by_credit = results(pages, bylines)
+    assert len({r["url"] for r in feed}) == 2
+    for item in feed:
+        page_record = pages_by_credit[item["id"]].record()
+        assert item["url"] == page_record["url"] != page_record["evidence_url"]
+    standing, = standings(pages_by_credit)
+    assert standing.datasets == 1
     render_datasets(site, pages, "")
     folder = site / "datasets" / pin[:16]
     data = Dataset.from_target(load_target(public))
@@ -126,6 +217,15 @@ def test_empirical_publication_keeps_attribution_off_the_fresh_path(tmp_path: Pa
         fresh.append(archive.read(f"datasets/{pin[:16]}/observations.json"))
         for field in ("citation", "locator", "found_by", "curated_by", "hypothesis"):
             assert not any(raw["source"][field].encode() in data for data in fresh)
+
+    # A finder can also prepare the data before claiming a profile or opening a PR.
+    raw["source"]["curated_by"] = "Scout"
+    public.write_text(json.dumps(raw))
+    original = collect()
+    claims.write_text("{}")
+    grouped, = updates(original, publish_credits(site, original, claims=claims))
+    assert grouped.work.author.handle is None
+    assert {r.credit.id for r in grouped.records} == ids
 
     conflicting = '{"source":{"public":false},' + json.dumps(raw)[1:]
     raw["source"]["public"] = "false"
@@ -159,7 +259,9 @@ def test_replay_proof_and_reranking_preserve_program_credit_and_fresh_data(tmp_p
     folder = publish()
     initial = json.loads((folder / "history.json").read_text())
     proof, prior = initial["programs"]
-    assert proof["score"]["family"] == ResidualFamily.EXACT
+    assert proof["score"]["family"] == Coding.EXACT
+    assert proof["score"]["legacy"]["family"] == ResidualFamily.EXACT
+    assert proof["score"]["legacy"]["residual_bits"] == 1
     # A candidate and its verification can arrive in either order.
     contribute("replay.json", proof["dgp"]["program"], (prior["id"],))
     contribute("combined.json", "repeat([3.1], 20)", (prior["id"], proof["id"]))

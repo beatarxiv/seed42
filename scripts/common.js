@@ -34,7 +34,31 @@
     });
   }
 
-  // Copy the text shown in the invitation, including its public URL.
+  // Local reviews can try a draft with an agent before its public URL exists.
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  if (local) {
+    // Keep the public address copyable. Test prompts against this checkout's scorer.
+    document.querySelectorAll(".agent-invite").forEach(invite => {
+      const address = invite.querySelector("code").textContent;
+      const prompt = invite.querySelector("details p");
+      const preview = new URL(new URL(address).pathname, location.origin);
+      prompt.textContent = prompt.textContent.replace(address, preview.href);
+      invite.querySelector('[data-copy-target$="join-prompt"]').textContent = "Copy local prompt";
+      invite.querySelector('[data-copy-target$="join-url"]').textContent = "Copy public URL";
+    });
+  }
+  const permalink = document.getElementById("public-link");
+  if (local && permalink) {
+    const source = new URL(".", permalink.textContent).href;
+    const preview = new URL(".", location.href).href;
+    for (const id of ["public-link", "writing-prompt"]) {
+      const text = document.getElementById(id);
+      text.textContent = text.textContent.replaceAll(source, preview);
+    }
+    document.querySelector('[data-copy-target="public-link"]').textContent = "Copy local link";
+  }
+
+  // Copy the displayed text, with a selectable fallback when clipboard access fails.
   document.querySelectorAll(".invite-actions").forEach(function (row) {
     row.hidden = false;
   });
@@ -67,4 +91,54 @@
       selectForCopy();
     }
   });
+})();
+
+// All public results remain visible without scripts. Searches stay on the page.
+(function () {
+  const search = document.querySelector("#find-work input");
+  if (!search) return;
+  const table = document.querySelector("#leaderboards table");
+  const body = table.tBodies[0];
+  const rows = Array.from(body.rows);
+  const noResults = document.querySelector(".empty-board");
+  function filter() {
+    const query = search.value.trim().normalize().toLowerCase().split(/\s+/);
+    let count = 0;
+    for (const row of rows) {
+      const names = row.dataset.names.normalize().toLowerCase();
+      row.hidden = !query.every(word => names.includes(word));
+      if (!row.hidden) count++;
+    }
+    noResults.hidden = count !== 0;
+  }
+  search.parentElement.hidden = false;
+  search.addEventListener("input", filter);
+  window.addEventListener("pageshow", filter);
+  const headings = Array.from(table.tHead.rows[0].cells).slice(1);
+  const ranking = document.querySelector("#sort-work select");
+  function sort(index, ascending) {
+    headings.forEach(cell => cell.removeAttribute("aria-sort"));
+    headings[index].setAttribute("aria-sort", ascending ? "ascending" : "descending");
+    ranking.selectedIndex = index;
+    for (const row of rows) {
+      const cell = row.cells[index + 1];
+      const rank = row.querySelector(".category-rank");
+      rank.textContent = cell.dataset.rank ? "#" + cell.dataset.rank : "";
+      rank.title = "Rank by " + cell.dataset.label.toLowerCase();
+    }
+    const value = row => Number(row.cells[index + 1].dataset.count);
+    const ordered = rows.slice().sort((a, b) => (ascending ? 1 : -1) * (value(a) - value(b)));
+    body.append(...ordered);
+  }
+  headings.forEach((heading, i) => {
+    ranking.add(new Option(heading.textContent));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = heading.textContent;
+    heading.replaceChildren(button);
+    if (i === 0) heading.setAttribute("aria-sort", "descending");
+    button.addEventListener("click", () => sort(i, heading.getAttribute("aria-sort") === "descending"));
+  });
+  ranking.addEventListener("change", () => sort(ranking.selectedIndex, false));
+  ranking.parentElement.hidden = false;
 })();

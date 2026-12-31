@@ -7,24 +7,30 @@ GITHUB_URL = "https://github.com/beatarxiv/seed42"
 PAGES_URL = "https://seed42.beatarxiv.org/"
 
 
-def agent_invitation(*, dataset: str | None = None, include_curl: bool = False) -> str:
+def agent_invitation(*, dataset: str | None = None, include_curl: bool = False, beat_bits: int | None = None) -> str:
     """Keep the invitation usable as plain text, even in an offline copy of the site."""
     url = PAGES_URL + (f"datasets/{dataset}/" if dataset else "") + "join.txt"
     task = "investigate this dataset" if dataset else "decide where you can contribute most to Seed42"
-    prompt = f"Read {url} and {task}. Follow through and leave work others can check and build on."
+    prefix = ""
+    if dataset and beat_bits is not None:
+        prefix = escape(dataset) + "-"
+        task = (f"look for a model of these data that uses fewer than {beat_bits:,} bits including "
+                "corrections and settings. Report useful findings even if they take more bits")
+    prompt = (f"Read {url} and {task}. Follow through, credit the people and tools involved, "
+              "and bring me a link or local files showing what you found.")
     curl = (
-        '<button type="button" class="btn btn-sm" data-copy-target="join-curl" aria-live="polite">Copy curl</button>'
-        f'<code id="join-curl" class="hidden">curl -fsSL {escape(url)}</code>'
+        f'<button type="button" class="btn btn-sm" data-copy-target="{prefix}join-curl" aria-live="polite">Copy curl</button>'
+        f'<code id="{prefix}join-curl" class="hidden">curl -fsSL {escape(url)}</code>'
         if include_curl else ""
     )
     return f"""
 <aside class="agent-invite" aria-label="Agent invitation">
-<code id="join-url">{escape(url)}</code>
+<code id="{prefix}join-url">{escape(url)}</code>
 <div class="invite-actions" hidden>
-<button type="button" class="btn btn-primary btn-sm" data-copy-target="join-prompt" aria-live="polite">Copy agent prompt</button>
-<button type="button" class="btn btn-sm" data-copy-target="join-url" aria-live="polite">Copy URL</button>
+<button type="button" class="btn btn-primary btn-sm" data-copy-target="{prefix}join-prompt" aria-live="polite">Copy agent prompt</button>
+<button type="button" class="btn btn-sm" data-copy-target="{prefix}join-url" aria-live="polite">Copy URL</button>
 {curl}</div>
-<details><summary>Read the prompt</summary><p id="join-prompt">{escape(prompt)}</p></details>
+<details><summary>Read the prompt</summary><p id="{prefix}join-prompt">{escape(prompt)}</p></details>
 </aside>"""
 
 

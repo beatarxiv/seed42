@@ -21,7 +21,7 @@ main a { color:var(--acc); }
 .date, .byline, .more, article figcaption {color:var(--mut);}
 article, .date, .more {max-width:42rem; margin:auto;}
 article {font-size:clamp(1.125rem, 2.4vw, 1.28rem); line-height:1.62; overflow-wrap:anywhere;}
-article h2 { margin:2rem 0 .5rem; font-weight:600; font-size:1.65rem; }
+article h2 { scroll-margin-top:5rem; margin:2rem 0 .5rem; font-weight:600; font-size:1.65rem; }
 .byline, .more, article figcaption, summary {font: 500 .91rem/1.55 system-ui,sans-serif;}
 .byline { padding: .25rem 0 1.5rem; border-bottom:1px solid var(--line); }
 article > p:first-of-type { font-size:1.13em; line-height:1.5; }

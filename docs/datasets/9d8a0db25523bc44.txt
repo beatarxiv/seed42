@@ -1,0 +1,3 @@
+Measuring the speed of light
+In 1879, Albert Michelson measured the speed of light 100 times. Each row shows one experiment. The table leaves out the same 299,000 km/s each time. The first entry, 850, means 299,850 km/s.
+Michelson took 20 measurements in each of five experiments. Do the readings vary more within a single experiment or from one experiment to the next?

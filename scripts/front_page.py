@@ -11,25 +11,33 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from scripts.credits import Byline
 from scripts.layout import agent_invitation
 from scripts.publish_datasets import Page
 from seed42.benchmark import fit_monthly_curve
 from seed42.program import run_program
 
 
+GAP_CHECK = "notes/mauna-loa-1964-gap-check.json"
+
+
 class Example(Enum):
-    EMPIRICAL = ("empirical", "Six years of CO₂ at Mauna Loa",
-                 "The curve ran high for 72 months in a row. See what happened when we tried the same model on earlier years.")
+    EMPIRICAL = ("empirical", "Predicting six years of CO₂ at Mauna Loa",
+                 "Our estimates were too high every month from 1992 through 1997. Had the model made the same mistake before?")
+    PARTIAL = ("partial-fit", "How much detail belongs in a model of CO₂?",
+               "Should the model allow for a bigger drop in CO₂ from May to October as the years go by?")
+    ONE_LINE = ("one-line", "How an agent reproduced 72 random numbers",
+                "We gave an agent a list with 16 numbers missing. It found a 42-character program that got every one right.")
     SHOWCASE = ("showcase", "What can hide in the noise?",
-                "We made two records of an imaginary town’s water use. A seasonal curve misses three small waves hiding in one of them.")
-    ORIGINS = ("origins", "Can two seeds produce the same numbers?",
-               "In the statistics software R, skip the first random draw. A different seed reproduces the next 226 draws exactly.")
+                "We invented two records of a town’s water use. A search found the pattern we put in one record and missed the other.")
+    BENCHMARK = ("benchmark", "How often does the search succeed?",
+                 "Some of our samples came from a random number generator with a known starting number, or seed. Can a search tell which ones?")
     QUESTIONS = ("questions", "Who should we ask a third time?",
-                 "Imagine asking four people on two different days whether they would buy a mug for $5. Two explanations fit their answers equally well.")
+                 "Imagine asking four people on two different days whether they’d buy a mug for $5. You can call one person back.")
+    ORIGINS = ("origins", "Can two seeds produce the same numbers?",
+               "Try two ways of starting a random number generator in R. They give the same 226 numbers in the same order.")
     INSPECTOR = ("inspector", "What does a match prove?",
                  "A program can put twenty numbers in the right order and still get their values wrong. Try changing the numbers.")
-    BENCHMARK = ("benchmark", "How often does the search succeed?",
-                 "We know which samples came from seeded programs. Can a search find them and avoid claiming a seed for the others?")
 
     @property
     def slug(self) -> str:
@@ -59,6 +67,7 @@ def example_links(examples: Sequence[Example]) -> str:
 class Replay(Enum):
     """Runnable R versions of the public examples."""
 
+    ONE_LINE = "one-line.R"
     MAUNA_LOA = "mauna-loa.R"
     SEASONAL = "seasonal.R"
     STATION = "station.R"
@@ -78,50 +87,23 @@ class Replay(Enum):
 </figure>"""
 
 
-def examples_index(empirical: Mapping[str, Any] | None) -> str:
-    story = ""
-    if empirical:
-        real, twin = empirical["real_empirical"], empirical["seeded_twin"]
-        record = Forecast.from_record(real)
-        feb = 1
-        story = f"""
-<div class="spread case-study">
-<div><h2>What did we miss at Mauna Loa?</h2>
-<p>At Mauna Loa in Hawaii, scientists measure how much carbon dioxide is in the air.
-Three entries in the <a href="datasets/{escape(real["target"]["digest"][:16])}/">monthly record</a>
-came from a straight line. The <a href="notebook/who-found-the-data.html">source notes</a> confirm
-that someone used the January and May 1964 readings to fill in the gap.
-We know how those three numbers got there. We still don’t know what the instrument would have read.</p>
-<p>Here’s a harder question. We fitted a curve to the rise in CO₂ and its seasonal cycle
-from 1959 through 1991. For February 1992 it gave {record.observed[feb]+record.errors[feb]:.2f} parts per million.
-The station reported {record.observed[feb]:.2f}. <strong>The curve was high every month for six years.</strong>
-Why did it keep missing in the same direction?</p>
-<a class="more-link" href="empirical.html">Investigate the station record →</a></div>
-{station_chart(real)}
-</div>
-<div class="spread case-study" id="generator">
-<div><h2>Why make an imitation?</h2>
-<p>When a search fails to explain what’s left over, we don’t know what it missed.
-We can test the search by putting a known pattern there. Suppose a computer had simulated
-the small ups and downs around the curve. Could we tell from the rounded numbers alone?</p>
-<p>We kept the Mauna Loa curve and made up the rest. We used a random number generator
-because one starting number, the <em>seed</em>, determines every draw. If the search found
-the seed, it should be able to reproduce even the months we hid from it.</p>
-<p>We gave it the first 33 years and a range of seeds that included the answer.
-It found the seed and reproduced all six hidden years. The same search found no matching seed
-in the measurements. <a href="empirical.html#earlier">What else can the real record tell us?</a></p>
-<a class="more-link" href="empirical.html#programs">Compare the original program with the one the search found →</a></div>
-{Replay.MAUNA_LOA.render(f"How we made the imitation with seed {twin['generating_seed']}")}
-</div>"""
+def examples_index(studies: Sequence[Example]) -> str:
+    groups = (
+        ("studies", "What can we learn from measurements?", (Example.EMPIRICAL, Example.PARTIAL)),
+        ("generator", "How do we know a search works?", (Example.ONE_LINE, Example.SHOWCASE, Example.BENCHMARK)),
+        ("evidence", "How much does a match tell us?", (Example.QUESTIONS, Example.ORIGINS, Example.INSPECTOR)),
+    )
+    sections = []
+    for anchor, title, group in groups:
+        links = example_links([item for item in group if item in studies])
+        if links:
+            sections.append(f'<section class="reading-list" id="{anchor}"><h2>{title}</h2>{links}</section>')
     return f"""
 <h1>Worked examples</h1>
-<p class="lead">How much can the numbers in a table tell us about how it was made?
-<a href="#studies">Browse all examples ↓</a></p>
-{story}
-<h2 id="studies">All worked examples</h2>
-<p>These pages show the answers we know. To try your own explanation first,
-<a href="datasets/">start with the observations</a>.</p>
-<div class="reading-list">{example_links(list(Example))}</div>
+<p class="lead">We study measurements from Mauna Loa and make our own datasets to test
+how well we can recover the process that produced them. To try a problem before
+seeing the answer, <a href="datasets/">start with the observations</a>.</p>
+{''.join(sections)}
 <p><a href="inspector.html#related">Earlier work on seed searches</a> ·
 <a href="challenges.html">Try an open challenge</a></p>"""
 
@@ -178,17 +160,17 @@ def earlier_years(real: Mapping[str, Any]) -> str:
     return f"""
 <div class="prose" id="earlier">
 <h2>Had the curve missed like this before?</h2>
-<p>We went back to the station record. We fitted the same kind of curve to the measurements
-through December 1974, then compared it with the next six years.
-<strong>The curve ran high every month from 1975 through 1980, too.</strong>
-When we stopped at December 1968, it ran low for all six years that followed.</p>
-<p>We checked all {len(checks)} Decembers with at least two years to fit and six years left to compare.
-The curve ran high throughout {len(high)} of those six-year periods and low throughout {len(low)}.
-Neighboring periods share five years, and the later fits use more data. These counts describe
-one record. They don’t tell us the odds of another such run.</p>
-<p>So a six-year run in one direction can happen with this model in different decades.
-Before attributing it to a change in the atmosphere, we could try a different model of growth
-and see whether it makes the same mistakes.</p></div>
+<p>We fitted the same kind of curve using only the measurements through December 1974.
+<strong>It predicted too much CO₂ every month from 1975 through 1980, too.</strong>
+Using the measurements through 1968, it predicted too little for all six years that followed.</p>
+<p>We repeated the check for every December with at least two years of measurements
+behind us and six more years to compare. Of those {len(checks)} six-year periods,
+the predictions were always too high in {len(high)} and always too low in {len(low)}.
+Consecutive periods overlap by five years, so these counts tell us little about
+the odds of another such run.</p>
+<p>So the six-year run was unusual, but it had happened before. The errors alone
+can’t tell us what changed in the atmosphere. It gives us a reason to ask whether the
+model lets the growth rate change enough over time.</p></div>
 <details><summary>Check all {len(checks)} dates against the station record</summary><div class="details-body">
 <p>Each fit starts in January 1959. We used a quadratic trend with yearly and six-month cycles,
 rounded its coefficients to four decimals and compared each prediction at two decimals.
@@ -221,15 +203,15 @@ def station_chart(real: Mapping[str, Any]) -> str:
     points = " ".join(f"{43 + 488*(i+.5)/len(residuals):.2f},{y(v):.2f}" for i, v in enumerate(residuals))
     return f"""
 <figure class="paper-figure station-errors">
-<figcaption><strong>Station reading minus curve</strong><span>Parts per million</span></figcaption>
+<figcaption><strong>Reported CO₂ minus predicted CO₂</strong><span>Parts per million</span></figcaption>
 <svg viewBox="0 0 542 277" role="img" aria-label="Monthly differences fluctuate around zero in 1986–1991.
 In 1992–1997 the readings are {min(record.errors):.2f} to {max(record.errors):.2f} parts per million below the curve.">
 <rect class="held" x="287" y="0" width="244" height="246"/>
-<text x="165" y="24">Fitted months</text><text x="409" y="24">Hidden months</text>
+<text x="165" y="24">Fit through 1991</text><text x="409" y="24">Next six years</text>
 {ticks}<polyline class="observations" points="{points}"/>
 <text x="165" y="268">1986–1991</text><text x="409" y="268">1992–1997</text>
 </svg>
-<p>Zero means the curve hit the reading exactly. Below zero, the station recorded less CO₂ than the curve predicted.</p>
+<p>When the line is below zero, the prediction was too high. Above zero, it was too low.</p>
 </figure>"""
 
 
@@ -306,10 +288,10 @@ def noise_chart(record: Forecast, curve: Forecast, seeded: Forecast, seed: int) 
                     f'<td>{actual+delta:.2f}</td><td>{actual:.2f}</td></tr>')
     return f"""
 <figure class="paper-figure noise">
-<figcaption><strong>Predicting the imitation</strong><span>1992–1997</span></figcaption>
+<figcaption><strong>Predicting the simulated values</strong><span>1992–1997</span></figcaption>
 <p>Each dot shows how far a hidden value fell above or below the curve, in parts per million.
 Switch forecasts to see what the program predicted.</p>
-<fieldset aria-label="Forecast for the imitation">
+<fieldset aria-label="Forecast for the simulation">
 <label><input type="radio" name="forecast" value="curve">Curve alone</label>
 <label><input type="radio" name="forecast" value="seeded" checked>Curve with seed {seed}</label>
 </fieldset>
@@ -325,7 +307,7 @@ Switch forecasts to see what the program predicted.</p>
 <details><summary>Compare all {count} months on both records</summary>
 <div class="wrap" tabindex="0" role="region" aria-label="Monthly comparison"><table>
 <caption>Monthly CO₂ in parts per million</caption>
-<thead><tr><th rowspan="2" scope="col">Month</th><th colspan="3" scope="colgroup">Imitation</th>
+<thead><tr><th rowspan="2" scope="col">Month</th><th colspan="3" scope="colgroup">Simulation</th>
 <th colspan="2" scope="colgroup">Station record</th></tr>
 <tr><th scope="col">Curve</th><th scope="col">With seed</th><th scope="col">Actual</th>
 <th scope="col">Curve</th><th scope="col">Actual</th></tr></thead>
@@ -334,102 +316,134 @@ Switch forecasts to see what the program predicted.</p>
 </figure>"""
 
 
-def six_years(empirical: Mapping[str, Any], station: Page) -> str:
-    real, twin = empirical["real_empirical"], empirical["seeded_twin"]
-    if real["target"]["digest"] != station.data.digest or real["blind_solver_claimed_seeded"]:
-        raise ValueError("Check the station record and its forecast before publishing")
+def six_years(real: Mapping[str, Any]) -> str:
+    """Walk through one prediction before interpreting the run of errors."""
     record = Forecast.from_record(real)
-    curve = Forecast.from_record(twin, stage="quad_plus_2_harmonics")
-    seeded = Forecast.from_record(twin)
-    seed = int(twin["blind_solver_seed"])
-    feb = 1  # February 1992, the second hidden month
-    value = seeded.observed[feb]
+    feb = 1
     return f"""
-<section class="spread prediction">
-<div><h2>Can a program predict the noise?</h2>
-<p>The Mauna Loa record runs from 1959 to 1997. We fitted a curve to the first 33 years.
-It captured the rise in CO₂ and the seasonal cycle. Small differences remained, the kind we often call noise.</p>
-<p>Could we recognize a pattern in those differences if we knew one was there?
-To test the search we <a href="empirical.html#generator">made an imitation</a>.
-We kept the curve and replaced the differences with numbers from a random number generator.
-Give the generator the same starting number, or <em>seed</em>, and it repeats the same sequence.</p>
-<p>We hid the last six years of both records. We gave the same search program 512 seeds to try,
-including the one we used. We recorded its predictions before checking the answers.</p></div>
-{noise_chart(record, curve, seeded, seed)}
-<div class="results">
-<p><strong>On the imitation, it found the seed.</strong> For February 1992 the curve alone predicted
-{value + curve.errors[feb]:.2f}. With the seed the program predicted {value + seeded.errors[feb]:.2f}.
-The hidden value was {value:.2f}. All {len(seeded.errors)} months matched to the last printed digit.</p>
-<p><strong>On the station record, it found no matching seed.</strong>
-The errors still had a pattern. The curve ran high every month for six years.
-What did it miss about the rise in CO₂?</p>
-<a class="more-link" href="empirical.html">Explore the two records →</a></div></section>"""
+<div class="station-story">
+<p>People have been measuring the amount of carbon dioxide in the air at Mauna Loa, Hawaii,
+for decades. If you plot the monthly measurements, you can see two things happening at once.
+The amount of carbon dioxide rises over the years. Within each year, it goes up and down
+with the seasons.</p>
+<p>We wanted to know how far those two observations would take us. Suppose we’d seen only
+the measurements through 1991. How well could we have predicted the next six years?</p>
+<p>We have those six years of measurements, so we can try it and see. We gave a program
+the monthly values from 1959 through 1991. It used them to estimate how quickly carbon
+dioxide was rising and how much it usually varied over the course of a year. Then we
+let it continue that pattern through 1997.</p>
+<p>For February 1992, the program predicted {record.observed[feb]+record.errors[feb]:.2f}
+parts per million. The station reported {record.observed[feb]:.2f}. Our prediction was
+a little high, by {record.errors[feb]:.2f} parts per million.</p>
+<p>One month like that wouldn’t have caught our attention. What caught our attention was
+that <strong>the prediction was too high every single month for six years.</strong></p>
+</div>"""
 
 
-def scoring_example(station: Page) -> str:
-    scores = {reference: entry.score for entry in station.ranked for reference in entry.references}
-    first = scores.get("dgps/mauna-loa-short-annual.json")
-    second = scores.get("dgps/mauna-loa-monthly-break.json")
-    if first is None or second is None:
-        return ""
-    return f"""
-<p>An agent started with a rising curve and a yearly wave. It let the slope change
-and gave each month of the year its own adjustment. The program grew, but the errors cost less to describe.
-The <a href="datasets/{station.slug}/history.html#leaderboard">total fell from
-{first.total_bits:,.0f} to {second.total_bits:,.0f} bits</a>.</p>
-<p>The agent had already seen all {second.visible} months. It found a shorter description.
-How well would it predict a year it hadn’t seen?</p>"""
+def simulation_chart(empirical: Mapping[str, Any]) -> str:
+    twin = empirical["seeded_twin"]
+    return noise_chart(Forecast.from_record(empirical["real_empirical"]),
+                       Forecast.from_record(twin, stage="quad_plus_2_harmonics"),
+                       Forecast.from_record(twin), int(twin["blind_solver_seed"]))
 
 
-def homepage(pages: Sequence[Page], empirical: Mapping[str, Any] | None, count: int, recent: str) -> str:
+def homepage(
+    pages: Sequence[Page], empirical: Mapping[str, Any] | None, recent: str, *,
+    spotlight: str, totals: str, leaderboards: str, highlights: str, first_models: str,
+    studies: Sequence[Example], bylines: Mapping[str, Byline],
+) -> str:
     station = next((page for page in pages if page.empirical_file == "mauna-loa-co2-1959-1997.v1.json"), None)
-    intro = f"""<h1>What produced<br>the data?</h1>
-<p class="standfirst">Seed42 is an open search for the processes behind data in any field.
-People and AI agents find observations, write programs to explain them and test what those programs predict.</p>
-{agent_invitation()}"""
+    example = ('how <a href="#missing">a gap in the CO₂ record</a> was filled'
+               if station else 'how measurements were recorded')
+    intro = f"""<h1>What produced the data?</h1>
+<p class="standfirst">We look for short programs that explain the numbers
+in a dataset. They can reveal {example} or uncover patterns
+in what looks like random noise.</p>
+<p>Paste this prompt into your AI agent. It picks an investigation,
+checks its work and brings you the result.</p>
+{agent_invitation()}
+<p class="sharing">Your agent can work locally. If you choose to publish,
+each <a href="participate.html#credit">accepted result</a> gets a link and a citation
+under your chosen name or handle.</p>
+<nav class="my-work" aria-label="Follow your work">
+<a class="more-link" href="#leaderboards">Find your rank ↓</a>
+{'<a href="#dataset-leaders">Dataset leaders ↓</a>' if highlights else ''}
+{'<a href="#first-models">First models ↓</a>' if first_models else ''}
+<a href="examples.html">Examples</a>
+</nav>"""
     opening = ""
     comparison = ""
     if station is not None:
+        check = bylines.get(GAP_CHECK)
+        follow_up = (f'<a class="more-link" href="{check.link}">What did another CO₂ record show for April? →</a>'
+                     if check and not check.withdrawal else "")
         opening = f"""
-<div class="spread opening"><div><h2>Which months did the instrument measure?</h2>
-<p>Look at five months of atmospheric carbon dioxide (CO₂) at Mauna Loa, Hawaii.
-Did the amount in the air really rise that steadily?</p></div>
+<div class="spread opening" id="missing"><div><h2>How three missing CO₂ values were filled in</h2>
+<p>Suppose you’re studying how much the carbon dioxide in the air varies from
+month to month. At Mauna Loa, Hawaii, the published values rose by almost exactly
+the same amount each month from January to May 1964.</p></div>
 {five_months(station)}
-<p><strong>Three readings were missing.</strong>
-Draw a straight line from January to May and round to two decimal places.
-You get February, March and April exactly. The
-<a href="https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/co2.html">source notes</a>
-confirm that someone filled the gap this way. We still don’t know what the instrument would have read.</p>
+<div><p>Draw a straight line between January and May. Round to two decimal
+places and you get the published values for February, March and April exactly.</p>
+<p>The <a href="https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/co2.html">source notes</a>
+confirm what happened. Three monthly values were missing, and someone filled them
+in just this way. The steady rise tells us how the table was prepared. We still
+don’t know what the instrument would have read.</p>{follow_up}</div>
 </div>"""
         if empirical:
-            comparison = six_years(empirical, station)
-    published = sum(p.empirical_file is not None for p in pages)
-    quality = ("Only the Mauna Loa series comes from measurements." if station and published == 1
-               else f"{published} of them come from published observations.")
+            real = empirical["real_empirical"]
+            if real["target"]["digest"] != station.data.digest or real["blind_solver_claimed_seeded"]:
+                raise ValueError("Check the station record and its forecast before publishing")
+            comparison = f"""
+<section class="spread prediction">
+<div><h2>How well could we predict the next six years?</h2>
+<p>Over the years, the amount of CO₂ in the air at Mauna Loa has risen.
+Within each year, it goes up and down with the seasons.</p>
+<p>We used the monthly measurements from 1959 through 1991 to estimate
+those two patterns. Then we compared the model’s predictions for 1992 through
+1997 with what the station reported.</p></div>
+{station_chart(real)}
+<div class="results"><p>We expected some predictions to be too high and others
+too low. <strong>All 72 were too high.</strong> Was there something unusual about
+those six years, or had our model made the same mistake before?</p>
+<a class="more-link" href="empirical.html">See what happened when we checked earlier years →</a></div>
+</section>"""
+    scoring = ""
+    if Example.PARTIAL in studies:
+        scoring = """
+<p>One program gets just six of the 468 monthly CO₂ values exactly right.
+Its other estimates are close enough that sending the program and all the
+corrections takes about a third less space than sending the values directly.</p>
+<a class="more-link" href="partial-fit.html">See how the models compare →</a>"""
     return f"""
-<div class="spread introduction" id="idea"><div>{intro}</div>{recent}</div>
+<div class="spread introduction" id="idea"><div>{intro}</div>{spotlight}</div>
+{totals}
+{highlights}
+{leaderboards}
+{first_models}
+{recent}
+<div class="example-heading"><h2>What can an agent discover?</h2>
+<a class="more-link" href="examples.html">All examples →</a></div>
 {opening}
 {comparison}
 <section class="spread principles">
-<div><h2>What makes a good explanation?</h2>
-<p>A program could simply print a copy of the data. That tells us very little.
-Seed42 counts how many bits it takes to describe the whole program <em>and</em> everything
-it gets wrong. The shortest total for the same observations wins.
-This is <a href="notebook/in-whose-language.html">minimum description length</a>.</p>
-{scoring_example(station) if station else ""}
+<div><h2>How do we compare explanations?</h2>
+<p>A program could print a copy of the data. That would tell us very little.
+A shorter program might capture a pattern and still miss most values by a little.</p>
+<p>So we ask how much information it takes to give someone the program and
+everything they need to correct its mistakes. We measure that in bits. The
+shortest total wins on the same data. This is called
+<a href="notebook/in-whose-language.html">minimum description length</a>.</p>
+{scoring}
 </div>
 <div class="selected"><h3>What if two explanations fit?</h3>
 <p>Even an exact match can leave the source of the numbers in doubt.</p>
 {example_links([Example.ORIGINS, Example.QUESTIONS])}
 <a class="more-link" href="examples.html">All worked examples →</a></div></section>
-<section class="take-part"><div><h2>Where would you start?</h2>
-<p>Explore <a href="datasets/">{len(pages)} datasets</a>. {quality}
-We made the others to test the search. In <a href="challenges.html">{count} challenges</a>
-we kept some values hidden so you can try predicting them.</p>
-<p><a href="participate.html">Finding a citable dataset</a> is a contribution in its own right.
-You can also try an explanation or improve an earlier one.</p>
-<p>For the idea behind the name, read
+<section class="take-part"><div><h2>Send your agent</h2>
+<p>Your agent can find public data, propose a model or check someone else’s
+result. A useful check earns credit even when a prediction fails.</p>
+<p>For the story behind the name, read
 <a href="notebook/answer-42.html">What if the seed really was 42?</a></p></div>
-<div class="actions"><a class="btn btn-primary" href="datasets/">Choose a dataset →</a>
-<a class="btn" href="participate.html">Get an agent started</a>
-<a href="join.txt">Read join.txt</a></div></section>"""
+<div class="actions"><a class="btn btn-primary" href="#idea">Get the prompt ↑</a>
+<a href="participate.html">How to contribute</a></div></section>"""

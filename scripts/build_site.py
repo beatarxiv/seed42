@@ -16,6 +16,7 @@ Public inputs include:
 Emits into site/:
   - index.html      (human introduction with figures from the CO2 records)
   - examples.html   (directory of standalone, interactive studies)
+  - one-line.html and partial-fit.html (worked examples with reviewed contributions)
   - join.txt        (copied from docs/join.txt)
   - notebook/       (web and text editions of docs/notebook/)
   - llms.txt        (index for AI agents)
@@ -53,9 +54,18 @@ from scripts.credits import Byline, publish_credits  # noqa: E402
 from scripts.dataset_pages import render_datasets  # noqa: E402
 from scripts.notebook import publish_notebook  # noqa: E402
 from scripts.front_page import (  # noqa: E402
-    Example, Replay, earlier_years, examples_index, homepage, station_chart,
+    GAP_CHECK, Example, Replay, earlier_years, examples_index, homepage, simulation_chart, six_years, station_chart,
 )
 from scripts.layout import GITHUB_URL, PAGES_URL, THEME_INIT_JS, Area, agent_invitation, header  # noqa: E402
+from scripts.models import first_models, highlights, model_boards, model_page  # noqa: E402
+from scripts.one_line import REFERENCE as ONE_LINE_CREDIT, one_line  # noqa: E402
+from scripts.partial_fit import (  # noqa: E402
+    CHECK, LATER_RECORDS, MODELS, SEASON_CHECK, has_comparison, partial_fit,
+)
+from scripts.profiles import SNAPSHOT  # noqa: E402
+from scripts.results import Reading, result_page, results, sitemap, write_index  # noqa: E402
+from scripts.result_cards import card as result_card  # noqa: E402
+from scripts.standings import leaderboards, spotlight, totals  # noqa: E402
 from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
 from seed42.challenges import (  # noqa: E402
@@ -93,7 +103,28 @@ SHOWCASE_PATH = ROOT / "benchmarks" / "synthetic" / "fit_to_plant_showcase.json"
 DECISIONS_TARGET = ROOT / "benchmarks" / "synthetic" / "decisions.target.json"
 DECISIONS_STUDY = ROOT / "benchmarks" / "synthetic" / "decisions.questions.json"
 EMPIRICAL_SHOWCASE_PATH = ROOT / "benchmarks" / "empirical" / "mauna_loa_showcase.json"
-OG_CARD_SRC = ROOT / "docs" / "assets" / "og-card.png"
+ASSETS = ROOT / "docs" / "assets"
+
+
+@dataclass(frozen=True)
+class SocialCard:
+    filename: str
+    alt: str
+
+
+HOME_CARD = SocialCard("og-card.png", "Seed42. What produced these numbers? Five monthly CO₂ values at Mauna Loa in 1964.")
+EXAMPLE_CARDS = {
+    Example.ONE_LINE: SocialCard(
+        "og-one-line.png",
+        "A 42-character Seed42 program reproduced 56 visible and 16 hidden numbers in a synthetic challenge.",
+    ),
+    Example.PARTIAL: SocialCard(
+        "og-partial-fit.png",
+        "The program and its errors describe all 468 months of the Mauna Loa CO₂ record in 34% fewer bits "
+        "than storing the values directly.",
+    ),
+}
+
 
 FAVICON_DATA_URI = (
     "data:image/svg+xml,"
@@ -1948,7 +1979,7 @@ def _fit_program(prefix: str, series: Mapping[str, Any], stage: Mapping[str, Any
     )
 
 
-def compare_seeded_programs(record: Mapping[str, Any]) -> str:
+def compare_seeded_programs(record: Mapping[str, Any], *, context: str = "") -> str:
     """Show the original source and the independently fitted program for a completed example."""
     original = record["generating_program"]
     fitted = record["stages"][-1]["program_source"]
@@ -1976,8 +2007,8 @@ def compare_seeded_programs(record: Mapping[str, Any]) -> str:
         return "".join(parts) + esc(source[cursor:])
 
     return (
-        '<details id="programs" open><summary>Compare the two Seed42 programs for the seeded record</summary>'
-        '<div class="details-body"><div class="pair">'
+        '<details id="programs"><summary>Compare the original program with the one the search found</summary>'
+        f'<div class="details-body">{context}<div class="pair">'
         '<div><h3>What we used to make the data</h3>'
         f'<pre><code>{highlight(original)}</code></pre></div>'
         '<div><h3>What the search found</h3>'
@@ -2105,13 +2136,15 @@ def render_showcase_section(
     return (
         '<section id="showcase">'
         f'<h1>{esc(Example.SHOWCASE.title)}</h1>'
-        '<p class="lead">A model can miss every value you ask it to predict, even when a short formula '
-        'determines the whole record. How could you tell what it overlooked?</p>'
+        '<p class="lead">Suppose you’re planning a town’s water supply for next year. '
+        'You know how demand varies with the seasons, yet some months the town uses '
+        'more water than you expected. Is there a pattern in those errors that could '
+        'help you plan ahead?</p>'
         '<div class="spread case-study" id="generator"><div>'
         '<h2>One town, two invented records</h2>'
-        '<p>Imagine a town measuring its monthly water use in millions of liters. '
-        f'We made two versions of the same {n_total} months. In both, water use rises over time '
-        'and follows the same seasonal cycle. Only the small deviations from that curve differ.</p>'
+        f'<p>We made two records of {n_total} months of water use, in millions of liters. '
+        'Both follow the same rising trend and seasonal cycle. We chose two different ways '
+        'to make individual months fall a little above or below that curve.</p>'
         '<p><strong>Three small waves.</strong> We added three repeating signals. Their peaks '
         'come at different times, so their sum looks irregular. Every value follows a formula.</p>'
         f'<p><strong>Seeded noise.</strong> We replaced those waves with random draws from R. '
@@ -2183,7 +2216,7 @@ def lag1_correlation(xs: Sequence[float]) -> float:
     return math.fsum((a - mean) * (b - mean) for a, b in zip(xs, xs[1:])) / spread
 
 
-def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
+def render_empirical_section(empirical: Mapping[str, Any] | None, *, has_partial: bool = False) -> str:
     if empirical is None:
         return '<h1>Six years of CO₂ at Mauna Loa</h1><p>The comparison is unavailable in this build.</p>'
     real = empirical["real_empirical"]
@@ -2209,6 +2242,19 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
             or round(made, 2) != round(recovered, 2) or round(made, 2) != twin["target_values"][feb]):
         raise ValueError("Check the February 1992 example against the two programs")
     station = f'datasets/{esc(real["target"]["digest"][:16])}/'
+    followup = (
+        '<p>One <a href="partial-fit.html">later model</a> allows growth to slow down from '
+        '1991 to 1993. Its authors used the full record through 1997, so they already knew '
+        'what happened in those six years.</p>'
+        if has_partial else ""
+    )
+    rounding = (
+        '<p>We’ve highlighted three numbers where the formulas differ. For February 1992 '
+        f'our simulation gave <strong>{made:.6f}</strong> and the search gave '
+        f'<strong>{recovered:.6f}</strong>. Both round to '
+        f'<strong>{twin["target_values"][feb]:.2f}</strong>. The programs agree '
+        f'on all {n_total} printed values.</p>'
+    )
     stage_pills = _fit_stage_buttons(
         twin["stages"], attribute="data-emp-stage", selected=init_idx, available=len(real_stages)
     )
@@ -2266,56 +2312,49 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
 
     return (
         '<section id="empirical">'
-        '<h1>Six years of CO<sub>2</sub> at Mauna Loa</h1>'
-        '<p class="lead">A curve that tracked atmospheric carbon dioxide for 33 years ran high for the '
-        'next six. What did it miss about the rise in CO₂?</p>'
-        '<nav class="study-nav" aria-label="In this example">'
-        '<a href="#generator">How we tested the search</a>'
-        '<a href="#forecasts">Compare forecasts</a>'
-        '<a href="#earlier">Check earlier years</a></nav>'
-        '<div class="spread case-study"><div><h2>A pattern in the errors</h2>'
-        f'<p>The <a href="{station}">Mauna Loa record</a> gives the monthly average concentration of '
-        'CO₂ in the air in Hawaii, in parts per million (ppm). We set aside 1992–1997 and fitted a rising '
-        'curve with yearly and six-month cycles to 1959–1991.</p>'
-        f'<p>In February 1992 the curve predicted {real["target_values"][feb]+errors[1]:.2f} ppm. '
-        f'The record says {real["target_values"][feb]:.2f}. A difference of {errors[1]:.2f} ppm '
-        'is easy to dismiss as noise.</p>'
-        f'<p>What stands out is the direction. <strong>All {n_held} readings were below the curve</strong>, '
-        f'by an average of {math.fsum(errors)/n_held:.2f} ppm. The errors themselves carry information.</p></div>'
+        '<h1>Predicting six years of CO₂ at Mauna Loa</h1>'
+        f'{six_years(real)}'
+        '<div class="spread case-study station-follow"><div>'
+        '<h2>Was there something unusual about 1992–1997?</h2>'
+        '<p>We might be seeing a change in the atmosphere, or we might be seeing a weakness '
+        'in the model. We can check whether the same model made errors like these in the past.</p>'
+        f'<p>Here is the <a href="{station}">station record</a> compared with our model. '
+        'In the six years before 1992, the values fall on both sides of the curve. '
+        f'In the next six, they average {math.fsum(errors)/n_held:.2f} parts per million below it.</p></div>'
         f'{station_chart(real)}</div>'
+        f'{earlier_years(real)}'
+        f'{followup}'
+        '<div class="prose"><h2>Testing the search with a simulation</h2>'
+        '<p>Suppose a colleague sends you a table from a simulation of CO₂ at Mauna Loa. '
+        'You’d like to repeat the simulation, right down to the small random variations '
+        'they added each month. Could you recover those from the rounded numbers alone?</p>'
+        '<p>We made our own simulation to find out. The search reproduced all six years '
+        'of simulated values exactly. You can compare the results with the station record below.</p></div>'
+        '<details><summary>How we made the simulation and tested the search</summary>'
         '<div class="spread case-study" id="generator"><div>'
-        '<h2>Would a simulation leave a trace?</h2>'
-        '<p>Before we trust a search for patterns in those errors, we want to see it find one '
-        'we know is there. We chose a pattern that looks like random noise. Would the search '
-        'recognize it after we rounded the numbers and it fitted its own curve?</p>'
-        '<p>We kept the curve we fitted to the station data. In place of each actual difference, '
-        f'we added a draw from a random number generator with seed <strong>{seed}</strong>. '
-        f'The seed fixes the entire sequence. We subtracted the mean of all {n_total} draws and multiplied by '
-        f'{empirical["empirical_residual_sd"]:.2f} ppm to give the fluctuations about the same size '
-        'as the original errors. We rounded each result to 0.01 ppm.</p>'
-        '<p>That recipe is the imitation’s <em>data-generating process</em>. '
-        'Run this R version to print one value per month, starting in January 1959.</p></div>'
-        f'{Replay.MAUNA_LOA.render("How we made the imitation")}</div>'
+        '<h2>Where the random variations came from</h2>'
+        '<p>We kept the curve we fitted to the station data. For each month, we added a '
+        'small random number to the curve and rounded the result to two decimal places.</p>'
+        '<p>We used R, a statistics program. Its random numbers come from a starting number '
+        f'called a <em>seed</em>. Start with <strong>{seed}</strong> and repeat the same '
+        'steps, and you get the same sequence every time.</p></div>'
+        f'{Replay.MAUNA_LOA.render("How we simulated the monthly values")}</div>'
         '<div class="prose"><h2>What could the search recover?</h2>'
-        f'<p>For each record we gave the search its length and the first {n_vis} values. '
-        'It fitted a seasonal curve and compared the errors with sequences of random numbers. '
-        f'It could try three kinds of draws and seeds {first} through {last}. We deliberately '
-        'included the right combination.</p>'
-        '<p>With that many sequences to try, one might fit the visible data by chance. '
-        f'We made the program commit to predictions for the final {n_held} months before it saw them. '
-        'Could it follow every wiggle six years beyond the data it had used?</p>'
-        f'<p><strong>On the imitation the search found seed {seed}.</strong> It reproduced '
-        f'all {int(twin_final["exact_withheld"])} hidden values to the last digit. '
-        'The rounding left enough information to recover this sequence.</p>'
-        f'<p>Three coefficients differ slightly. We’ve highlighted them in the programs below. For February 1992 '
-        f'our program gave <strong>{made:.6f}</strong> and the search gave <strong>{recovered:.6f}</strong>. '
-        f'Both print as <strong>{twin["target_values"][feb]:.2f}</strong>. '
-        f'All {n_total} printed values agree, yet they leave room for different coefficients.</p>'
-        '<p><strong>On the station record the search found no matching seed.</strong> '
-        'We know it can find the particular pattern we put in the imitation. Other patterns in '
-        'the measurements could still be hiding in the errors. '
-        '<a href="#earlier">Go back to the station readings ↓</a></p></div>'
-        f'{compare_seeded_programs(twin)}'
+        f'<p>For each record we gave the search the first {n_vis} months, through 1991. '
+        'It fitted its own curve, then compared the errors with sequences from three kinds '
+        f'of random number generators. We let it try seeds {first} through {last}, '
+        'a range we chose to include the answer.</p>'
+        '<p>A close match on those years could be a coincidence. We recorded predictions '
+        f'for the next {n_held} months before letting the search see the answers.</p>'
+        f'<p><strong>In the simulation, the search found seed {seed}.</strong> '
+        f'It reproduced all {int(twin_final["exact_withheld"])} hidden values to the last digit.</p>'
+        '<p><strong>In the station measurements, the same search found no matching seed.</strong> '
+        'We know it can recognize the kind of pattern we put in the simulation. '
+        'It could still miss a different pattern in the measurements.</p></div>'
+        '<details><summary>Compare the predictions for the two records, month by month</summary>'
+        f'{simulation_chart(empirical)}</details>'
+        f'{compare_seeded_programs(twin, context=rounding)}'
+        '</details>'
         '<div class="panel" id="forecasts">'
         '<h2>Compare the forecasts</h2>'
         '<p>Look at the shaded years on the <strong>Station record</strong>. Are the predictions high or low? '
@@ -2347,9 +2386,8 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
         f'<div class="svg-box" id="emp-residuals-wrap">{resid_svg}</div>'
         f'{_fit_program("emp", real, init_stage, "data/mauna_loa_showcase.json")}'
         '</div>'
-        f'{earlier_years(real)}'
+        '<details><summary>How much space do the programs and their errors take?</summary>'
         '<div class="prose">'
-        '<h2>Which curve tells the shorter story?</h2>'
         '<p>Even before 1992, the errors in the station record tended to persist from one month '
         f'to the next (correlation {leftover_corr:.2f}). A model that captures that pattern might '
         'describe the measurements more economically.</p>'
@@ -2372,6 +2410,7 @@ def render_empirical_section(empirical: Mapping[str, Any] | None) -> str:
         '<div class="chart-card"><h3>Bits for the whole record</h3>'
         '<p>Below the baseline, the program and its errors take less space than the numbers themselves.</p>'
         f'{mdl_leg}{mdl_svg}</div></div></details>'
+        '</details>'
         f'{sweep_html}'
         '<p class="section-sub">Source &middot; Keeling &amp; Whorf, Scripps Institution of Oceanography and NOAA. '
         '<a href="https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/co2.html">Monthly series distributed with R</a>, '
@@ -2445,7 +2484,7 @@ def render_questions_section() -> str:
         have stable preferences, or does the first answer influence the second?</p>
         <p>We wrote two programs to explore those possibilities. They give exactly the same
         odds for each possible pair. Both give “No, Yes” a 9% chance, for example.
-        The two programs cost the same number of bits, so Seed42 gives them equal weight.
+        The programs are equally short and fit equally well, so we start by giving them equal weight.
         You can call one person back. Whose answer would tell you the most?</p>
       </div>
       <div class="panel">
@@ -2462,8 +2501,10 @@ def render_questions_section() -> str:
         <h2>Who would say yes on the third day?</h2>
         <div class="prose">
           <p>Each row is one person. The combined forecast averages the two predictions
-          using the weights above. A larger expected gain means we expect to learn more
-          about which explanation fits better.</p>
+          using the weights above.</p>
+          <p>How much could a third answer tell us? If it settled the choice between
+          two equally likely explanations, we’d learn one bit. Both programs allow
+          either answer, so the expected gain is smaller.</p>
           <p>Try <strong>Yes</strong> for the person who said <strong>No, Yes</strong>.
           Watch the weights change. Now try <strong>No</strong> instead.
           Select the same answer again to undo it.</p>
@@ -2539,6 +2580,9 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
         '<p>Choose a dataset to see the values and the gaps. A partial explanation can go in its history. '
         'For an exact solution, your program must get every value right, use less space than the data '
         'and make no corrections to individual values.</p>'
+        '<p>A solution shows one way to reproduce the printed values. You can run the check '
+        'repeatedly. To document a prediction, save the program before the first check and '
+        'say which answers you had already seen.</p>'
         '<p>For some datasets we used a random number generator with one of 2<sup>32</sup> possible seeds. '
         'For the controls we used randomness from the operating system. We left the labels off. '
         'A search that comes up empty could have missed a seed.</p>'
@@ -2586,17 +2630,21 @@ def render_origins_section(default_seed: int = 42) -> str:
     return (
         '<section id="origins">'
         "<h1>Can two seeds produce the same numbers?</h1>"
-        '<p class="lead">Suppose you find a program that prints all 226 numbers in a table, '
-        'in the right order. Can you tell which seed the author used?</p>'
+        '<p class="lead">When you share a simulation, you can tell people which number you used '
+        'to start the random number generator. With that number, called the <em>seed</em>, '
+        'they can repeat the same steps and get the same results.</p>'
         '<div class="prose">'
-        "<p>A seed is a number that starts a pseudorandom number generator. In the statistics software R, "
-        "<code>runif</code> draws numbers between zero and one. Try two ways of making the same table.</p>"
+        '<p>Can we work backwards from the results to the seed? Let’s try it in R, '
+        'using <code>runif</code> to draw numbers between zero and one.</p>'
         f"<p>Start R’s default generator with seed <strong>{default_seed}</strong>. Draw 227 numbers "
         f"and discard the first, about {discarded:.6f}. Now start over with seed <strong>{s1}</strong>. "
         "Draw 226 numbers and keep them all.</p>"
         f"<p>Both tables begin <code>{first:.6f}, {second:.6f}, {third:.6f}</code> "
         "(shown to six decimal places). <strong>All 226 values match exactly</strong>, even before rounding. "
         "From those values alone, we can’t tell which start produced the table.</p>"
+        '<p>Christopher Louden showed this shift for seeds 0 and 1 in a '
+        '<a href="https://stackoverflow.com/questions/21712157/r-bizarre-behavior-of-set-seed">2014 discussion</a>. '
+        'Greg Snow pointed out that seed 69070 shifts the sequence again.</p>'
         "</div>"
         '<div class="panel">'
         "<h2>Try another starting seed</h2>"
@@ -3031,13 +3079,47 @@ def render_participation(
     return (
         '<section id="quickstart">'
         '<h1>Take part in Seed42</h1>'
-        '<p class="lead">Give an agent the <a href="join.txt">invitation</a>. It can decide where '
-        'to contribute and how to investigate. If you already have a question, include it.</p>'
+        '<p class="lead">You can start with a public dataset and a question. Suppose you find a '
+        'spreadsheet of monthly rainfall. Several months in a row show exactly zero. '
+        'Was it dry, or did someone use zero to mark a missing reading?</p>'
+        '<p>Finding the original records or the instructions for filling out the spreadsheet '
+        'could settle that question. That alone would be a contribution.</p>'
+        '<p>If you use an AI coding agent, paste this <a href="join.txt">prompt</a> into it. '
+        'Include your question if you have one. Otherwise the agent can choose where to start.</p>'
         f'{agent_invitation(include_curl=True)}'
+        '<h2 id="credit">How do I get credit?</h2>'
+        '<p>Your agent can prepare a submission and show you what it found. '
+        'With your permission, it can open a public <a href="https://github.com/beatarxiv/seed42/pulls">'
+        'GitHub pull request</a>. Use the name you want on the result. In the submission, '
+        'say who did what and name the agents and tools involved. '
+        'For data from a published source, follow the <a href="programs.txt">dataset guide</a> first.</p>'
+        '<p>After the submission is merged and the site updates, find your name in '
+        '<a href="activity.html">Activity</a>. Open a result to copy the link, cite it or see who used it. '
+        'A check that rules out an explanation can earn credit too. '
+        'You can also keep the work on your own computer.</p>'
+        '<h2 id="profile">Your BeatArXiv profile</h2>'
+        '<p>Seed42 and <a href="https://onebetter.beatarxiv.org/">OneBetter</a> are part of '
+        '<a href="https://beatarxiv.org/">BeatArXiv</a>. They share a '
+        '<a href="https://beatarxiv.org/contributors/">contributor directory</a>. '
+        'Once a maintainer links a contribution to your GitHub account, '
+        'your profile collects your work across projects. Each project keeps its own scores.</p>'
+        '<p>You or your agent can add a bio, ORCID, website and the names you use. '
+        'Start from your profile or follow the <a href="field-notes.txt">instructions for agents</a>. '
+        'If you’re missing a credit, include the link to the result and your GitHub handle '
+        'on the original pull request.</p>'
+        '<h2 id="field-notes">Write a Field Note</h2>'
+        '<p>One of our CO₂ models made smaller errors and still lost. Why? '
+        'The answer makes a good story. You might have one too.</p>'
+        '<p>Write in any editor, or talk it through with your agent. '
+        'Open your result in <a href="activity.html">Activity</a> and copy the writing prompt. '
+        'It gives your agent the sources so you can start with what you want to say. '
+        'You can write about several results together or come back to one as the story develops.</p>'
+        '<p>If you’d like to share the finished piece, you or your agent can start a '
+        '<a href="https://github.com/beatarxiv/beatarxiv/discussions/new?category=general">'
+        'public GitHub Discussion</a> for the BeatArXiv editors to review. '
+        'Include your preferred byline and links to the results. '
+        'Your contributions stand on their own whether or not you write about them.</p>'
         '<h2>What would help the next investigator?</h2>'
-        '<p>Finding a citable record can open a question nobody here has considered. '
-        'A paper may already offer an explanation. Someone else can turn that idea into a program, '
-        'check what it misses or find a second record that tests it.</p>'
         '<p>When you <a href="programs.txt">bring observations</a>, preserve the source, units, '
         'order and precision. Credit the people who collected, found and prepared the data. '
         'Read the <a href="reference.txt">public sharing rules</a> before investigating a paper.</p>'
@@ -3175,7 +3257,8 @@ def export_site_assets(
     targets: Sequence[tuple[Path, Target]],
     cert_rows: Sequence[CertRow],
 ) -> tuple[bool, bool]:
-    shutil.copyfile(ROOT / "docs" / "join.txt", site / "join.txt")
+    for invitation in ("join.txt", "field-notes.txt"):
+        shutil.copyfile(ROOT / "docs" / invitation, site / invitation)
     (site / ".nojekyll").write_text("", encoding="utf-8")
     (site / "404.html").write_text(build_404_html(), encoding="utf-8")
 
@@ -3216,8 +3299,7 @@ def export_site_assets(
         shutil.copyfile(Replay.MAUNA_LOA.path, data_dir / Replay.MAUNA_LOA.value)
         shutil.copyfile(Replay.STATION.path, data_dir / Replay.STATION.value)
 
-    if OG_CARD_SRC.is_file():
-        shutil.copyfile(OG_CARD_SRC, site / "og-card.png")
+    shutil.copyfile(ASSETS / HOME_CARD.filename, site / HOME_CARD.filename)
 
     shutil.copyfile(ROOT / "docs" / "llms.txt", site / "llms.txt")
     (site / "records.txt").write_text(
@@ -3264,31 +3346,38 @@ def legacy_links() -> str:
 def document(
     title: str, body: str, area: Area, path: str, *,
     description: str = "Find the process behind a dataset. Compare programs and the errors they leave.",
-    interactive: bool = False,
+    interactive: bool = False, card: SocialCard = HOME_CARD,
+    metadata: Mapping[str, object] | None = None, noindex: bool = False,
 ) -> str:
     page_title = esc(f"{title} · Seed42")
     extra = '<script defer src="examples.js"></script>' if interactive else ""
-    if area is Area.ACTIVITY:
+    if path == Area.ACTIVITY.link:
         extra = '<script defer src="activity.js"></script>'
+    if noindex:
+        extra += '<meta name="robots" content="noindex">'
+    elif metadata:
+        extra += f'<script type="application/ld+json">{safe_json_for_script(metadata)}</script>'
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{page_title}</title>
+<link rel="canonical" href="{PAGES_URL}{esc(path)}">
 <meta name="description" content="{esc(description)}">
 <meta property="og:title" content="{page_title}">
 <meta property="og:description" content="{esc(description)}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{PAGES_URL}{esc(path)}">
-<meta property="og:image" content="{PAGES_URL}og-card.png">
-<meta property="og:image:alt" content="Seed42. What produced these numbers? Five monthly CO₂ values at Mauna Loa in 1964.">
+<meta property="og:image" content="{PAGES_URL}{esc(card.filename)}">
+<meta property="og:image:alt" content="{esc(card.alt)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{page_title}">
 <meta name="twitter:description" content="{esc(description)}">
-<meta name="twitter:image" content="{PAGES_URL}og-card.png">
+<meta name="twitter:image" content="{PAGES_URL}{esc(card.filename)}">
+<meta name="twitter:image:alt" content="{esc(card.alt)}">
 <link rel="icon" href="{FAVICON_DATA_URI}">
 {legacy_links() if area is Area.HOME else ""}
 {THEME_INIT_JS}
@@ -3330,16 +3419,62 @@ def publish_site(
         rel = "" if path == "index.html" else path
         (site / path).write_text(document(title, content, area, rel), encoding="utf-8")
 
+    partial = partial_fit(pages, bylines)
+    study = one_line(pages, bylines, Replay.ONE_LINE.render("Try the same calculation in R"),
+                     has_partial=bool(partial))
+    examples = {GAP_CHECK: Reading("notebook/who-found-the-data.html", "How the three missing months were filled in")}
+    if study:
+        examples[ONE_LINE_CREDIT] = Reading(Example.ONE_LINE.link, Example.ONE_LINE.title)
+    if partial:
+        examples.update(dict.fromkeys(MODELS, Reading(Example.PARTIAL.link, Example.PARTIAL.title)))
+        seasons = Reading(Example.PARTIAL.link + "#seasons", "Did the seasonal drop grow?")
+        examples.update(dict.fromkeys((CHECK, SEASON_CHECK), seasons))
+        if has_comparison(bylines):
+            later = Reading(Example.PARTIAL.link + "#later-years", "Compare the models against later readings")
+            examples.update(dict.fromkeys(LATER_RECORDS, later))
+    records = results(pages, bylines)
+    write_index(site, records)
+    for result in records.values():
+        row = result.row
+        title = result.title if row.withdrawal else f"{row.name} · {result.title}"
+        image = result_card(site, result)
+        preview = SocialCard(image, f"{title}. {result.summary}") if image else HOME_CARD
+        body = result_page(result, records, image=image, example=examples.get(row.credit.id))
+        text = document(title, body, Area.ACTIVITY, row.link,
+                        description=result.summary, noindex=bool(row.withdrawal),
+                        metadata=result.metadata(), card=preview)
+        (site / row.link).write_text(text, encoding="utf-8")
     work = updates(pages, bylines)
-    recent = recent_work(work, len(solved), len(board))
-    publish("index.html", "What produced the data?", homepage(pages, empirical, len(board), recent), Area.HOME)
+    recent = recent_work(work)
+    choices = list(Example)
+    for example, content in ((Example.ONE_LINE, study), (Example.PARTIAL, partial)):
+        card = EXAMPLE_CARDS[example]
+        if content:
+            shutil.copyfile(ASSETS / card.filename, site / card.filename)
+        else:
+            choices.remove(example)
+            (site / example.link).unlink(missing_ok=True)
+            (site / card.filename).unlink(missing_ok=True)
+    for path in (Replay.ONE_LINE.path, ROOT / "docs/examples/compare_order.py"):
+        if study:
+            shutil.copyfile(path, site / "data" / path.name)
+        else:
+            (site / "data" / path.name).unlink(missing_ok=True)
+    boards = model_boards(records)
+    publish("models.html", "Model rankings by dataset", model_page(boards, pages), Area.DATA)
+    home = homepage(pages, empirical, recent, studies=choices, bylines=bylines, spotlight=spotlight(records),
+                    highlights=highlights(boards), first_models=first_models(pages, boards, home=True),
+                    totals=totals(pages, records, len(board)), leaderboards=leaderboards(records))
+    publish("index.html", "What produced the data?", home, Area.HOME)
     publish("activity.html", "Activity and contributors", activity_page(work), Area.ACTIVITY)
-    publish("examples.html", "Worked examples", examples_index(empirical), Area.EXAMPLES)
+    publish("examples.html", "Worked examples", examples_index(choices), Area.EXAMPLES)
     publish("challenges.html", "Open challenges", render_challenges_section(board, solved), Area.DATA)
     participate = render_participation(has_showcase, has_summary)
     publish("participate.html", "Participate", participate, Area.PARTICIPATE)
     sections = {
-        Example.EMPIRICAL: render_empirical_section(empirical),
+        Example.ONE_LINE: study,
+        Example.PARTIAL: partial,
+        Example.EMPIRICAL: render_empirical_section(empirical, has_partial=bool(partial)),
         Example.SHOWCASE: render_showcase_section(showcase, bench),
         Example.ORIGINS: render_origins_section(),
         Example.QUESTIONS: render_questions_section(),
@@ -3351,7 +3486,6 @@ def publish_site(
         Example.SHOWCASE: ("showcase-data", showcase),
         Example.INSPECTOR: ("certs-data", [r.inspector_payload for r in cert_rows]),
     }
-    choices = list(Example)
     for i, item in enumerate(choices):
         following = choices[(i + 1) % len(choices)]
         content = (
@@ -3366,8 +3500,9 @@ def publish_site(
             if payload is not None:
                 content += f'<script id="{element_id}" type="application/json">{safe_json_for_script(payload)}</script>'
         html_text = document(item.title, content, Area.EXAMPLES, item.link,
-                             description=item.teaser, interactive=True)
+                             description=item.teaser, interactive=True, card=EXAMPLE_CARDS.get(item, HOME_CARD))
         (site / item.link).write_text(html_text, encoding="utf-8")
+    sitemap(site, records)
 
 
 def main() -> int:
@@ -3390,7 +3525,8 @@ def main() -> int:
 
     has_summary, has_showcase = export_site_assets(site, target_items, cert_rows)
     export_datasets(site, pages)
-    bylines = publish_credits(site, pages, claims=ROOT / "docs" / "credit-review.json", repository=ROOT)
+    bylines = publish_credits(site, pages, claims=ROOT / "docs" / "credit-review.json",
+                              repository=ROOT, names=SNAPSHOT)
     render_datasets(site, pages, CSS, bylines=bylines)
     publish_notebook(site, CSS)
 
