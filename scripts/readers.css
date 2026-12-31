@@ -6,12 +6,12 @@
 }
 body { font-size:1rem; }
 main, footer, .topbar-inner { max-width:var(--measure); padding-inline:clamp(1.1rem,4.6vw,3.5rem); }
-body .topbar-inner { max-width:var(--measure); flex-wrap:nowrap; min-height:4.5rem; gap:1rem; }
+body .topbar-inner { max-width:var(--measure); min-height:4.5rem; gap:1rem; }
 .topbar { background:var(--bg); backdrop-filter:none; border-color:var(--line-strong); }
 .brand { font-family:var(--book); font-weight:bold; font-size:1.8rem; letter-spacing:-.052em; gap:.55rem; }
 .brand svg, .brand span span, main a, footer a { color:var(--acc); }
 .brand svg { margin-top:-.23rem; }
-body .nav { display:flex; justify-content:center; gap:clamp(.4rem,2.1vw,1.6rem); flex-wrap:nowrap; }
+body .nav { display:flex; justify-content:center; gap:clamp(.4rem,2.1vw,1.6rem); }
 body .nav a { position:relative; color:var(--fg); font-size:.94rem; padding:.55rem 0; }
 .nav a[aria-current], .nav a:hover { background:none; color:var(--acc); text-decoration:underline; text-underline-offset:.4rem; }
 .utilities, footer nav { display:flex; gap:1.2rem; align-items:center; flex-wrap:wrap; }
@@ -24,7 +24,8 @@ body .nav a { position:relative; color:var(--fg); font-size:.94rem; padding:.55r
 :focus-visible { outline:3px solid var(--acc); outline-offset:4px; }
 .skip-main { position:absolute; top:-100vh; left:1rem; background:var(--bg); padding:1rem; z-index:45; }
 .skip-main:focus { top:1rem; }
-main, section, [id] { scroll-margin-top:5.3rem; }
+/* Leave room for the sticky header when tabbing between columns or back up a page. */
+main, section, [id], main :focus-visible, footer :focus-visible { scroll-margin-top:5.3rem; }
 main { padding-top:clamp(2rem,5vw,3.7rem); }
 main h1, main h2 { font-family:var(--book); text-wrap:balance; font-weight:500; }
 main h1 { font-size:clamp(2.35rem,5.2vw,3.6rem); line-height:1.06; margin:.4rem 0 1.25rem; }
@@ -172,13 +173,20 @@ footer nav { gap:1.3rem; }
   .lines-key .units { width:auto; margin-left:auto; }
   .paper-figure text { font-size:20px; }
   .paper-figure .value { font-size:22px; }
-  body .topbar-inner { display:grid; grid-template-columns:1fr auto; gap:.2rem; padding-block:.6rem .35rem; }
-  .utilities { justify-self:end; }
-  body .nav { grid-row:2; grid-column:1/-1; justify-content:space-between; }
-  body .nav a { padding:.32rem 0; font-size:clamp(.8rem,3.8vw,.97rem); }
+}
+/* Let the reader's font size determine when the header needs another row. */
+@media (max-width:49.375em) {
+  body .topbar-inner { gap:.2rem; padding-block:.6rem .35rem; }
+  .utilities { margin-left:auto; }
+  body .nav { order:1; flex-basis:100%; justify-content:space-between; }
+  body .nav a { padding:.32rem 0; font-size:clamp(.79rem,3.41vw,.97rem); }
   .topbar { position:static; }
   .topbar .brand { font-size:1.55rem; }
-  [id] { scroll-margin-top:1rem; }
+  [id], main :focus-visible, footer :focus-visible { scroll-margin-top:1rem; }
+}
+@media (width < 22.5em) {
+  body .nav { gap:0 .45rem; justify-content:center; }
+  body .nav a { flex:0 0 30%; font-size:.89rem; text-align:center; padding-block:.39rem; }
 }
 @media (max-width:480px) {
   .agent-invite { padding:.85rem; }
@@ -255,10 +263,6 @@ footer nav { gap:1.3rem; }
   .activity-layout #contributors a .agent-line { display:inline; }
   .recent .work-links { justify-content:flex-start; gap:.45rem 1.15rem; }
   .work-heading h2 { font-size:1.75rem; }
-  body .nav a { font-size:clamp(.79rem,3.41vw,.97rem); }
-}
-@media (max-width:380px) {
-  body .nav { flex-wrap:wrap; gap:0 .8rem; justify-content:center; }
 }
 
 /* A published program, compared with three small changes. */
