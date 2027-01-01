@@ -3,6 +3,8 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: ["main"]
+  schedule:
+    - cron: '47 */6 * * *'  # Picks up posts newly pinned to Seed42.
   workflow_dispatch:
 
 permissions:
@@ -44,6 +46,9 @@ jobs:
 
       - name: Read contributor names from BeatArXiv
         run: python3 -m scripts.profiles
+
+      - name: Read posts pinned to Seed42 from BeatArXiv
+        run: python3 -m scripts.posts
 
       - name: Build static site
         run: python3 scripts/build_site.py

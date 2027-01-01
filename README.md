@@ -161,6 +161,10 @@ to refresh these from [profiles.json](https://beatarxiv.org/profiles.json).
 The Pages build does this before rendering and uses the saved names if the
 hub is unavailable. Only reviewed handles enter the snapshot.
 
+The notebook also lists [BeatArXiv posts](https://beatarxiv.org/notes/) whose
+authors pinned them to Seed42. `python3 -m scripts.posts` refreshes
+[pinned-posts.json](docs/pinned-posts.json) the same way.
+
 New records appear automatically. With full Git history, the build uses the
 date the record first reached the branch. Shallow checkouts and archives
 omit dates they cannot establish. In the optional `publications` list, a
