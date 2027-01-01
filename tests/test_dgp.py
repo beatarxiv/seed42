@@ -12,7 +12,9 @@ from zipfile import ZipFile
 import pytest
 
 from scripts.activity import updates
-from scripts.build_site import render_challenges_section
+from scripts.build_site import (
+    EMPIRICAL_SHOWCASE_PATH, evaluate_certificates, load_empirical_data, load_synthetic_targets, render_challenges_section,
+)
 from scripts.credits import DatasetRole, Kind, Status, publish_credits
 from scripts.dataset_pages import render_datasets
 from scripts.profiles import SNAPSHOT
@@ -23,8 +25,13 @@ from scripts.standings import standings
 from scripts.submissions import submissions
 from seed42.archive import Coding
 from seed42.certificate import load_certificate
-from seed42.challenges import SUBMISSIONS_DIR, BoardEntry, best_solutions, load_board, load_solution, withheld_digest
-from seed42.dgp import DGP, MAX_RECORD_BYTES, Dataset, DGPError, Note, load_dgp, load_note, parse_dgp, score_dgp
+from seed42.challenges import (
+    SUBMISSIONS_DIR, BoardEntry, Rejection, best_solutions, grade_solution, load_board, load_solution, withheld_digest,
+)
+from seed42.dgp import (
+    CATALOG_SCHEMA, DGP, MAX_RECORD_BYTES, NOTE_CHECK_SCHEMA, WITHHELD_CHECK_SCHEMA,
+    Dataset, DGPError, Note, NoteErrorKind, load_dgp, load_note, main as dgp_main, parse_dgp, score_dgp,
+)
 from seed42.plant import PlantSpec, make_plant_from_program
 from seed42.program import parse_program
 from seed42.score import ResidualFamily
@@ -734,3 +741,206 @@ def test_challenges_page_puts_open_first_and_links_solved_results(tmp_path: Path
             assert (tmp_path / res.row.link).is_file()
             assert res.row.signature in html
             assert f"activity.html#{res.anchor}" in parsed.hrefs
+
+
+def test_offline_scorer_workflow_in_isolated_directory(tmp_path: Path) -> None:
+    store, target_items = load_synthetic_targets()
+    cert_rows = evaluate_certificates(store, target_items)
+    empirical = load_empirical_data(EMPIRICAL_SHOWCASE_PATH)
+    board = load_board()
+    solutions = [(p, load_solution(p, board=board)) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))]
+    best_solutions(board, [sol for _, sol in solutions])
+    pages = collect_pages(
+        target_items,
+        [(r.cert_path, r.cert, r.verdict) for r in cert_rows],
+        board,
+        solutions,
+        empirical,
+    )
+
+    site_a = tmp_path / "site-a"
+    site_b = tmp_path / "site-b"
+    site_a.mkdir()
+    site_b.mkdir()
+    export_datasets(site_a, pages)
+    export_datasets(site_b, pages)
+
+    # Reproducible zipapp packaging: two clean builds produce byte-identical score.pyz.
+    scorer_bytes = (site_a / "score.pyz").read_bytes()
+    assert scorer_bytes == (site_b / "score.pyz").read_bytes()
+
+    # Spoiler-free check: no dgps/, notes/, challenges/submissions/, or prior solutions inside score.pyz.
+    with ZipFile(site_a / "score.pyz") as archive:
+        names = set(archive.namelist())
+        assert not any(
+            name.startswith(("dgps/", "notes/", "challenges/submissions/"))
+            or name.endswith(("history.json", "credits.json", "results.json"))
+            for name in names
+        )
+        assert json.loads(archive.read("challenges/open/manifest.json")) == json.loads(
+            (ROOT / "challenges/open/manifest.json").read_text(encoding="utf-8")
+        )
+        payloads = [archive.read(name) for name in names]
+        for spoiler in (
+            "dgps/mauna-loa-two-volcanoes-exp.json",
+            "notes/mauna-loa-score-check.json",
+            "Alexander Towell",
+            "23212383",
+        ):
+            assert not any(spoiler.encode("utf-8") in blob for blob in payloads)
+
+    # Copy only score.pyz into an empty isolated directory and run with python3 -I.
+    isolated = tmp_path / "isolated"
+    isolated.mkdir()
+    scorer = isolated / "score.pyz"
+    scorer.write_bytes(scorer_bytes)
+
+    def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", str(scorer), *args],
+            cwd=isolated,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # 1. --list returns every bundled dataset with storage baselines and zero prior-solution spoilers.
+    listed_proc = run_cli("--list")
+    assert listed_proc.returncode == 0, listed_proc.stderr
+    listed = json.loads(listed_proc.stdout)
+    assert listed["schema"] == CATALOG_SCHEMA
+    by_slug = {row["slug"]: row for row in listed["datasets"]}
+    assert len(by_slug) == len(pages)
+    arctic = by_slug["09461c5318f6225e"]
+    assert arctic["visible"] == 48 and arctic["hidden"] == 0 and arctic["challenge_id"] is None
+    assert arctic["storage"]["default_bytes"] == arctic["storage"]["default_bits"] // 8
+    open_row = by_slug["7cbfb81d6c275ce6"]
+    assert open_row["challenge_id"] == "open-3b4649fd"
+    assert (open_row["visible"], open_row["hidden"]) == (56, 16)
+    for forbidden in ("Alexander Towell", "mauna-loa-two-volcanoes", "solved", "programs"):
+        assert forbidden not in listed_proc.stdout
+
+    # 2. --dataset --program (with and without --params) matches draft.json to the exact bit and .s42 bytes.
+    expr = "7.0 - 0.08 * arange(48)"
+    draft_path = isolated / "arctic-draft.json"
+    draft_path.write_text(json.dumps(DGP(arctic["dataset"], "Scout", expr, (), "Linear trial.").record()), encoding="utf-8")
+    draft_proc = run_cli(draft_path.name, "--residuals", "--pack", "draft.s42")
+    inline_proc = run_cli("--dataset", arctic["slug"], "--program", expr, "--residuals", "--pack", "inline.s42")
+    assert draft_proc.returncode == 0 and inline_proc.returncode == 0
+    assert json.loads(inline_proc.stdout) == json.loads(draft_proc.stdout)
+    assert (isolated / "inline.s42").read_bytes() == (isolated / "draft.s42").read_bytes()
+
+    params_proc = run_cli(
+        "--dataset", arctic["dataset"],
+        "--program", "a + b * arange(48)",
+        "--params", json.dumps({"a": 7.0, "b": -0.08}),
+        "--residuals", "--pack", "params.s42",
+    )
+    assert params_proc.returncode == 0, params_proc.stderr
+    params_draft = isolated / "params-draft.json"
+    params_draft.write_text(json.dumps(
+        DGP(arctic["dataset"], "Scout", "a = 7.0\nb = -0.08\na + b * arange(48)", (), "Param trial.").record()
+    ), encoding="utf-8")
+    params_draft_proc = run_cli(params_draft.name, "--residuals", "--pack", "params-draft.s42")
+    assert params_draft_proc.returncode == 0
+    assert json.loads(params_proc.stdout) == json.loads(params_draft_proc.stdout)
+    assert (isolated / "params.s42").read_bytes() == (isolated / "params-draft.s42").read_bytes()
+
+    # Prefix collision with wrong full 64-hex digest must be rejected.
+    bad_digest_proc = run_cli("--dataset", arctic["slug"] + "f" * 48, "--program", expr)
+    assert bad_digest_proc.returncode != 0
+
+    # Local --target compatibility with inline --program.
+    local_raw = json.loads((ROOT / "targets/empirical/mauna-loa-co2-1959-1997.v1.json").read_text(encoding="utf-8"))
+    local_raw.pop("digest")
+    local_raw.update(id="local-scale", shape=[4], selection="all", values=["100.01", "100.00", "99.98", "100.02"])
+    local_target = isolated / "local-target.json"
+    local_target.write_text(json.dumps(local_raw), encoding="utf-8")
+    local_proc = run_cli("--target", local_target.name, "--program", "repeat([100], 4)", "--residuals")
+    assert local_proc.returncode == 0, local_proc.stderr
+    assert json.loads(local_proc.stdout)["residual_steps"] == [1, 0, -2, 2]
+
+    # 3. --check-note passes on valid notes (bundled and local --target) and fails with typed JSON errors.
+    valid_note = isolated / "valid-note.json"
+    valid_note.write_text((ROOT / "notes/mauna-loa-score-check.json").read_text(encoding="utf-8"), encoding="utf-8")
+    note_ok = run_cli("--check-note", valid_note.name)
+    assert note_ok.returncode == 0, note_ok.stderr
+    note_ok_json = json.loads(note_ok.stdout)
+    assert note_ok_json["schema"] == NOTE_CHECK_SCHEMA and note_ok_json["ok"] is True
+
+    local_digest = load_target(local_target).digest
+    local_note = isolated / "local-note.json"
+    local_note.write_text(json.dumps(Note(local_digest, "Scout", (), "Checked local scale readings.").record()), encoding="utf-8")
+    assert json.loads(run_cli("--check-note", local_note.name, "--target", local_target.name).stdout)["ok"] is True
+
+    note_base = json.loads(valid_note.read_text(encoding="utf-8"))
+    for label, mutated, expected_kind, extra_args in (
+        ("bad-schema", {**note_base, "program": "arange(468)"}, NoteErrorKind.INVALID_SCHEMA, ()),
+        ("bad-digest", {**note_base, "dataset": "short"}, NoteErrorKind.INVALID_DATASET_DIGEST, ()),
+        ("unknown-dataset", {**note_base, "dataset": "0" * 64}, NoteErrorKind.UNKNOWN_DATASET, ()),
+        ("prefix-mismatch", {**note_base, "dataset": arctic["slug"] + "f" * 48}, NoteErrorKind.DATASET_MISMATCH, ()),
+        ("target-mismatch", note_base, NoteErrorKind.DATASET_MISMATCH, ("--target", local_target.name)),
+    ):
+        bad_note = isolated / f"{label}.json"
+        bad_note.write_text(json.dumps(mutated), encoding="utf-8")
+        proc = run_cli("--check-note", bad_note.name, *extra_args)
+        assert proc.returncode != 0, label
+        payload = json.loads(proc.stdout)
+        assert payload["schema"] == NOTE_CHECK_SCHEMA and payload["ok"] is False
+        assert payload["error_kind"] == expected_kind.value
+
+    # 4. --check-withheld passes on real submission fixture (solution file, DGP draft, and inline) and rejects misses.
+    fixture_src = ROOT / "challenges/submissions/open-3b4649fd-alexander-towell.json"
+    fixture_copy = isolated / fixture_src.name
+    fixture_copy.write_text(fixture_src.read_text(encoding="utf-8"), encoding="utf-8")
+    expected_verdict = grade_solution(board["open-3b4649fd"], load_solution(fixture_src, board=board))
+
+    sol_proc = run_cli("--check-withheld", fixture_copy.name)
+    assert sol_proc.returncode == 0, sol_proc.stdout + sol_proc.stderr
+    sol_json = json.loads(sol_proc.stdout)
+    assert sol_json["schema"] == WITHHELD_CHECK_SCHEMA and sol_json["solved"] is True
+    assert sol_json["plant_id"] == expected_verdict.plant_id
+    assert sol_json["withheld_match"] is True
+    assert sol_json["program_bits"] == expected_verdict.program_bits
+    assert sol_json["bits_saved"] == expected_verdict.bits_saved
+
+    sol_raw = json.loads(fixture_src.read_text(encoding="utf-8"))
+    dgp_sol = isolated / "challenge-draft.json"
+    dgp_sol.write_text(json.dumps(
+        DGP(sol_raw["challenge_digest"], "Scout", sol_raw["program"], (), "Challenge replay.").record()
+    ), encoding="utf-8")
+    assert run_cli("--check-withheld", dgp_sol.name).returncode == 0
+
+    inline_sol = run_cli("--dataset", "open-3b4649fd", "--program", sol_raw["program"], "--check-withheld")
+    assert inline_sol.returncode == 0
+    assert json.loads(inline_sol.stdout) == sol_json
+
+    wrong_proc = run_cli("--dataset", "open-3b4649fd", "--program", "repeat([100], 72)", "--check-withheld")
+    assert wrong_proc.returncode != 0
+    wrong_json = json.loads(wrong_proc.stdout)
+    assert wrong_json["solved"] is False and wrong_json["rejection"] == Rejection.VISIBLE_MISMATCH.value
+
+    non_challenge = run_cli("--dataset", arctic["slug"], "--program", expr, "--check-withheld")
+    assert non_challenge.returncode != 0
+    assert json.loads(non_challenge.stdout)["solved"] is False
+
+    # 5. Every published catalog DGP and challenge submission reproduces byte-identical .s42 archives and scores.
+    page_by_digest = {page.data.digest: page for page in pages}
+    with ZipFile(scorer) as archive:
+        for dgp_file in sorted((ROOT / "dgps").glob("*.json")):
+            dgp = load_dgp(dgp_file)
+            page = page_by_digest[dgp.dataset]
+            expected_entry = page.entries[parse_program(dgp.program).bytecode]
+            packed = isolated / f"{dgp_file.stem}.s42"
+            rc = dgp_main(["--dataset", dgp.dataset, "--program", dgp.program, "--pack", str(packed)], read=archive.read)
+            assert rc == 0
+            assert packed.read_bytes() == expected_entry.score.archive.data
+            assert expected_entry.score.total_bits == 8 * (packed.stat().st_size - expected_entry.score.archive.mask_bytes)
+        for sub_file in sorted(SUBMISSIONS_DIR.glob("*.json")):
+            sol = load_solution(sub_file, board=board)
+            page = page_by_digest[sol.challenge_digest]
+            expected_entry = page.entries[parse_program(sol.program).bytecode]
+            packed = isolated / f"{sub_file.stem}.s42"
+            assert dgp_main(["--dataset", sol.plant_id, "--program", sol.program, "--pack", str(packed)], read=archive.read) == 0
+            assert packed.read_bytes() == expected_entry.score.archive.data
+            assert dgp_main(["--check-withheld", str(sub_file)], read=archive.read) == 0

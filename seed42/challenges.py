@@ -23,13 +23,22 @@ import json
 import math
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .dgp import DGP, DGPError, DGP_SCHEMA, Dataset, parse_dgp, read_record
-from .plant import PlantChallenge, PlantError, load_plant_challenge, make_target, round_series
+from .plant import (
+    DEFAULT_GRAMMAR_VERSION,
+    PlantChallenge,
+    PlantError,
+    SearchBudgetHint,
+    load_plant_challenge,
+    make_target,
+    round_series,
+)
 from .program import ProgramError, mdl_breakdown, parse_program, run_program
 from .seal import COMMITMENT_SCHEMA, Commitment
 from .target import PrecisionKind
@@ -43,6 +52,7 @@ OPEN_DIR = ROOT / "challenges" / "open"
 SUBMISSIONS_DIR = ROOT / "challenges" / "submissions"
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+_PLANT_ID = re.compile(r"[a-z0-9][a-z0-9-]{2,80}")
 _SOLVER = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()@/+-]{0,79}")
 
 
@@ -153,7 +163,7 @@ def load_board(directory: str | Path = OPEN_DIR) -> dict[str, BoardEntry]:
         if not isinstance(raw, dict):
             raise ChallengeError("manifest: each challenge must be an object")
         _only_keys(raw, {"plant_id", "challenge_digest", "withheld_sha256", "key_commitment"}, "manifest")
-        plant_id = _text(raw, "plant_id", "manifest", re.compile(r"[a-z0-9][a-z0-9-]{2,80}"))
+        plant_id = _text(raw, "plant_id", "manifest", _PLANT_ID)
         try:
             challenge = load_plant_challenge(root / f"{plant_id}.json")
         except (OSError, PlantError) as exc:
@@ -174,6 +184,54 @@ def load_board(directory: str | Path = OPEN_DIR) -> dict[str, BoardEntry]:
     # A narrower hint on one challenge would point at its family or its controls.
     if len({entry.challenge.budget_hint for entry in board.values()}) > 1:
         raise ChallengeError("every challenge must carry the same search hint")
+    return board
+
+
+def load_board_from_manifest(
+    manifest: Mapping[str, Any],
+    load_dataset: Callable[[str], Dataset],
+) -> dict[str, BoardEntry]:
+    """Load and cross-check a public challenge board from a manifest and observations."""
+    _only_keys(manifest, {"schema", "challenges"}, "manifest")
+    if manifest["schema"] != BOARD_SCHEMA or not isinstance(manifest["challenges"], list):
+        raise ChallengeError(f"manifest: expected schema {BOARD_SCHEMA!r} with a challenge list")
+    board: dict[str, BoardEntry] = {}
+    for raw in manifest["challenges"]:
+        if not isinstance(raw, dict):
+            raise ChallengeError("manifest: each challenge must be an object")
+        _only_keys(raw, {"plant_id", "challenge_digest", "withheld_sha256", "key_commitment"}, "manifest")
+        plant_id = _text(raw, "plant_id", "manifest", _PLANT_ID)
+        challenge_digest = _text(raw, "challenge_digest", plant_id, _HEX64)
+        withheld_sha256 = _text(raw, "withheld_sha256", plant_id, _HEX64)
+        key_commitment = _text(raw, "key_commitment", plant_id, _HEX64)
+        if plant_id in board:
+            raise ChallengeError(f"{plant_id}: duplicate challenge")
+        try:
+            dataset = load_dataset(challenge_digest)
+        except (DGPError, KeyError, FileNotFoundError, OSError, ValueError) as exc:
+            raise ChallengeError(f"{plant_id}: {exc}") from exc
+        if dataset.digest != challenge_digest:
+            raise ChallengeError(f"{plant_id}: observations differ from the manifest")
+        if dataset.target.precision.kind is not PrecisionKind.FIXED_DECIMALS:
+            raise ChallengeError(f"{plant_id}: board challenges need fixed decimals")
+        visible_set = set(dataset.visible)
+        withheld_indices = tuple(i for i in range(math.prod(dataset.shape)) if i not in visible_set)
+        challenge = PlantChallenge(
+            plant_id=plant_id,
+            visible_target=dataset.target,
+            total_shape=dataset.shape,
+            visible_indices=dataset.visible,
+            withheld_indices=withheld_indices,
+            derived_indices=(),
+            grammar_version=DEFAULT_GRAMMAR_VERSION,
+            budget_hint=SearchBudgetHint(),
+            challenge_digest=challenge_digest,
+        )
+        board[plant_id] = BoardEntry(
+            challenge=challenge,
+            withheld_sha256=withheld_sha256,
+            key_commitment=key_commitment,
+        )
     return board
 
 
