@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 import shutil
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from html import escape
 from pathlib import Path
 
+from scripts import posts
 from scripts.layout import THEME_INIT_JS, Area, header
 
 SOURCE = Path(__file__).resolve().parents[1] / "docs" / "notebook"
@@ -65,8 +67,11 @@ def document(title: str, description: str, content: str) -> str:
 """
 
 
-def publish_notebook(site: Path, css: str, source: Path = SOURCE) -> None:
+def publish_notebook(site: Path, css: str, source: Path = SOURCE,
+                     contributed: Sequence[posts.Post] | None = None) -> None:
     """Only regular, explicitly dated HTML articles in the public directory are entries."""
+    if contributed is None:
+        contributed = posts.load()
     if source.is_symlink() or not source.is_dir():
         raise ValueError("Missing public notebook directory")
     entries = [Entry.read(file) for file in sorted(source.glob("*.html"))]
@@ -108,6 +113,8 @@ def publish_notebook(site: Path, css: str, source: Path = SOURCE) -> None:
         (out / (entry.slug + ".html")).write_text(
             document(entry.title, entry.summary, header + article + more), encoding="utf-8")
         (out / (entry.slug + ".txt")).write_text(entry.plain_text(), encoding="utf-8")
+    listing.append(posts.section(contributed))
+    text.extend(posts.text_index(contributed))
     (out / "index.html").write_text(document("Notebook", intro, "".join(listing)), encoding="utf-8")
     (out / "index.txt").write_text("\n".join(text), encoding="utf-8")
 

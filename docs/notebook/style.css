@@ -18,6 +18,11 @@ main a { color:var(--acc); }
 .entry p {color:var(--mut); margin:.25rem 0 0; max-width:42rem;}
 .entry span[aria-hidden] {font-size:1.45rem;}
 .entry:hover h2, .figure:hover span {color:var(--acc); text-decoration:underline; text-underline-offset:.2em;}
+.contributor-posts { margin-top:3.5rem; }
+.contributor-posts > h2 { font-size:clamp(1.7rem, 4vw, 2.3rem); margin:0 0 .4rem; }
+.contributor-posts > p { color:var(--mut); margin:0 0 1.3rem; }
+.contributor-posts .entry h3 { margin:0; font:500 1.3rem/1.3 Charter, 'Iowan Old Style', 'Palatino Linotype', Georgia, serif; color:var(--fg); }
+.contributor-posts .entry:hover h3 { color:var(--acc); text-decoration:underline; text-underline-offset:.2em; }
 .date, .byline, .more, article figcaption {color:var(--mut);}
 article, .date, .more {max-width:42rem; margin:auto;}
 article {font-size:clamp(1.125rem, 2.4vw, 1.28rem); line-height:1.62; overflow-wrap:anywhere;}
