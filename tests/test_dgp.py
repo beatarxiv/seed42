@@ -12,8 +12,10 @@ from zipfile import ZipFile
 import pytest
 
 from scripts.activity import updates
+from scripts.build_site import render_challenges_section
 from scripts.credits import DatasetRole, Kind, Status, publish_credits
 from scripts.dataset_pages import render_datasets
+from scripts.profiles import SNAPSHOT
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from scripts.models import model_boards
 from scripts.results import ModelRank, result_page, results, write_index
@@ -21,7 +23,7 @@ from scripts.standings import standings
 from scripts.submissions import submissions
 from seed42.archive import Coding
 from seed42.certificate import load_certificate
-from seed42.challenges import BoardEntry
+from seed42.challenges import SUBMISSIONS_DIR, BoardEntry, best_solutions, load_board, load_solution, withheld_digest
 from seed42.dgp import DGP, MAX_RECORD_BYTES, Dataset, DGPError, Note, load_dgp, load_note, parse_dgp, score_dgp
 from seed42.plant import PlantSpec, make_plant_from_program
 from seed42.program import parse_program
@@ -550,3 +552,185 @@ def test_empirical_domain_labels_and_residual_followup_stay_separate_from_fresh_
         for spoiler in spoilers:
             assert spoiler not in index_html
             assert spoiler not in join_txt
+
+
+def test_dataset_directory_and_fresh_pages_surface_byte_goals_without_spoilers(tmp_path: Path) -> None:
+    records = tmp_path / "dgps"
+    records.mkdir()
+    site = tmp_path / "site"
+    site.mkdir()
+
+    # Use one unbeaten empirical target (Arctic), one with a non-beating submission (South Pole),
+    # and one with a model that beats automatic storage (Mauna Loa).
+    south_pole = load_target(ROOT / "targets/empirical/south-pole-co2-1984-2025.v1.json")
+    arctic = load_target(ROOT / "targets/empirical/arctic-september-extent-1979-2026.v1.json")
+    mauna_loa = load_target(ROOT / "targets/empirical/mauna-loa-co2-1959-1997.v1.json")
+
+    sp_id = "dgps/south-pole-flat-trial.json"
+    sp_dgp = DGP(south_pole.digest, "UnbeatenAuthor", "repeat([375], 504)", (), "Flat South Pole baseline.")
+    (records / "south-pole-flat-trial.json").write_text(json.dumps(sp_dgp.record()), encoding="utf-8")
+
+    ml_src = json.loads((ROOT / "dgps/mauna-loa-two-volcanoes-exp.json").read_text(encoding="utf-8"))
+    ml_src["author"] = "WinningLeaderAuthor"
+    ml_src["based_on"] = []
+    ml_id = "dgps/mauna-loa-leader-trial.json"
+    (records / "mauna-loa-leader-trial.json").write_text(json.dumps(ml_src), encoding="utf-8")
+
+    # Add two synthetic challenges: one open, one solved.
+    open_spec = PlantSpec("open-unsolved01", "hidden", (20,), Precision(PrecisionKind.FIXED_DECIMALS, 2),
+                          withheld_indices=(16, 17, 18, 19))
+    solved_spec = PlantSpec("open-solved02", "hidden", (20,), Precision(PrecisionKind.FIXED_DECIMALS, 2),
+                            withheld_indices=(16, 17, 18, 19))
+    open_ch, open_key = make_plant_from_program(open_spec, "arange(20)")
+    solved_ch, solved_key = make_plant_from_program(solved_spec, "arange(20)")
+    board = {
+        open_ch.plant_id: BoardEntry(open_ch, withheld_digest(open_ch.challenge_digest, open_key.withheld_values), "0" * 64),
+        solved_ch.plant_id: BoardEntry(solved_ch, withheld_digest(solved_ch.challenge_digest, solved_key.withheld_values), "1" * 64),
+    }
+    sol_path = tmp_path / "open-solved02-solver.json"
+    sol_record = DGP(solved_ch.challenge_digest, "RawSolverName", "arange(20)", (), "Exact replay.").record()
+    sol_path.write_text(json.dumps(sol_record), encoding="utf-8")
+    solution = load_solution(sol_path, board=board)
+    best_solutions(board, [solution])
+
+    pages = collect_pages([], [], board, [(sol_path, solution)], None, records=records, notes=tmp_path / "notes")
+    export_datasets(site, pages)
+    claims = tmp_path / "claims.json"
+    claims.write_text("{}", encoding="utf-8")
+    bylines = publish_credits(site, pages, claims=claims)
+    work = results(pages, bylines)
+    render_datasets(site, pages, "", bylines=bylines)
+
+    by_digest = {p.data.digest: p for p in pages}
+    arctic_page = by_digest[arctic.digest]
+    sp_page = by_digest[south_pole.digest]
+    ml_page = by_digest[mauna_loa.digest]
+    ml_leader = work[ml_id].entry
+    sp_entry = work[sp_id].entry
+    assert ml_leader is not None and sp_entry is not None
+    assert sp_entry.score.total_bits >= sp_page.data.storage.default_bits
+    assert ml_leader.score.total_bits < ml_page.data.storage.default_bits
+
+    directory_html = (site / "datasets" / "index.html").read_text(encoding="utf-8")
+    assert "South Pole CO₂" in directory_html
+    assert "Mauna Loa CO₂" in directory_html
+    assert f"Beat default in {(arctic_page.data.storage.default_bits - 1) // 8:,} bytes or less" in directory_html
+    assert f"Beat default in {(sp_page.data.storage.default_bits - 1) // 8:,} bytes or less" in directory_html
+    assert "Default unbeaten" in directory_html
+    assert f"Lead {ml_leader.score.total_bits // 8:,} bytes" in directory_html
+    assert f"beat in {(ml_leader.score.total_bits - 1) // 8:,} bytes or less" in directory_html
+    sol_credit_id = f"challenges/submissions/{sol_path.name}"
+    sol_link = bylines[sol_credit_id].link
+    assert f"../{sol_link}" in directory_html
+    assert directory_html.index(open_ch.plant_id) < directory_html.index(solved_ch.plant_id)
+
+    # Every fresh starting page carries only the observation-derived baseline goal and zero spoilers.
+    spoilers = (
+        sp_id, ml_id, "UnbeatenAuthor", "WinningLeaderAuthor", "RawSolverName",
+        f"{ml_leader.score.total_bits:,} bits", f"{sp_entry.score.total_bits:,} bits",
+        sol_link, "Flat South Pole baseline.", ml_src["program"],
+    )
+    for page in (arctic_page, sp_page, ml_page, by_digest[open_ch.challenge_digest], by_digest[solved_ch.challenge_digest]):
+        default_bits = page.data.storage.default_bits
+        default_goal_bytes = (default_bits - 1) // 8
+        index_html = (site / "datasets" / page.slug / "index.html").read_text(encoding="utf-8")
+        join_txt = (site / "datasets" / page.slug / "join.txt").read_text(encoding="utf-8")
+        parser = _ElementText()
+        parser.feed(index_html)
+        prompt_id = f"{page.slug}-join-prompt"
+        url_id = f"{page.slug}-join-url"
+        assert {prompt_id, url_id} <= parser.copy_targets
+        assert f"fewer than {default_bits:,} bits" in parser.ids[prompt_id]
+        assert f"{default_goal_bytes:,} bytes or less" in index_html
+        assert f"{default_bits:,} bits" in join_txt
+        for spoiler in spoilers:
+            assert spoiler not in index_html
+            assert spoiler not in join_txt
+
+
+def test_challenges_page_puts_open_first_and_links_solved_results(tmp_path: Path) -> None:
+    board = load_board()
+    solutions = [(p, load_solution(p, board=board)) for p in sorted(SUBMISSIONS_DIR.glob("*.json"))]
+    solved = best_solutions(board, [sol for _, sol in solutions])
+    pages = collect_pages([], [], board, solutions, None, records=tmp_path / "empty-dgps",
+                          notes=tmp_path / "empty-notes", empirical_dir=tmp_path / "empty-empirical")
+    export_datasets(tmp_path, pages)
+    raw_review = json.loads((ROOT / "docs/credit-review.json").read_text(encoding="utf-8"))
+    handles = {k: v for k, v in raw_review.get("handles", {}).items() if k.startswith("challenges/submissions/")}
+    publications = []
+    for pub in raw_review.get("publications", []):
+        subset = {k: v for k, v in pub["records"].items() if k.startswith("challenges/submissions/")}
+        if subset:
+            publications.append({**pub, "records": subset})
+    claims = tmp_path / "claims.json"
+    claims.write_text(json.dumps({
+        "handles": handles,
+        "github_user_ids": {k: v for k, v in raw_review.get("github_user_ids", {}).items() if k in handles.values()},
+        "withdrawn": {},
+        "publications": publications,
+    }), encoding="utf-8")
+    bylines = publish_credits(tmp_path, pages, claims=claims, names=SNAPSHOT)
+    work = results(pages, bylines)
+
+    # Materialize every result-*.html page so we verify solved links point to real built pages.
+    for res in work.values():
+        (tmp_path / res.row.link).write_text(result_page(res, work), encoding="utf-8")
+
+    html = render_challenges_section(board, solved, work)
+
+    class _ChallengeParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.seen_ids: list[str] = []
+            self.hrefs: list[str] = []
+            self.copy_targets: set[str] = set()
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_map = dict(attrs)
+            elem_id = attr_map.get("id")
+            if elem_id:
+                self.seen_ids.append(elem_id)
+            href = attr_map.get("href")
+            if href:
+                self.hrefs.append(href)
+            target = attr_map.get("data-copy-target")
+            if target:
+                self.copy_targets.add(target)
+
+    parsed = _ChallengeParser()
+    parsed.feed(html)
+    assert len(parsed.seen_ids) == len(set(parsed.seen_ids))
+
+    text_parser = _ElementText()
+    text_parser.feed(html)
+    assert {"challenges-prompt", "challenges-url"} <= parsed.copy_targets
+    prompt = text_parser.ids["challenges-prompt"]
+    assert "join.txt" in prompt
+    assert "challenges.html" in prompt
+    assert "challenges/open/" in prompt
+
+    open_ids = [pid for pid in board if pid not in solved]
+    solved_ids = [pid for pid in board if pid in solved]
+    assert open_ids and solved_ids
+    assert html.index('id="open-challenges"') < html.index('id="solved-challenges"')
+    solved_section_pos = html.index('id="solved-challenges"')
+    for pid in open_ids:
+        assert pid in prompt
+        assert html.index(f"<code>{pid}</code>") < solved_section_pos
+    for pid in solved_ids:
+        assert html.index(f"<code>{pid}</code>") > solved_section_pos
+        win = solved[pid]
+        assert win.verdict.bits_saved is not None
+        assert f"{win.verdict.bits_saved:,.0f} bits" in html
+        sol_results = [
+            res for res in work.values()
+            if res.row.credit.kind is Kind.SOLUTION
+            and res.row.credit.target_id == board[pid].challenge.challenge_digest
+            and not res.row.withdrawal
+        ]
+        assert sol_results
+        for res in sol_results:
+            assert res.row.link in parsed.hrefs
+            assert (tmp_path / res.row.link).is_file()
+            assert res.row.signature in html
+            assert f"activity.html#{res.anchor}" in parsed.hrefs

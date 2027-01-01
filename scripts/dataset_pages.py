@@ -8,9 +8,9 @@ from html import escape
 from pathlib import Path
 
 from scripts.corrections import series_meta
-from scripts.credits import Byline, dataset_credits
+from scripts.credits import Byline, Kind, dataset_credits
 from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, header
-from scripts.publish_datasets import Page
+from scripts.publish_datasets import Entry, Page
 from scripts.storage import difference, explanation
 from seed42.target import RoundingRule
 
@@ -19,14 +19,21 @@ main, .topbar-inner { max-width: 63rem; }
 .nav { gap: .65rem; }
 h1 { font-size: clamp(2rem, 5vw, 2.65rem); }
 h2 { margin-top: 1.7rem; }
-.sample { display: grid; grid-template-columns: 2fr 1.1fr 1fr auto; align-items: center; gap: 1rem;
-  padding: .84rem 0; border-bottom: 1px solid var(--line); }
-.sample > a:first-child { color: var(--fg); font-weight: 670; text-decoration: none; }
-.sample > a:first-child:hover { color: var(--acc); text-decoration: underline; }
+h3 { margin: 1.35rem 0 .45rem; font-size: 1.06rem; }
+.sample { display: grid; grid-template-columns: minmax(0, 2.6fr) minmax(0, 1fr) minmax(0, .9fr) auto;
+  align-items: center; gap: 1rem; padding: .84rem 0; border-bottom: 1px solid var(--line); }
+.sample-head { min-width: 0; overflow-wrap: anywhere; }
+.sample-head > a { color: var(--fg); font-weight: 670; text-decoration: none; }
+.sample-head > a:hover { color: var(--acc); text-decoration: underline; }
+.sample-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: .32rem .55rem;
+  margin-top: .24rem; font-size: .85rem; color: var(--mut); font-variant-numeric: tabular-nums; }
+.sample-status a { font-weight: 560; }
 .sample svg { display: block; width: 100%; max-width: 12rem; height: 2.9rem; }
-.sample .actions, .scoreline { display: flex; align-items: center; gap: .85rem; flex-wrap: wrap; }
+.actions, .scoreline { display: flex; align-items: center; gap: .45rem 1rem; flex-wrap: wrap; }
+.sample .actions { gap: .85rem; }
 .actions, .meta { font-size: .88rem; color: var(--mut); }
 .meta, .scoreline { font-variant-numeric: tabular-nums; }
+.dir-summary { margin: 1rem 0 0; font-size: .95rem; color: var(--mut); }
 .preview { width: 100%; display: block; margin: .55rem 0; }
 .values { max-height:20rem; margin:.9rem 0; overflow:auto; font-variant-numeric:tabular-nums; }
 .values thead { position:sticky; top:0; background:var(--surface-2); }
@@ -54,9 +61,9 @@ h2 { margin-top: 1.7rem; }
 .leaderboard td:nth-child(2) { min-width: 7rem; }
 .leaderboard .sub { display: block; }
 @media (max-width: 760px) {
-  .sample { grid-template-columns: 1.2fr 1fr; gap: .45rem; }
+  .sample { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: .45rem .65rem; }
   .sample > .meta { grid-row: 2; }
-  .sample .actions { gap: .6rem; }
+  .sample .actions { gap: .6rem; justify-self: end; }
   .sample .btn-sm { padding: .35rem .45rem; }
   .sample svg { height: 2.4rem; }
   .panel { padding: 1rem; }
@@ -69,7 +76,50 @@ h2 { margin-top: 1.7rem; }
   .leaderboard th { font-size: .65rem; white-space: normal; }
   .leaderboard td { font-size: .8rem; }
 }
+@media (max-width: 440px) {
+  .sample { grid-template-columns: minmax(0, 1fr); }
+  .sample > .meta { grid-row: auto; }
+  .sample .actions { justify-self: start; }
+}
 """
+
+
+def _co2(text: str) -> str:
+    return text.replace("CO2", "CO₂")
+
+
+def _target_bytes(bits_threshold: int) -> int:
+    return max(0, (bits_threshold - 1) // 8)
+
+
+def _active_models(page: Page, bylines: Mapping[str, Byline] | None) -> list[Entry]:
+    """Distinct active submitted models on a dataset, matching the model leaderboards."""
+    if bylines is None:
+        return [entry for entry in page.ranked if entry.submitted]
+    return [
+        entry
+        for entry in page.ranked
+        if any(
+            ref in bylines
+            and not bylines[ref].withdrawal
+            and bylines[ref].credit.kind is Kind.PROGRAM
+            for ref in entry.references
+        )
+    ]
+
+
+def _verified_solution(page: Page, bylines: Mapping[str, Byline] | None) -> tuple[Entry, Byline | None] | None:
+    """Shortest active verified challenge solution on a dataset, if any."""
+    for entry in page.ranked:
+        if not entry.withheld_verified:
+            continue
+        if bylines is None:
+            return entry, None
+        for ref in entry.references:
+            row = bylines.get(ref)
+            if row and not row.withdrawal and row.credit.kind is Kind.SOLUTION:
+                return entry, row
+    return None
 
 def document(title: str, body: str, *, index: bool = False) -> str:
     up = "" if index else "../"
@@ -106,32 +156,155 @@ def plot(page: Page, *, small: bool = False) -> str:
     )
 
 
-def directory(pages: Sequence[Page]) -> str:
+def _complete_status(page: Page, models: Sequence[Entry]) -> str:
+    if page.data.target.rounding is RoundingRule.INTERVAL:
+        return '<span>Recipe or order claims only</span>'
+    default_bits = page.data.storage.default_bits
+    if not models:
+        goal = _target_bytes(default_bits)
+        if page.empirical_file:
+            return (
+                '<span class="badge b-order">First model</span>'
+                f'<span>Beat default in {goal:,} bytes or less</span>'
+            )
+        return f'<span>Beat default in {goal:,} bytes or less</span>'
+    leader_bits = models[0].score.total_bits
+    model_count = f"{len(models)} model{'s' if len(models) != 1 else ''}"
+    board_link = f'<a href="../models.html#{page.slug}">{model_count}</a>'
+    if leader_bits >= default_bits:
+        goal = _target_bytes(default_bits)
+        return (
+            '<span class="badge b-order">Default unbeaten</span>'
+            f'<span>Beat default in {goal:,} bytes or less · {board_link}</span>'
+        )
+    leader_bytes = leader_bits // 8
+    goal = _target_bytes(leader_bits)
+    return (
+        f'<span class="badge b-exact">{model_count}</span>'
+        f'<span>Lead {leader_bytes:,} bytes · beat in {goal:,} bytes or less · '
+        f'<a href="../models.html#{page.slug}">Rankings</a></span>'
+    )
+
+
+def _challenge_status(page: Page, solved: tuple[Entry, Byline | None] | None) -> str:
+    if solved is None:
+        goal = _target_bytes(page.data.storage.default_bits)
+        return (
+            '<span class="badge b-order">Open</span>'
+            f'<span>No exact solution yet · {goal:,} bytes or less (visible)</span>'
+        )
+    entry, row = solved
+    program_bits = f"{entry.score.program_bits:,} bits"
+    if row is not None:
+        return (
+            '<span class="badge b-exact">Solved</span>'
+            f'<a href="../{escape(row.link)}">Verified solution</a>'
+            f'<span>· {program_bits}</span>'
+        )
+    return f'<span class="badge b-exact">Solved</span><span>Verified solution · {program_bits}</span>'
+
+
+def _sample_row(page: Page, status_html: str) -> str:
+    source = "Measured" if page.empirical_file else "Synthetic"
+    return (
+        f'<div class="sample">'
+        f'<div class="sample-head"><a href="{page.slug}/">{escape(_co2(page.title))}</a>'
+        f'<div class="sample-status">{status_html}</div></div>'
+        f'<span class="meta">{source} · {page.count}</span>{plot(page, small=True)}'
+        f'<div class="actions"><a class="btn btn-sm" href="{page.slug}/join.txt">join.txt</a>'
+        f'<a href="{page.slug}/history.html">History</a></div></div>'
+    )
+
+
+def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = None) -> str:
+    complete = [p for p in pages if len(p.data.visible) == math.prod(p.data.shape)]
+    withheld = [p for p in pages if len(p.data.visible) < math.prod(p.data.shape)]
+    models_by_slug = {p.slug: _active_models(p, bylines) for p in complete}
+    solved_by_slug = {p.slug: _verified_solution(p, bylines) for p in withheld}
+
+    measured = [p for p in complete if p.empirical_file]
+    synthetic_complete = [p for p in complete if not p.empirical_file]
+
+    def _complete_order(page: Page) -> tuple[int, str]:
+        if page.data.target.rounding is RoundingRule.INTERVAL:
+            return (3, page.title)
+        models = models_by_slug[page.slug]
+        if not models:
+            return (0 if page.empirical_file else 2, page.title)
+        if models[0].score.total_bits >= page.data.storage.default_bits:
+            return (1, page.title)
+        return (2, page.title)
+
+    measured.sort(key=_complete_order)
+    synthetic_complete.sort(key=_complete_order)
+
+    open_challenges = [p for p in withheld if solved_by_slug[p.slug] is None]
+    solved_challenges = [p for p in withheld if solved_by_slug[p.slug] is not None]
+
+    unbeaten_measured = [
+        p for p in measured
+        if p.data.target.rounding is not RoundingRule.INTERVAL
+        and (not models_by_slug[p.slug] or models_by_slug[p.slug][0].score.total_bits >= p.data.storage.default_bits)
+    ]
+    summary_parts: list[str] = []
+    if unbeaten_measured:
+        n = len(unbeaten_measured)
+        summary_parts.append(
+            f"{n} of {len(measured)} measured dataset{'s' if len(measured) != 1 else ''} "
+            f"still {'have' if n != 1 else 'has'} no model beating automatic storage"
+        )
+    if open_challenges:
+        n_open = len(open_challenges)
+        summary_parts.append(
+            f"{n_open} of {len(withheld)} withheld-value challenge{'s' if len(withheld) != 1 else ''} "
+            f"{'are' if n_open != 1 else 'is'} still open"
+        )
+    summary = (
+        f'<p class="dir-summary">{" and ".join(summary_parts)}.</p>'
+        if summary_parts else ""
+    )
+
     body = [
         f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
         ('<p class="lead">Open a dataset to see the numbers and try your own explanation. '
         'History includes earlier attempts, scores and credits. It may give away an answer.</p>'),
-        '<div class="actions"><a href="../models.html">Model rankings by dataset</a><a href="../datasets.txt">Plain text index</a>'
+        '<div class="actions"><a href="../models.html">Model rankings by dataset</a>'
+        '<a href="../challenges.html">Open challenges</a>'
+        '<a href="../datasets.txt">Plain text index</a>'
         '<a href="../datasets.json" download>All observations (JSON)</a>'
         '<a href="../participate.html#suggest">Suggest a public dataset</a></div>',
+        summary,
     ]
-    for heading, withheld in (("Complete observations", False), ("Withheld observations", True)):
-        subset = [p for p in pages if (len(p.data.visible) < math.prod(p.data.shape)) == withheld]
-        if not subset:
-            continue
-        body.append(f"<h2>{heading}</h2>")
-        if withheld:
-            body.append('<p class="section-sub">We gave these synthetic datasets neutral names so you can '
-                        'try to work out how we made them. Choose a plot that interests you. You can explain '
-                        'part of the pattern or <a href="../challenges.html">try to predict the missing numbers</a>.</p>')
-        for page in subset:
-            source = "Measured" if page.empirical_file else "Synthetic"
+    if complete:
+        body.append('<h2 id="complete-observations">Complete observations</h2>')
+        body.append(
+            '<p class="section-sub">Each byte goal is the maximum size of a complete lossless file '
+            '(program, settings and corrections) that beats the current mark.</p>'
+        )
+        if measured and synthetic_complete:
+            body.append('<h3 id="measured-datasets">Measured datasets</h3>')
+            body.extend(_sample_row(p, _complete_status(p, models_by_slug[p.slug])) for p in measured)
+            body.append('<h3 id="synthetic-datasets">Synthetic datasets</h3>')
+            body.extend(_sample_row(p, _complete_status(p, models_by_slug[p.slug])) for p in synthetic_complete)
+        else:
+            body.extend(_sample_row(p, _complete_status(p, models_by_slug[p.slug])) for p in (*measured, *synthetic_complete))
+    if withheld:
+        body.append('<h2 id="withheld-observations">Withheld observations</h2>')
+        body.append(
+            '<p class="section-sub">We gave these synthetic datasets neutral names so you can '
+            'try to work out how we made them. Choose a plot that interests you. You can explain '
+            'part of the pattern or <a href="../challenges.html">try to predict the missing numbers</a>.</p>'
+        )
+        if open_challenges:
             body.append(
-                f'<div class="sample"><a href="{page.slug}/">{escape(page.title)}</a>'
-                f'<span class="meta">{source} · {page.count}</span>{plot(page, small=True)}'
-                f'<div class="actions"><a class="btn btn-sm" href="{page.slug}/join.txt">join.txt</a>'
-                f'<a href="{page.slug}/history.html">History</a></div></div>'
+                f'<h3 id="open-challenges">Open challenges ({len(open_challenges)})</h3>'
             )
+            body.extend(_sample_row(p, _challenge_status(p, None)) for p in open_challenges)
+        if solved_challenges:
+            body.append(
+                f'<h3 id="solved-challenges">Solved challenges ({len(solved_challenges)})</h3>'
+            )
+            body.extend(_sample_row(p, _challenge_status(p, solved_by_slug[p.slug])) for p in solved_challenges)
     return document("Datasets", "".join(body), index=True)
 
 
@@ -172,8 +345,17 @@ def observation_table(page: Page) -> str:
     return table if labels else f"<details><summary>See the values in order</summary>{table}</details>"
 
 
-def automatic(page: Page) -> str:
-    return (f'<h2>How much space do the numbers take?</h2><p>{explanation(page.data.storage)} '
+def automatic(page: Page, *, show_goal: bool = False) -> str:
+    goal = ""
+    if show_goal and page.data.target.rounding is not RoundingRule.INTERVAL:
+        target = _target_bytes(page.data.storage.default_bits)
+        hidden = math.prod(page.data.shape) > len(page.data.visible)
+        gaps = " The shared map of hidden positions is free." if hidden else ""
+        goal = (
+            f" To beat the automatic default, fit the program, settings and corrections "
+            f"in <strong>{target:,} bytes or less</strong>.{gaps}"
+        )
+    return (f'<h2>How much space do the numbers take?</h2><p>{explanation(page.data.storage)}{goal} '
             '<a href="../../notebook/storing-changes.html">How Seed42 chooses a default</a></p>')
 
 
@@ -186,12 +368,16 @@ def start(page: Page) -> str:
     numbers = [v.number for v in page.data.target.values]
     meta = series_meta(page)
     unit = f" {escape(meta.unit)}" if meta and meta.unit else ""
-    draft = '<a class="btn" download href="draft.json">Get draft</a>' if page.data.target.rounding is not RoundingRule.INTERVAL else ""
-    return document(page.title, f"""
-<span class="eyebrow">Observations</span><h1>{escape(page.title)}</h1>
-<p class="lead">{escape(page.context)}</p>
-<p>{escape(page.question)}</p>
-{agent_invitation(dataset=page.slug)}
+    is_interval = page.data.target.rounding is RoundingRule.INTERVAL
+    draft = "" if is_interval else '<a class="btn" download href="draft.json">Get draft</a>'
+    # Keep the fresh starting path observation-only: use the built-in storage baseline, never history.
+    beat_bits = None if is_interval else page.data.storage.default_bits
+    title = _co2(page.title)
+    return document(title, f"""
+<span class="eyebrow">Observations</span><h1>{escape(title)}</h1>
+<p class="lead">{escape(_co2(page.context))}</p>
+<p>{escape(_co2(page.question))}</p>
+{agent_invitation(dataset=page.slug, beat_bits=beat_bits)}
 <div class="panel">
 <div class="plot"><strong>{summary}</strong>
 <a href="observations.json">Observations (JSON)</a></div>
@@ -200,7 +386,7 @@ def start(page: Page) -> str:
 <div class="plot meta"><span>{order}</span>
 <span>Range {min(numbers):g} to {max(numbers):g}{unit}</span></div>
 </div>
-{automatic(page)}
+{automatic(page, show_goal=True)}
 <div class="cta-row">
 <a class="btn btn-primary" href="join.txt">Read join.txt</a>
 {draft}<a class="btn" download href="../../score.pyz">Get scorer</a>
@@ -261,9 +447,10 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
 
     entries = page.ranked
     source = page.data.target.source
+    title = _co2(page.title)
     body = [
-        f'<span class="eyebrow">History</span><h1>{escape(page.title)}</h1>',
-        f'<p class="lead">{escape(page.question)}</p>',
+        f'<span class="eyebrow">History</span><h1>{escape(title)}</h1>',
+        f'<p class="lead">{escape(_co2(page.question))}</p>',
         ('<div class="cta-row"><a class="btn" href="index.html">Observations</a>'
         '<a class="btn" href="history.json">History (JSON)</a>'
         f'<a class="btn" href="{escape(page.source)}">Source record</a></div>'),
@@ -351,7 +538,7 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
         body.extend(f'<li><a href="{escape(e.path)}">{escape(e.label)}</a></li>' for e in page.evidence)
         body.append("</ul>")
     body.append('<a class="btn btn-primary" href="join.txt">Contribute a program</a>')
-    return document(f"{page.title} history", "".join(body))
+    return document(f"{title} history", "".join(body))
 
 
 def render_datasets(site: Path, pages: Sequence[Page], css: str, *, bylines: Mapping[str, Byline] | None = None) -> None:
@@ -365,7 +552,7 @@ def render_datasets(site: Path, pages: Sequence[Page], css: str, *, bylines: Map
         for p in pages for ref in p.notes
     })
     (index / "style.css").write_text(css + STYLES, encoding="utf-8")
-    (index / "index.html").write_text(directory(pages), encoding="utf-8")
+    (index / "index.html").write_text(directory(pages, bylines=bylines), encoding="utf-8")
     for page in pages:
         folder = index / page.slug
         (folder / "index.html").write_text(start(page), encoding="utf-8")

@@ -1,6 +1,7 @@
 """Shared navigation for the public site, including independently usable dataset pages."""
 
 import json
+from collections.abc import Sequence
 from enum import Enum
 from html import escape
 
@@ -83,6 +84,35 @@ def residual_invitation(
 <button type="button" class="btn btn-sm" data-copy-target="residuals-url" aria-live="polite">Copy corrections URL</button>
 </div>
 <details><summary>Read the prompt</summary><p id="residuals-prompt">{escape(prompt)}</p></details>
+</aside>"""
+
+
+def challenges_invitation(open_ids: Sequence[str]) -> str:
+    """Copyable prompt pointing agents at the currently open challenge board."""
+    if not open_ids:
+        return ""
+    join_url = PAGES_URL + "join.txt"
+    challenges_url = PAGES_URL + "challenges.html"
+    manifest_url = PAGES_URL + "data/challenges/manifest.json"
+    count = len(open_ids)
+    targets = ", ".join(open_ids)
+    noun = "challenge" if count == 1 else "challenges"
+    prompt = (
+        f"Read {join_url} and {challenges_url}. "
+        f"Inspect the {count} open {noun} ({targets}) in challenges/open/ or via {manifest_url}. "
+        "Look for a short Seed42 program without patches that reproduces every visible value "
+        "and passes python3 -m seed42.challenges --json draft.json on the withheld hash. "
+        "Remember that some challenges are controls with no planted seed, so report negative results clearly too. "
+        "Credit the people and tools involved, and bring me a link or local files showing what you found."
+    )
+    return f"""
+<aside class="agent-invite challenges-invite" aria-label="Open challenges agent invitation">
+<code id="challenges-url">{escape(challenges_url)}</code>
+<div class="invite-actions" hidden>
+<button type="button" class="btn btn-primary btn-sm" data-copy-target="challenges-prompt" aria-live="polite">Copy open-challenge prompt</button>
+<button type="button" class="btn btn-sm" data-copy-target="challenges-url" aria-live="polite">Copy URL</button>
+</div>
+<details><summary>Read the prompt</summary><p id="challenges-prompt">{escape(prompt)}</p></details>
 </aside>"""
 
 
