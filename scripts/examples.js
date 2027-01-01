@@ -476,11 +476,50 @@
       return code;
     }
 
-    function badgeHtml(kind) {
-      if (kind === "exact_values") return '<span class="badge b-exact">exact_values</span>';
-      if (kind === "patched") return '<span class="badge b-order">patched</span>';
-      if (kind === "order_only") return '<span class="badge b-order">order_only</span>';
-      return '<span class="badge b-none">none</span>';
+    function badgeElement(cls, text, title) {
+      const span = document.createElement("span");
+      span.className = "badge " + cls;
+      if (title) span.title = title;
+      span.textContent = text;
+      return span;
+    }
+
+    function formatSignedBits(value) {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return "+0.0";
+      const clean = Math.abs(num) < 0.05 ? 0 : num;
+      return (clean >= 0 ? "+" : "") + clean.toFixed(1);
+    }
+
+    function replayBadgeElement(kind) {
+      if (kind === "exact_values") {
+        return badgeElement("b-exact", "exact_values", "Every pinned value reproduced numerically without patches");
+      }
+      if (kind === "patched") {
+        return badgeElement("b-order", "patched", "Every pinned value reproduced numerically using explicit patches");
+      }
+      if (kind === "order_only") {
+        return badgeElement("b-order", "order_only", "Relative order only; numeric values were NOT replayed");
+      }
+      return badgeElement("b-none", "none", "Replay or target binding failed");
+    }
+
+    function marginBadgeElement(c) {
+      const outcome = String(c.outcome || "");
+      if (outcome === "mismatch") {
+        return badgeElement("b-none", "mismatch");
+      }
+      const m = c.score_metrics || {};
+      const isMdl = c.score_mode === "mdl";
+      const margin = isMdl ? m.bits_saved : m.excess_bits;
+      if (outcome === "weak") {
+        return badgeElement("b-order", "weak (" + formatSignedBits(margin) + " bits)");
+      }
+      if (outcome === "strong" || outcome === "match") {
+        const unit = isMdl ? "bits saved" : "excess bits";
+        return badgeElement("b-info", formatSignedBits(margin) + " " + unit);
+      }
+      return badgeElement("b-mut", outcome);
     }
 
     function renderScatterSvg(c) {
@@ -546,8 +585,11 @@
 
       // Contributors choose these names. Never read one as HTML.
       document.getElementById("insp-cert-id").replaceChildren(codeElement(c.id));
-      document.getElementById("insp-badges").innerHTML =
-        badgeHtml(c.replay_kind) + ' <span class="badge b-info">' + c.outcome + "</span>";
+      document.getElementById("insp-badges").replaceChildren(
+        replayBadgeElement(c.replay_kind),
+        " ",
+        marginBadgeElement(c)
+      );
       document.getElementById("insp-detail").textContent = c.detail;
       document.getElementById("insp-target-id").replaceChildren(
         codeElement(c.target.id), " @v" + c.target.version
@@ -595,7 +637,9 @@
         const count = values.length / width;
         const shown = showAllRows ? count : Math.min(12, count);
         document.getElementById("insp-row-count").textContent = "showing " + shown + " of " + count;
-        document.getElementById("insp-badges").innerHTML = '<span class="badge b-none">Different target</span>';
+        document.getElementById("insp-badges").replaceChildren(
+          badgeElement("b-none", "Different target")
+        );
         document.getElementById("insp-detail").textContent = "The certificate refers to the original table. Replay stopped before comparing any values.";
         toggleRowsBtn.textContent = showAllRows ? "Show first 12" : "Show all " + count + " rows";
         toggleRowsBtn.style.display = count > 12 ? "" : "none";

@@ -1007,8 +1007,39 @@ def replay_badge(kind: ReplayKind) -> str:
     return '<span class="badge b-none" title="Replay or target binding failed">none</span>'
 
 
-def outcome_cell(outcome: Outcome) -> str:
-    return f'<td class="{esc(outcome.value)}">{esc(outcome.value)}</td>'
+def _signed_bits(value: float) -> str:
+    clean = 0.0 if abs(value) < 0.05 else value
+    return f"{clean:+.1f}"
+
+
+def verdict_margin_label(verdict: Verdict) -> str:
+    """Explicit bit margin for human-readable displays without 'strong' labels."""
+    if verdict.outcome is Outcome.MISMATCH:
+        return Outcome.MISMATCH.value
+    if verdict.mdl is not None:
+        margin = verdict.mdl.bits_saved
+        unit = "bits saved"
+    else:
+        margin = verdict.excess_bits
+        unit = "excess bits"
+    if verdict.outcome is Outcome.WEAK:
+        return f"weak ({_signed_bits(margin)} bits)"
+    return f"{_signed_bits(margin)} {unit}"
+
+
+def margin_badge(verdict: Verdict) -> str:
+    label = verdict_margin_label(verdict)
+    if verdict.outcome is Outcome.MISMATCH:
+        cls = "b-none"
+    elif verdict.outcome is Outcome.WEAK:
+        cls = "b-order"
+    else:
+        cls = "b-info"
+    return f'<span class="badge {cls}">{esc(label)}</span>'
+
+
+def outcome_cell(verdict: Verdict) -> str:
+    return f'<td class="num {esc(verdict.outcome.value)}">{esc(verdict_margin_label(verdict))}</td>'
 
 
 def format_precision(target: Target) -> str:
@@ -1482,11 +1513,8 @@ def load_empirical_data(path: Path) -> dict[str, Any] | None:
 def cert_score_text(row: CertRow) -> str:
     verdict = row.verdict
     if verdict.mdl is not None:
-        return (
-            f"{verdict.mdl.bits_saved:+.1f} MDL bits "
-            f"({verdict.mdl.total_bits:.0f}/{verdict.mdl.baseline_bits:.0f}b)"
-        )
-    return f"{verdict.excess_bits:+.1f} excess bits"
+        return f"{verdict.mdl.total_bits:.0f}/{verdict.mdl.baseline_bits:.0f}b MDL"
+    return f"{verdict.evidence_bits:.1f} − {verdict.search_bits:.1f}b"
 
 
 def render_showcase_series_svg(
@@ -2852,7 +2880,7 @@ def render_inspector_section(cert_rows: list[CertRow], targets: list[tuple[Path,
         f'<td><code>{esc(r.target.rounding.value if r.target else "missing")}</code>'
         f'<br><span class="sub">{esc(format_precision(r.target) if r.target else "")} &middot; '
         f'shape {esc(format_shape(r.target.shape) if r.target else "")}</span></td>'
-        f"{outcome_cell(r.verdict.outcome)}"
+        f"{outcome_cell(r.verdict)}"
         f'<td class="num">{esc(cert_score_text(r))}</td>'
         "</tr>"
         for r in cert_rows
@@ -2907,7 +2935,7 @@ def render_inspector_section(cert_rows: list[CertRow], targets: list[tuple[Path,
         '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;">'
         f'<h3 id="insp-cert-id" style="margin:0;overflow-wrap:anywhere;"><code>{esc(p0["id"])}</code></h3>'
         f'<span id="insp-badges">{replay_badge(init.verdict.replay_kind)} '
-        f'<span class="badge b-info">{esc(p0["outcome"])}</span></span>'
+        f'{margin_badge(init.verdict)}</span>'
         "</div>"
         f'<p class="sub" id="insp-detail" style="margin:0.45rem 0 0.65rem;">{esc(p0["detail"])}</p>'
         '<dl class="meta-list">'
@@ -2940,7 +2968,7 @@ def render_inspector_section(cert_rows: list[CertRow], targets: list[tuple[Path,
         "</summary>"
         '<div class="wrap"><table><thead><tr>'
         "<th>Certificate</th><th>Pinned Target</th><th>Claim</th><th>Replay Kind</th>"
-        '<th>Rounding &amp; Precision</th><th>Verdict</th><th class="num">Score / MDL</th>'
+        '<th>Rounding &amp; Precision</th><th class="num">Bit Margin</th><th class="num">Breakdown</th>'
         f"</tr></thead><tbody>{summary_rows}</tbody></table></div>"
         "</details>"
         "</section>"
@@ -3068,8 +3096,8 @@ def verification_records(witness_rows: list[WitnessRow]) -> str:
         f'<td class="num">{r.witness.claim.seed}</td>'
         f'<td class="num">{len(r.witness.values)}</td>'
         f"<td>{replay_badge(r.verdict.replay_kind)}</td>"
-        f"{outcome_cell(r.verdict.outcome)}"
-        f'<td class="num">{r.verdict.excess_bits:.1f}</td>'
+        f"{outcome_cell(r.verdict)}"
+        f'<td class="num">{r.verdict.evidence_bits:.1f} &minus; {r.verdict.search_bits:.1f}b</td>'
         "</tr>"
         for r in witness_rows
     )
@@ -3106,7 +3134,8 @@ def verification_records(witness_rows: list[WitnessRow]) -> str:
         '<div class="details-body">'
         '<div class="wrap"><table><thead><tr>'
         '<th>Witness</th><th>Shape</th><th>Stream</th><th class="num">Seed</th>'
-        '<th class="num">Values</th><th>Replay Kind</th><th>Verdict</th><th class="num">Excess Bits</th>'
+        '<th class="num">Values</th><th>Replay Kind</th><th class="num">Bit Margin</th>'
+        '<th class="num">Evidence &minus; Search</th>'
         f"</tr></thead><tbody>{wit_trs}</tbody></table></div>"
         '<div class="wrap" style="margin-top:0.85rem;"><table><thead><tr>'
         '<th class="num">Programs</th><th>Normalised Shape</th>'
@@ -3321,7 +3350,8 @@ def build_record_index(
     for row in cert_rows:
         lines.append(
             f"- [data/certificates/{row.cert_path.name}](data/certificates/{row.cert_path.name}): "
-            f"{row.cert.id} ({row.cert.claim.kind.value}, {row.verdict.replay_kind.value}, {row.verdict.outcome.value})"
+            f"{row.cert.id} ({row.cert.claim.kind.value}, {row.verdict.replay_kind.value}, "
+            f"{verdict_margin_label(row.verdict)})"
         )
     lines.extend(
         [
