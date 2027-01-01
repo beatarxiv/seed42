@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from html import escape
 from pathlib import Path
@@ -84,8 +85,25 @@ h3 { margin: 1.35rem 0 .45rem; font-size: 1.06rem; }
 """
 
 
+_URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
+
 def _co2(text: str) -> str:
     return text.replace("CO2", "CO₂")
+
+
+def _linkify_urls(text: str) -> str:
+    """Escape plain text while turning http(s) URLs into clickable links."""
+    parts: list[str] = []
+    pos = 0
+    for match in _URL_RE.finditer(text):
+        url = match.group(0).rstrip(".,;:)")
+        parts.append(escape(text[pos : match.start()]))
+        escaped = escape(url, quote=True)
+        parts.append(f'<a href="{escaped}">{escaped}</a>')
+        pos = match.start() + len(url)
+    parts.append(escape(text[pos:]))
+    return "".join(parts)
 
 
 def _target_bytes(bits_threshold: int) -> int:
@@ -459,7 +477,8 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
     for label, detail in (("Source", source.citation), ("Location", source.locator),
                           ("Starting hypothesis", source.hypothesis)):
         if detail:
-            body.append(f'<p><strong>{label}</strong> · {escape(detail)}</p>')
+            rendered = _linkify_urls(detail) if label in ("Source", "Location") else escape(detail)
+            body.append(f'<p><strong>{label}</strong> · {rendered}</p>')
     for ref, label, name in dataset_credits(page):
         body.append(f'<p><strong>{label}</strong> · {byline(ref, name)}</p>')
     body.append('</div>')
