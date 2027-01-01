@@ -50,20 +50,22 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.activity import activity_page, recent_work, updates  # noqa: E402
-from scripts.credits import Byline, publish_credits  # noqa: E402
+from scripts.credits import Byline, Kind, publish_credits  # noqa: E402
 from scripts.dataset_pages import render_datasets  # noqa: E402
 from scripts.notebook import publish_notebook  # noqa: E402
 from scripts.front_page import (  # noqa: E402
     GAP_CHECK, Example, Replay, earlier_years, examples_index, homepage, simulation_chart, six_years, station_chart,
 )
-from scripts.layout import GITHUB_URL, PAGES_URL, THEME_INIT_JS, Area, agent_invitation, header  # noqa: E402
+from scripts.layout import (  # noqa: E402
+    GITHUB_URL, PAGES_URL, THEME_INIT_JS, Area, agent_invitation, challenges_invitation, header,
+)
 from scripts.models import first_models, highlights, model_boards, model_page  # noqa: E402
 from scripts.one_line import REFERENCE as ONE_LINE_CREDIT, one_line  # noqa: E402
 from scripts.partial_fit import (  # noqa: E402
     CHECK, LATER_RECORDS, MODELS, SEASON_CHECK, has_comparison, partial_fit,
 )
 from scripts.profiles import SNAPSHOT  # noqa: E402
-from scripts.results import Reading, result_page, results, sitemap, write_index  # noqa: E402
+from scripts.results import Reading, Result, result_page, results, sitemap, write_index  # noqa: E402
 from scripts.result_cards import card as result_card  # noqa: E402
 from scripts.standings import leaderboards, spotlight, totals  # noqa: E402
 from scripts.submissions import finder, submissions  # noqa: E402
@@ -80,7 +82,7 @@ from seed42.challenges import (  # noqa: E402
 )
 from seed42.generators import draws  # noqa: E402
 from seed42.origins import as_set_seed, step as origin_step  # noqa: E402
-from seed42.program import apply_patches, run_program  # noqa: E402
+from seed42.program import apply_patches, parse_program, run_program  # noqa: E402
 from seed42.questions import NEW_RECORD, Observation, compare, load_study  # noqa: E402
 from seed42.shapes import block_of, tally  # noqa: E402
 from seed42.target import (  # noqa: E402
@@ -2554,25 +2556,127 @@ def render_questions_section() -> str:
     </section>"""
 
 
-def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[str, SolvedRow]) -> str:
-    rows: list[str] = []
-    for plant_id, entry in board.items():
+def _solution_records(records: Mapping[str, Result] | None) -> dict[str, list[Result]]:
+    by_target: dict[str, list[Result]] = {}
+    if not records:
+        return by_target
+    for res in records.values():
+        if not res.row.withdrawal and res.row.credit.kind is Kind.SOLUTION:
+            by_target.setdefault(res.row.credit.target_id, []).append(res)
+    for items in by_target.values():
+        items.sort(key=lambda r: (
+            r.entry.score.program_bits if r.entry else math.inf,
+            r.row.credit.id,
+        ))
+    return by_target
+
+
+def render_challenges_section(
+    board: Mapping[str, BoardEntry],
+    solved: Mapping[str, SolvedRow],
+    records: Mapping[str, Result] | None = None,
+) -> str:
+    solutions_by_target = _solution_records(records)
+    open_items = [(pid, entry) for pid, entry in board.items() if pid not in solved]
+    solved_items = [(pid, entry, solved[pid]) for pid, entry in board.items() if pid in solved]
+
+    open_rows: list[str] = []
+    for plant_id, entry in open_items:
         c = entry.challenge
-        win = solved.get(plant_id)
-        status = (
-            f'<span class="badge b-exact">solved</span> '
-            f'<a href="datasets/{c.challenge_digest[:16]}/history.html#leaderboard">{esc(win.solution.solver)}</a> '
-            f"&middot; {win.verdict.program_bits:.0f} bits"
-            if win is not None
-            else '<span class="badge b-order">open</span>'
+        slug = c.challenge_digest[:16]
+        goal_bytes = max(0, (entry.dataset.storage.default_bits - 1) // 8)
+        open_rows.append(
+            "<tr>"
+            f'<th scope="row"><a href="datasets/{slug}/"><code>{esc(plant_id)}</code></a>'
+            f'<span class="sub"><a href="datasets/{slug}/join.txt">join.txt</a> · '
+            f'<a href="data/challenges/{esc(plant_id)}.json">JSON</a></span></th>'
+            f'<td data-label="Shape">{esc(format_shape(c.total_shape))}</td>'
+            f'<td class="num" data-label="Visible">{c.n_visible}</td>'
+            f'<td class="num" data-label="Withheld">{c.n_withheld}</td>'
+            f'<td class="num" data-label="Decimals">{c.visible_target.precision.decimals}</td>'
+            f'<td class="status-cell" data-label="Status"><span class="badge b-order">open</span>'
+            f'<span class="sub">{goal_bytes:,} bytes or less (visible)</span></td>'
+            "</tr>"
         )
-        rows.append(
-            f'<tr><td><a href="datasets/{c.challenge_digest[:16]}/"><code>{esc(plant_id)}</code></a> '
-            f'<a href="data/challenges/{esc(plant_id)}.json">JSON</a></td>'
-            f"<td>{esc(format_shape(c.total_shape))}</td>"
-            f'<td class="num">{c.n_visible}</td><td class="num">{c.n_withheld}</td>'
-            f'<td class="num">{c.visible_target.precision.decimals}</td><td>{status}</td></tr>'
+
+    solved_rows: list[str] = []
+    for plant_id, entry, win in solved_items:
+        c = entry.challenge
+        slug = c.challenge_digest[:16]
+        candidates = solutions_by_target.get(c.challenge_digest, ())
+        winning_bytecode = parse_program(win.solution.program).bytecode
+        matched = [
+            res for res in candidates
+            if res.entry and parse_program(res.entry.dgp.program).bytecode == winning_bytecode
+        ]
+        picked = matched or list(candidates[:1])
+        if picked:
+            solution_html = "<br>".join(
+                f'<a href="{esc(res.row.link)}">{esc(res.title)}</a>'
+                f'<span class="sub"><a href="activity.html#{esc(res.anchor)}">{esc(res.row.signature)}</a></span>'
+                for res in picked
+            )
+        else:
+            solution_html = (
+                f'<a href="datasets/{slug}/history.html#leaderboard">{esc(win.solution.solver)}</a>'
+            )
+        prog_text = f"{win.verdict.program_bits:,.0f} bits" if win.verdict.program_bits is not None else "—"
+        saved_text = f"{win.verdict.bits_saved:,.0f} bits" if win.verdict.bits_saved is not None else "—"
+        solved_rows.append(
+            "<tr>"
+            f'<th scope="row"><a href="datasets/{slug}/"><code>{esc(plant_id)}</code></a>'
+            f'<span class="sub"><a href="data/challenges/{esc(plant_id)}.json">JSON</a> · '
+            f'<a href="datasets/{slug}/history.html">History</a></span></th>'
+            f'<td data-label="Shape">{esc(format_shape(c.total_shape))}</td>'
+            f'<td class="num" data-label="Visible">{c.n_visible}</td>'
+            f'<td class="num" data-label="Withheld">{c.n_withheld}</td>'
+            f'<td class="num" data-label="Program">{prog_text}</td>'
+            f'<td class="num" data-label="Bits saved">{saved_text}</td>'
+            f'<td class="solution-cell" data-label="Verified solution">{solution_html}</td>'
+            "</tr>"
         )
+
+    jump_links: list[str] = []
+    if open_items:
+        jump_links.append(
+            f'<a href="#open-challenges">{len(open_items)} open challenge{"s" if len(open_items) != 1 else ""}</a>'
+        )
+    if solved_items:
+        jump_links.append(
+            f'<a href="#solved-challenges">{len(solved_items)} solved challenge{"s" if len(solved_items) != 1 else ""}</a>'
+        )
+    jump_links.append('<a href="#check-prediction">Check a prediction</a>')
+    jumps_html = f'<nav class="challenge-jumps" aria-label="On this page">{"".join(jump_links)}</nav>'
+
+    open_block = ""
+    if open_items:
+        open_heading = f"{len(open_items)} open challenge{'s' if len(open_items) != 1 else ''}"
+        open_block = (
+            f'<h2 id="open-challenges">{open_heading}</h2>'
+            '<p class="section-sub">These datasets have no accepted exact solution yet. '
+            'Send an agent to search for a short program, or open a dataset to inspect its values first.</p>'
+            f'{challenges_invitation([pid for pid, _ in open_items])}'
+            '<div class="wrap"><table class="challenge-table"><thead><tr>'
+            '<th>Challenge</th><th>Shape</th><th class="num">Visible</th>'
+            '<th class="num">Withheld</th><th class="num">Decimals</th><th>Status</th>'
+            f"</tr></thead><tbody>{''.join(open_rows)}</tbody></table></div>"
+        )
+
+    solved_block = ""
+    if solved_items:
+        solved_heading = f"{len(solved_items)} solved challenge{'s' if len(solved_items) != 1 else ''}"
+        solved_block = (
+            f'<h2 id="solved-challenges">{solved_heading}</h2>'
+            f'<p class="section-sub">{len(solved_items)} of {len(board)} challenges have verified solutions. '
+            'Select a solution to inspect the program, score and citation. '
+            'These challenges are separate from the <a href="benchmark.html">tests with a small range of seeds</a>.</p>'
+            '<div class="wrap"><table class="challenge-table"><thead><tr>'
+            '<th>Challenge</th><th>Shape</th><th class="num">Visible</th>'
+            '<th class="num">Withheld</th><th class="num">Program</th>'
+            '<th class="num">Bits saved</th><th>Verified solution</th>'
+            f"</tr></thead><tbody>{''.join(solved_rows)}</tbody></table></div>"
+        )
+
     return (
         '<section id="challenges">'
         '<h1>Open challenges</h1>'
@@ -2587,19 +2691,17 @@ def render_challenges_section(board: Mapping[str, BoardEntry], solved: Mapping[s
         '<p>For some datasets we used a random number generator with one of 2<sup>32</sup> possible seeds. '
         'For the controls we used randomness from the operating system. We left the labels off. '
         'A search that comes up empty could have missed a seed.</p>'
-        f'<h2>{len(solved)} of {len(board)} solved</h2>'
-        '<p>These challenges are separate from the <a href="benchmark.html">tests with a small range of seeds</a>.</p>'
-        '<div class="wrap"><table><thead><tr><th>Challenge</th><th>Shape</th><th class="num">Visible</th>'
-        '<th class="num">Withheld</th><th class="num">Decimals</th><th>Status</th>'
-        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
-        '<h2>Check a prediction</h2>'
+        f'{jumps_html}'
+        f'{open_block}'
+        f'{solved_block}'
+        '<h2 id="check-prediction">Check a prediction</h2>'
         '<p>Follow the <a href="challenges.md">submission format</a> and run the grader from a '
         f'<a href="{GITHUB_URL}">Seed42 checkout</a>. It checks your predictions against a '
         '<a href="data/challenges/manifest.json">published hash</a> of the missing values. '
         'Each check gives feedback. A solution can pass after several attempts. '
         'Say whether you used that feedback to choose the program.</p>'
         '<pre><code>python3 -m seed42.challenges --json draft.json</code></pre>'
-        '<a href="datasets/">Browse all datasets →</a></section>'
+        '<p style="margin-top:1.1rem;"><a href="datasets/">Browse all datasets →</a></p></section>'
     )
 
 
@@ -3491,7 +3593,7 @@ def publish_site(
     publish("index.html", "What produced the data?", home, Area.HOME)
     publish("activity.html", "Activity and contributors", activity_page(work, search=finder(records)), Area.ACTIVITY)
     publish("examples.html", "Worked examples", examples_index(choices), Area.EXAMPLES)
-    publish("challenges.html", "Open challenges", render_challenges_section(board, solved), Area.DATA)
+    publish("challenges.html", "Open challenges", render_challenges_section(board, solved, records), Area.DATA)
     participate = render_participation(has_showcase, has_summary)
     publish("participate.html", "Participate", participate, Area.PARTICIPATE)
     sections = {

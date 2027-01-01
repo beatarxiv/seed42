@@ -681,3 +681,32 @@ footer nav { gap:1.3rem; }
 .plot-controls button[data-move] { font-size:1.15rem; width:2.8rem; padding:0; justify-content:center; }
 .plot-controls button[disabled] { cursor:default; opacity:.5; }
 .correction-file { display:inline-block; font-size:.93rem; }
+
+/* Open and solved challenge boards: stay readable on phones and 200% zoom. */
+.challenge-jumps { display:flex; flex-wrap:wrap; gap:.45rem 1.25rem; margin:.9rem 0 1.35rem; font-size:.95rem; }
+.challenge-table { width:100%; }
+.challenge-table th, .challenge-table td { overflow-wrap:anywhere; }
+.challenge-table tbody th { font-weight:600; background:none; text-transform:none; letter-spacing:normal; font-size:.9rem; }
+.challenge-table tbody tr:last-child th { border-bottom:none; }
+.challenge-table .sub { display:block; margin-top:.18rem; }
+.challenge-table .solution-cell > a { font-weight:600; }
+.challenge-table .solution-cell .sub a { color:var(--mut); }
+.challenge-table .solution-cell .sub a:hover { color:var(--acc); }
+.challenge-table .status-cell { white-space:normal; }
+.challenge-table .status-cell .sub { display:inline; margin-left:.35rem; }
+@media (max-width:790px) {
+  .challenge-table, .challenge-table tbody { display:block; }
+  .challenge-table thead { display:none; }
+  .challenge-table tr {
+    display:grid; grid-template-columns:minmax(0,1fr); row-gap:.3rem;
+    padding:.85rem .9rem; border-bottom:1px solid var(--line);
+  }
+  .challenge-table tr:last-child { border-bottom:0; }
+  .challenge-table td, .challenge-table tbody th { border:0; padding:0; text-align:left; white-space:normal; }
+  .challenge-table tbody th { margin-bottom:.25rem; }
+  .challenge-table td { display:flex; justify-content:space-between; gap:.35rem .75rem; align-items:baseline; flex-wrap:wrap; }
+  .challenge-table td::before { content:attr(data-label); font:400 .86rem/1.35 system-ui,sans-serif; color:var(--mut); }
+  .challenge-table td.solution-cell { display:block; }
+  .challenge-table td.solution-cell::before { display:block; margin-bottom:.16rem; }
+  .challenge-table td.status-cell .sub { margin-left:0; }
+}
