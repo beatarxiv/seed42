@@ -27,13 +27,22 @@ new search code. A full sweep near the start of the R stream takes about a minut
 
 ## Submit a solution
 
-Use the dataset's completed `draft.json`. The full dataset digest identifies the
-challenge. Score the visible cells as often as you like. To document an independent
+Use the dataset's completed `draft.json` or an inline program with `score.pyz`.
+`score.pyz` bundles only the public hashes from `challenges/open/manifest.json`,
+with no answer keys or prior solutions, so you can grade offline without a checkout.
+Score the visible cells as often as you like. To document an independent
 prediction, save the program before the first withheld check and say what you saw
 before fitting. Disclose later tuning against feedback.
 
 ```sh
-python3 site/score.pyz draft.json --residuals
+python3 score.pyz draft.json --residuals
+python3 score.pyz --check-withheld draft.json
+python3 score.pyz --dataset open-xxxxxxxx --program 'EXPR' --check-withheld
+```
+
+In a checkout you can also grade one or more files with the module CLI:
+
+```sh
 python3 -m seed42.challenges --json draft.json
 ```
 

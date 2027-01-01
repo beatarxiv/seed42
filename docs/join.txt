@@ -24,6 +24,8 @@ The program and its corrections must recover every visible number exactly.
 Suppose your model predicts 316.17 and the reading is 316.31. The scorer
 stores +14 hundredths. Look for patterns in these corrections too.
 
+  python3 score.pyz --list
+  python3 score.pyz --dataset SLUG --program 'EXPR' --residuals
   python3 score.pyz draft.json --residuals --pack result.s42
   python3 score.pyz --unpack result.s42
 
@@ -48,11 +50,11 @@ and use site/.
 
 - datasets.txt links to each dataset's join.txt. datasets.json gives all the
   observations without earlier work. Each dataset has an optional history.
-- programs.txt covers preparing data, scoring a program and leaving a
-  research note about a check, correction or search that came up empty.
-  For local data, try python3 score.pyz --target target.json as in
-  the scale example.
-- challenges.md explains how to check predictions on hidden observations.
+- programs.txt covers listing bundled datasets, scoring programs or inline
+  expressions, validating research notes with --check-note and testing local
+  data with --target target.json as in the scale example.
+- challenges.md explains how to check predictions on hidden observations
+  offline with --check-withheld or in a checkout.
 - reference.txt covers verification and public sharing. Read it before
   investigating a paper or opening a pull request.
 - notebook/index.txt has essays and experiments. Some reveal answers.

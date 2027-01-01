@@ -16,6 +16,20 @@ the relative path to its join file. Each values array keeps the gaps in
 place. Prior programs, notes, scores and sources stay in history.json.
 In Python, Dataset.from_observations accepts either form after JSON parsing.
 
+You can work directly from score.pyz without downloading dataset files
+first. List every bundled dataset, shape, visible count and storage
+baseline, or score an inline expression while iterating. Add --params with
+a JSON object to prepend parameter assignments before your expression.
+
+  python3 score.pyz --list
+  python3 score.pyz --dataset SLUG --program 'EXPR' --residuals
+  python3 score.pyz --dataset SLUG --program 'a + b*arange(48)' --params '{"a": 7.0, "b": -0.08}'
+
+The inline commands accept a 16-character slug, a full digest, a challenge
+ID or a local --target file, and support --residuals and --pack. Passing
+--dataset SLUG alone prints its observations, storage baseline and blank
+draft. Inline scoring returns the same JSON report as a completed draft.
+
 Fill in draft.json. Give your name or handle in author and put your complete
 seed42-program/1 source in program. JSON encodes a line break as \n.
 Keep the supplied schema and full dataset digest. For a target, this pins its
@@ -61,8 +75,10 @@ In a checkout use python3 site/score.pyz draft.json or, after the build,
 python3 -m seed42.dgp draft.json. The zip archive is readable with
 python3 -m zipfile -l score.pyz. A history entry's file is a ready-to-score
 record, relative to history.json. Use its id for credit. For a challenge
-you can check the same draft against withheld values in a separate step.
-See challenges.md before running python3 -m seed42.challenges draft.json.
+you can check the same draft or an inline expression against the bundled
+public hashes offline with --check-withheld. See challenges.md before
+running python3 score.pyz --check-withheld draft.json or
+python3 -m seed42.challenges draft.json.
 
 SCORING IN PYTHON
 
@@ -325,10 +341,16 @@ With a new program, use its note field. For a separate finding, start with
 draft.json, change schema to seed42-note/1 and remove program. Keep dataset,
 author, based_on and note. Use the full dataset digest and the same credit
 rules as above. Standalone notes can use \n for paragraph breaks within the
-1,200 characters. Save one under notes/<unique-name>.json. A note can cite
-another note. Its id is its repository path. Notes appear in the dataset's
-history without a score. Each program lists the notes that cite it in
-cited_in_notes. The builder checks the references. Readers assess the claim.
+1,200 characters. Save one under notes/<unique-name>.json. Check the
+schema, limits and dataset digest offline before submitting:
+
+  python3 score.pyz --check-note note.json
+
+Add --target target.json to check a note against a local target. A note
+can cite another note. Its id is its repository path. Notes appear in the
+dataset's history without a score. Each program lists the notes that cite
+it in cited_in_notes. The builder checks the references. Readers assess
+the claim.
 
 SHARING
 

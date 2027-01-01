@@ -14,9 +14,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from scripts.storage import explanation
 from seed42.certificate import Certificate, ProgramClaim
-from seed42.challenges import BoardEntry, Solution
+from seed42.challenges import BOARD_SCHEMA, BoardEntry, Solution
 from seed42.dgp import (
-    SCORER_MODULES, DGP, Dataset, DGPError, Note, Score, load_dgp, load_note, score_dgp, scorer_sha256,
+    CATALOG_SCHEMA, OFFLINE_MODULES, CatalogEntry, DGP, Dataset, DGPError, Note, Score,
+    load_dgp, load_note, score_dgp, scorer_sha256,
 )
 from seed42.plant import target_to_dict
 from seed42.program import parse_program
@@ -95,6 +96,7 @@ class Page:
     empirical_file: str | None = None
     labels: TableLabels | None = None
     notes: dict[str, Note] = field(default_factory=dict)
+    challenge: BoardEntry | None = None
 
     @property
     def slug(self) -> str:
@@ -146,8 +148,8 @@ class Page:
         if len(data.visible) < math.prod(data.shape):
             lines.extend([
                 "Null marks a withheld position. The score covers only visible cells.",
-                "Some datasets are controls. For an exact claim, check the same draft separately in a checkout.",
-                "Run python3 -m seed42.challenges --json draft.json to test withheld predictions.",
+                "Some datasets are controls. For an exact claim, check withheld predictions offline:",
+                "python3 score.pyz --check-withheld draft.json (or python3 -m seed42.challenges --json draft.json in a checkout).",
                 f"See ../../challenges.md, {self.source} and ../../data/challenges/manifest.json.",
             ])
         lines.extend([
@@ -163,6 +165,7 @@ class Page:
             lines.extend([
                 "To try a program, save draft.json and ../../score.pyz together outside the site.",
                 "Fill in the draft, then run python3 score.pyz draft.json there with Python 3.10+.",
+                f"To iterate without a draft file, run python3 score.pyz --dataset {self.slug} --program 'EXPR' --residuals.",
                 "In a checkout run python3 site/score.pyz draft.json from the root. Add --residuals for errors.",
                 f"Produce {math.prod(data.shape)} values. Minimize program bits plus residual bits.",
                 "Add --pack result.s42 to save the program and its corrections. Only visible values are corrected.",
@@ -216,6 +219,7 @@ def challenge_page(entry: BoardEntry) -> Page:
         entry.dataset, c.plant_id, "Synthetic observations with some values withheld.",
         "What process explains the visible numbers and predicts the gaps?",
         f"../../data/challenges/{c.plant_id}.json",
+        challenge=entry,
     )
 
 
@@ -369,7 +373,10 @@ def build_scorer(site: Path, pages: Sequence[Page]) -> None:
     """A reproducible, inspectable Python zipapp. Only public numbers and allowlisted source."""
     with ZipFile(site / "score.pyz", "w") as archive:
         def put(name: str, content: bytes) -> None:
-            archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
+            info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, content, compress_type=ZIP_DEFLATED)
 
         put("__main__.py", (
             b"import sys, zipfile\n"
@@ -378,9 +385,48 @@ def build_scorer(site: Path, pages: Sequence[Page]) -> None:
             b"    sys.exit(main(read=archive.read))\n"
         ))
         put("LICENSE", (ROOT / "LICENSE").read_bytes())
-        for module in SCORER_MODULES:
+        for module in OFFLINE_MODULES:
             name = f"seed42/{module}.py"
             put(name, (ROOT / name).read_bytes())
+        catalog = {
+            "schema": CATALOG_SCHEMA,
+            "datasets": [
+                CatalogEntry(
+                    slug=page.slug,
+                    dataset=page.data.digest,
+                    title=page.title,
+                    shape=page.data.shape,
+                    visible=len(page.data.visible),
+                    hidden=math.prod(page.data.shape) - len(page.data.visible),
+                    storage_method=page.data.storage.method.value,
+                    direct_bits=page.data.storage.direct_bits,
+                    default_bits=page.data.storage.default_bits,
+                    challenge_id=page.challenge.challenge.plant_id if page.challenge is not None else None,
+                ).to_dict()
+                for page in pages
+            ],
+        }
+        put(
+            "datasets/catalog.json",
+            (json.dumps(catalog, indent=2, allow_nan=False) + "\n").encode("utf-8"),
+        )
+        manifest = {
+            "schema": BOARD_SCHEMA,
+            "challenges": [
+                {
+                    "plant_id": page.challenge.challenge.plant_id,
+                    "challenge_digest": page.challenge.challenge.challenge_digest,
+                    "withheld_sha256": page.challenge.withheld_sha256,
+                    "key_commitment": page.challenge.key_commitment,
+                }
+                for page in pages
+                if page.challenge is not None
+            ],
+        }
+        put(
+            "challenges/open/manifest.json",
+            (json.dumps(manifest, indent=2, allow_nan=False) + "\n").encode("utf-8"),
+        )
         for page in pages:
             name = f"datasets/{page.slug}/observations.json"
             put(name, (site / name).read_bytes())
