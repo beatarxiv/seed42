@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from calendar import month_name
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from decimal import Decimal, localcontext
 from html import escape
@@ -11,21 +12,65 @@ from scripts.publish_datasets import Entry, Page
 from seed42.witness import Value
 
 
-# Calendar labels belong to particular pinned series. The order of an arbitrary
-# vector need not be temporal, and a new selection may have a different start.
-CO2_START = {"c9347bcc745bc270": 1959, "8afba5b2b7342c8e": 1984}
+@dataclass(frozen=True)
+class SeriesMeta:
+    """Observation-only labels and unit for a pinned dataset."""
+
+    unit: str
+    row_heading: str
+    row_label: Callable[[int], str]
+    column_prefix: str | None = None
+
+    def label(self, shape: tuple[int, ...], index: int) -> str:
+        if len(shape) == 2 and self.column_prefix:
+            row, col = divmod(index, shape[1])
+            return f"{self.row_label(row)}, {self.column_prefix.lower()} {col + 1}"
+        return self.row_label(index)
+
+    def column_headings(self, width: int) -> tuple[str, ...]:
+        if width == 1:
+            value = f"Value ({self.unit})" if self.unit else "Value"
+            return (self.row_heading, value)
+        prefix = self.column_prefix or "Column"
+        return (self.row_heading, *(f"{prefix} {i + 1}" for i in range(width)))
+
+
+def _monthly(start: int) -> Callable[[int], str]:
+    def _label(index: int) -> str:
+        years, month = divmod(index, 12)
+        return f"{month_name[month + 1]} {start + years}"
+
+    return _label
+
+
+# Observation-only labels and units belong to particular pinned series. The order
+# of an arbitrary vector need not be temporal, and a new selection may start elsewhere.
+SERIES: Mapping[str, SeriesMeta] = {
+    "c9347bcc745bc270": SeriesMeta("ppm", "Month", _monthly(1959)),
+    "8afba5b2b7342c8e": SeriesMeta("ppm", "Month", _monthly(1984)),
+    "09461c5318f6225e": SeriesMeta("million km²", "Month", lambda i: f"September {1979 + i}"),
+    "9d8a0db25523bc44": SeriesMeta("km/s above 299,000", "Experiment", lambda i: f"Experiment {i + 1}", "Run"),
+    "29ec3a5ecccf9f04": SeriesMeta("", "Month", lambda i: f"Month {i + 1}"),
+}
+
+
+def series_meta(page: Page) -> SeriesMeta | None:
+    return SERIES.get(page.slug)
 
 
 def label(page: Page, i: int) -> str:
-    if page.slug in CO2_START:
-        years, month = divmod(i, 12)
-        return f"{month_name[month + 1]} {CO2_START[page.slug] + years}"
-    if page.slug == "29ec3a5ecccf9f04":
-        return f"Month {i + 1}"
+    meta = series_meta(page)
+    if meta is not None:
+        return meta.label(page.data.shape, i)
     if len(page.data.shape) == 2:
         row, col = divmod(i, page.data.shape[1])
         return f"Row {row + 1}, column {col + 1}"
     return f"Value {i + 1}"
+
+
+def unit(page: Page) -> str:
+    meta = series_meta(page)
+    return meta.unit if meta is not None else ""
 
 
 @dataclass(frozen=True)
@@ -61,7 +106,7 @@ class Corrections:
             if change is None:
                 raise ValueError("missing correction for a visible value")
             rows[i] = ModelValue.from_steps(label(page, i), value, change)
-        return cls("ppm" if page.slug in CO2_START else "", tuple(rows))
+        return cls(unit(page), tuple(rows))
 
     def record(self, page: Page, program_url: str) -> dict[str, object]:
         return {
@@ -69,7 +114,7 @@ class Corrections:
             "unit": self.unit, "rows": [asdict(r) if r else None for r in self.rows],
         }
 
-    def render(self, filename: str, cost: int) -> str:
+    def render(self, filename: str, cost: int, *, followup: str = "") -> str:
         download = f'<a class="correction-file" href="{escape(filename)}" download>Download the values and corrections (JSON)</a>'
         if not cost:
             return f'<p>{download}</p>'
@@ -80,7 +125,7 @@ class Corrections:
         row = self.rows[first]
         assert row
         n = len(self.rows)
-        unit = f" · {self.unit}" if self.unit else ""
+        unit_text = f" · {escape(self.unit)}" if self.unit else ""
         # Keep both extremes per column when more values than pixels are available.
         width = min(800, n)
         marks: dict[tuple[int, bool], Decimal] = {}
@@ -105,7 +150,7 @@ class Corrections:
 and the recorded ones. If an agent finds a pattern in those differences, it may be able to
 describe the same data in fewer bits.</p>
 <figure class="corrections" data-largest="{largest}" data-first="{first}">
-<figcaption><strong class="reading-label">{escape(row.label)}</strong>{unit}</figcaption>
+<figcaption><strong class="reading-label">{escape(row.label)}</strong>{unit_text}</figcaption>
 <dl class="reading-values" aria-live="polite" aria-atomic="true">
 <div><dt>Program</dt><dd>{escape(row.model)}</dd></div>
 <div><dt>Correction</dt><dd>{escape(row.correction)}</dd></div>
@@ -133,6 +178,7 @@ aria-label="Corrections in recorded order. Largest magnitude {limit:f} at {escap
 </div>
 {download}
 </figure>
+{followup}
 <script defer src="corrections.js"></script>"""
 
 

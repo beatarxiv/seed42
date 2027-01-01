@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 from scripts.activity import Author, record_url
 from scripts.corrections import Corrections
 from scripts.credits import Attribution, Byline, DatasetRole, Kind, Status
-from scripts.layout import GITHUB_URL, PAGES_URL, agent_invitation, submission_file
+from scripts.layout import GITHUB_URL, PAGES_URL, agent_invitation, residual_invitation, submission_file
 from scripts.publish_datasets import Entry, Page, competition_ranks, write_json
 from scripts.storage import bits, difference, explanation, storage_bars
 from seed42.archive import ARCHIVE_SCHEMA, Coding
@@ -66,6 +66,16 @@ class Result:
     @property
     def corrections_file(self) -> str:
         return Path(self.row.link).with_suffix(".corrections.json").name
+
+    @property
+    def corrections_url(self) -> str:
+        return PAGES_URL + self.corrections_file
+
+    @property
+    def program_url(self) -> str:
+        if self.entry is None:
+            raise ValueError(f"missing program for {self.row.credit.id}")
+        return f"{PAGES_URL}datasets/{self.page.slug}/{self.entry.filename}"
 
     @property
     def leading(self) -> bool:
@@ -138,8 +148,8 @@ class Result:
             if credit.kind is Kind.SOLUTION:
                 item["withheld_verified"] = self.entry.withheld_verified
             if self.corrections:
-                item["corrections_url"] = PAGES_URL + self.corrections_file
-            item["program_url"] = f"{PAGES_URL}datasets/{self.page.slug}/{self.entry.filename}"
+                item["corrections_url"] = self.corrections_url
+            item["program_url"] = self.program_url
             item["reconstruction_url"] = f"{PAGES_URL}datasets/{self.page.slug}/{self.entry.archive_name}"
         return item
 
@@ -281,6 +291,27 @@ def model_invitation(page: Page, leader_bits: int | None = None) -> str:
 {agent_invitation(dataset=page.slug, beat_bits=threshold)}</details>"""
 
 
+def residual_followup(result: Result) -> str:
+    if not result.entry or not result.corrections:
+        return ""
+    score = result.entry.score
+    leader = score.total_bits - result.model_rank.bits_behind if result.model_rank else score.total_bits
+    target = min(result.page.data.storage.default_bits, leader)
+    return (
+        '<h3 class="corrections-followup">Follow up on these corrections</h3>'
+        "<p>Send an agent to inspect this program and its corrections, model remaining structure, "
+        "refit, or test a competing explanation.</p>"
+        + residual_invitation(
+            dataset=result.page.slug,
+            credit_id=result.row.credit.id,
+            program_url=result.program_url,
+            corrections_url=result.corrections_url,
+            model_bits=score.total_bits,
+            target_bits=target,
+        )
+    )
+
+
 def evidence(result: Result) -> str:
     row, entry, page = result.row, result.entry, result.page
     if row.credit.kind is Kind.NOTE:
@@ -329,7 +360,7 @@ Run this command there with Python 3.10 or later.</p>
 <pre><code>python3 score.pyz --unpack {escape(entry.archive_name)}</code></pre>
 <p>The decoder uses only the file. It recovers all {s.visible:,} visible numbers at the reported precision.
 {reconstruction_cost(s)}</p></div></details>
-{result.corrections.render(result.corrections_file, s.archive.correction_bits) if result.corrections else ""}"""
+{result.corrections.render(result.corrections_file, s.archive.correction_bits, followup=residual_followup(result)) if result.corrections else ""}"""
 
 
 def bibtex(result: Result) -> str:

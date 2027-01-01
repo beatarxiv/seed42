@@ -41,10 +41,12 @@
     document.querySelectorAll(".agent-invite").forEach(invite => {
       const address = invite.querySelector("code").textContent;
       const prompt = invite.querySelector("details p");
-      const preview = new URL(new URL(address).pathname, location.origin);
-      prompt.textContent = prompt.textContent.replace(address, preview.href);
-      invite.querySelector('[data-copy-target$="join-prompt"]').textContent = "Copy local prompt";
-      invite.querySelector('[data-copy-target$="join-url"]').textContent = "Copy public URL";
+      const origin = new URL(address).origin;
+      prompt.textContent = prompt.textContent.replaceAll(origin, location.origin);
+      const promptBtn = invite.querySelector('[data-copy-target$="-prompt"]');
+      const urlBtn = invite.querySelector('[data-copy-target$="-url"]');
+      if (promptBtn) promptBtn.textContent = "Copy local prompt";
+      if (urlBtn) urlBtn.textContent = "Copy public URL";
     });
   }
   const permalink = document.getElementById("public-link");
