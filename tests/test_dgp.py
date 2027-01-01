@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -15,7 +16,7 @@ from scripts.credits import DatasetRole, Kind, Status, publish_credits
 from scripts.dataset_pages import render_datasets
 from scripts.publish_datasets import Page, challenge_page, collect_pages, export_datasets
 from scripts.models import model_boards
-from scripts.results import ModelRank, results, write_index
+from scripts.results import ModelRank, result_page, results, write_index
 from scripts.standings import standings
 from scripts.submissions import submissions
 from seed42.archive import Coding
@@ -409,3 +410,143 @@ def test_contributions_cannot_supply_scores_observations_or_unbounded_metadata(t
         path.write_text(json.dumps({**record, **extra}))
         with pytest.raises(DGPError):
             load_dgp(path)
+
+
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+})
+
+
+class _ElementText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.ids: dict[str, str] = {}
+        self.copy_targets: set[str] = set()
+        self._stack: list[str | None] = []
+        self._active: dict[str, list[str]] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        target = attr_map.get("data-copy-target")
+        if target:
+            self.copy_targets.add(target)
+        elem_id = attr_map.get("id")
+        if tag in _VOID_TAGS:
+            if elem_id:
+                self.ids[elem_id] = ""
+            return
+        if elem_id:
+            self._active[elem_id] = []
+        self._stack.append(elem_id)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        target = attr_map.get("data-copy-target")
+        if target:
+            self.copy_targets.add(target)
+        elem_id = attr_map.get("id")
+        if elem_id:
+            self.ids[elem_id] = ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._stack:
+            elem_id = self._stack.pop()
+            if elem_id and elem_id in self._active:
+                self.ids[elem_id] = "".join(self._active.pop(elem_id))
+
+    def handle_data(self, data: str) -> None:
+        for parts in self._active.values():
+            parts.append(data)
+
+
+def test_empirical_domain_labels_and_residual_followup_stay_separate_from_fresh_pages(tmp_path: Path) -> None:
+    records = tmp_path / "dgps"
+    records.mkdir()
+    site = tmp_path / "site"
+    site.mkdir()
+    arctic_target = load_target(ROOT / "targets/empirical/arctic-september-extent-1979-2026.v1.json")
+    michelson_target = load_target(ROOT / "targets/empirical/michelson-speed-of-light-1879.v1.json")
+    arctic_id = "dgps/arctic-constant-fit.json"
+    michelson_id = "dgps/michelson-constant-fit.json"
+    arctic_dgp = DGP(arctic_target.digest, "ModelAuthorOne", "repeat([5.5], 48)", (), "Constant baseline fit.")
+    michelson_dgp = DGP(michelson_target.digest, "ModelAuthorTwo", "repeat([850], 100)", (), "Flat speed baseline.")
+    (records / "arctic-constant-fit.json").write_text(json.dumps(arctic_dgp.record()))
+    (records / "michelson-constant-fit.json").write_text(json.dumps(michelson_dgp.record()))
+
+    pages = collect_pages([], [], {}, [], None, records=records, notes=tmp_path / "notes")
+    export_datasets(site, pages)
+    claims = tmp_path / "claims.json"
+    claims.write_text("{}")
+    bylines = publish_credits(site, pages, claims=claims)
+    work = results(pages, bylines)
+    render_datasets(site, pages, "", bylines=bylines)
+
+    arctic = work[arctic_id]
+    assert arctic.entry is not None and arctic.corrections is not None
+    assert arctic.corrections.unit == "million km²"
+    assert [(row.label, row.reported) for i in (0, 33, 47) if (row := arctic.corrections.rows[i]) is not None] == [
+        ("September 1979", "7.05"),
+        ("September 2012", "3.57"),
+        ("September 2026", "4.81"),
+    ]
+
+    michelson = work[michelson_id]
+    assert michelson.entry is not None and michelson.corrections is not None
+    assert michelson.corrections.unit == "km/s above 299,000"
+    assert [(row.label, row.reported) for i in (0, 19, 20, 99) if (row := michelson.corrections.rows[i]) is not None] == [
+        ("Experiment 1, run 1", "850"),
+        ("Experiment 1, run 20", "960"),
+        ("Experiment 2, run 1", "960"),
+        ("Experiment 5, run 20", "870"),
+    ]
+
+    for res in (arctic, michelson):
+        parser = _ElementText()
+        parser.feed(result_page(res, work))
+        assert "corrections" in parser.ids
+        assert {"residuals-prompt", "residuals-url"} <= parser.copy_targets
+        assert parser.ids["residuals-url"] == res.corrections_url
+        prompt = parser.ids["residuals-prompt"]
+        assert res.row.credit.id in prompt
+        assert f'based_on: ["{res.row.credit.id}"]' in prompt
+        assert res.corrections_url in prompt
+        assert res.program_url in prompt
+        assert f"/datasets/{res.page.slug}/observations.json" in prompt
+        assert "score.pyz" in prompt
+        assert "bytes" in prompt
+
+    # Exact fits have zero correction bits and should not emit a residual follow-up section.
+    spec = PlantSpec("exact-case", "hidden", (4,), Precision(PrecisionKind.FIXED_DECIMALS, 2))
+    challenge, _ = make_plant_from_program(spec, "arange(4)")
+    exact_page = challenge_page(BoardEntry(challenge, "0" * 64, "1" * 64))
+    exact_id = "dgps/exact-fit.json"
+    exact_page.add(exact_id, DGP(exact_page.data.digest, "ExactAuthor", "arange(4)", (), "Exact."))
+    exact_dir = tmp_path / "exact"
+    exact_dir.mkdir()
+    exact_work = results([exact_page], publish_credits(exact_dir, [exact_page], claims=claims))
+    exact_parser = _ElementText()
+    exact_parser.feed(result_page(exact_work[exact_id], exact_work))
+    assert "corrections" not in exact_parser.ids
+    assert "residuals-prompt" not in exact_parser.ids
+
+    # Empirical starting pages carry domain observation labels without leaking models, credits or scores.
+    expected_labels = {
+        "09461c5318f6225e": ("September 1979", "September 2026", "million km²"),
+        "9d8a0db25523bc44": ("Experiment 1", "Run 1", "Run 20", "km/s above 299,000"),
+        "c9347bcc745bc270": ("January 1959", "December 1997", "ppm"),
+        "8afba5b2b7342c8e": ("January 1984", "December 2025", "ppm"),
+    }
+    spoilers = (
+        arctic_id, michelson_id, "ModelAuthorOne", "ModelAuthorTwo",
+        "repeat([5.5], 48)", "repeat([850], 100)", "Constant baseline fit.", "Flat speed baseline.",
+        arctic.entry.filename, michelson.entry.filename, arctic.corrections_file, michelson.corrections_file,
+        f"{arctic.entry.score.total_bits:,} bits", f"{michelson.entry.score.total_bits:,} bits",
+    )
+    for slug, labels in expected_labels.items():
+        index_html = (site / "datasets" / slug / "index.html").read_text(encoding="utf-8")
+        join_txt = (site / "datasets" / slug / "join.txt").read_text(encoding="utf-8")
+        for token in labels:
+            assert token in index_html
+        for spoiler in spoilers:
+            assert spoiler not in index_html
+            assert spoiler not in join_txt

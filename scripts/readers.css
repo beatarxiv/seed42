@@ -470,6 +470,9 @@ footer nav { gap:1.3rem; }
 .result-page #cite { scroll-margin-top:14rem; }
 .result-page aside summary { color:var(--acc); font-size:.95rem; }
 .result-page aside .work-detail { margin-bottom:0; }
+.result-page .agent-invite { padding:1rem 1.1rem; }
+.result-page .agent-invite details { margin:.65rem 0 0; }
+.corrections-followup { margin:1.6rem 0 .4rem; font-size:1.08rem; }
 @media(min-width:791px) and (max-width:940px) {
   .standings thead th:first-child { width:31%; }
   .standings thead th:nth-child(2) { width:14%; }

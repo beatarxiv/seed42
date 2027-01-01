@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from pathlib import Path
 
+from scripts.corrections import series_meta
 from scripts.credits import Byline, dataset_credits
 from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, header
 from scripts.publish_datasets import Page
@@ -29,7 +30,8 @@ h2 { margin-top: 1.7rem; }
 .preview { width: 100%; display: block; margin: .55rem 0; }
 .values { max-height:20rem; margin:.9rem 0; overflow:auto; font-variant-numeric:tabular-nums; }
 .values thead { position:sticky; top:0; background:var(--surface-2); }
-.values tbody th { font:inherit; color:var(--mut); }
+.values th { text-transform:none; letter-spacing:normal; }
+.values tbody th { font:inherit; color:var(--mut); background:none; }
 .values .gap { color:var(--mut); font-style:italic; }
 .plot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .source, .record pre { overflow-wrap: anywhere; }
@@ -141,10 +143,13 @@ def observation_table(page: Page) -> str:
         return ""
     width = data.shape[1] if len(data.shape) == 2 else 1
     labels = page.labels
+    meta = None if labels else series_meta(page)
     if labels:
         if len(labels.columns) != width:
             raise ValueError("Column labels do not match the observations")
         headings = (labels.row, *labels.columns)
+    elif meta is not None:
+        headings = meta.column_headings(width)
     elif width == 1:
         headings = ("Position", "Value")
     else:
@@ -155,11 +160,13 @@ def observation_table(page: Page) -> str:
         text = labels.values[value.text] if labels else value.text
         cells[index] = f"<td>{escape(text)}</td>"
     rows = "".join(
-        f'<tr><th scope="row">{i // width + 1}</th>{"".join(cells[i:i+width])}</tr>'
+        f'<tr><th scope="row">{escape(meta.row_label(i // width) if meta else str(i // width + 1))}</th>'
+        f'{"".join(cells[i:i+width])}</tr>'
         for i in range(0, count, width)
     )
+    aria = f"Observations ({meta.unit})" if meta and meta.unit else "Observations"
     table = (
-        '<div class="wrap values" role="region" tabindex="0" aria-label="Observations">'
+        f'<div class="wrap values" role="region" tabindex="0" aria-label="{escape(aria)}">'
         f'<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
     )
     return table if labels else f"<details><summary>See the values in order</summary>{table}</details>"
@@ -177,6 +184,8 @@ def start(page: Page) -> str:
     if math.prod(page.data.shape) > len(page.data.visible):
         order += " Gaps indicate withheld values."
     numbers = [v.number for v in page.data.target.values]
+    meta = series_meta(page)
+    unit = f" {escape(meta.unit)}" if meta and meta.unit else ""
     draft = '<a class="btn" download href="draft.json">Get draft</a>' if page.data.target.rounding is not RoundingRule.INTERVAL else ""
     return document(page.title, f"""
 <span class="eyebrow">Observations</span><h1>{escape(page.title)}</h1>
@@ -189,7 +198,7 @@ def start(page: Page) -> str:
 {plot(page) if page.labels is None else ""}
 {observation_table(page)}
 <div class="plot meta"><span>{order}</span>
-<span>Range {min(numbers):g} to {max(numbers):g}</span></div>
+<span>Range {min(numbers):g} to {max(numbers):g}{unit}</span></div>
 </div>
 {automatic(page)}
 <div class="cta-row">
