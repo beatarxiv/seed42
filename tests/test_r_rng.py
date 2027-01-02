@@ -262,12 +262,25 @@ def test_r_round_even_and_half_up(tmp_path: Path) -> None:
     assert math.isnan(r_round_even(math.nan, 2))
     assert math.isinf(r_round_even(math.inf, 2))
     assert math.copysign(1.0, r_round_even(-0.0, 2)) < 0.0
+    # Negative zero sign preservation at digits == 0 (matching R's -0.0).
+    for neg_zero_case in (r_round_even(-0.5, 0), r_round_even(-0.004, 0), r_round_even(-0.004, 1)):
+        assert neg_zero_case == 0.0 and math.copysign(1.0, neg_zero_case) < 0.0
 
-    # Half-away-from-zero rounding (including negative digits via scaleb).
+    # Large finite floats must not overflow Decimal's default 28-digit context.
+    assert r_round_even(1e30, -2) == 1e30
+    assert r_round_even(1e100, -10) == 1e100
+    assert r_round_even(1e308, -10) == 1e308
+    assert r_round_even(1e-300, 300) == 1e-300
+
+    # Half-away-from-zero rounding (including negative digits via scaleb and large floats).
     assert r_round_half_up(1.125, 2) == 1.13
     assert r_round_half_up(-1.125, 2) == -1.13
     assert r_round_half_up(2.5, 0) == 3.0
     assert r_round_half_up(125.0, -1) == 130.0
+    assert r_round_half_up(1e30, 2) == 1e30
+    assert r_round_half_up(1e25, 5) == 1e25
+    assert r_round_half_up(1e30, -2) == 1e30
+    assert r_round_half_up(1e-300, 300) == 1e-300
     assert math.isnan(r_round_half_up(math.nan, 2))
 
     if RSCRIPT is not None:

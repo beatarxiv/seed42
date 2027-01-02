@@ -9,7 +9,7 @@ consumed for deterministic speed-prior work accounting.
 from __future__ import annotations
 
 import math
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from enum import Enum
 from typing import Any, Iterator, Sequence, TypeVar, overload
 
@@ -214,7 +214,7 @@ def r_round_even(x: float, digits: int = 0) -> float:
     if not math.isfinite(val) or val == 0.0:
         return val
     if d == 0:
-        return float(round(val))
+        return math.copysign(float(round(val)), val)
     ax = abs(val)
     if d > 0 and ax >= _EXACT_INT_FLOAT:
         return val
@@ -223,40 +223,44 @@ def r_round_even(x: float, digits: int = 0) -> float:
     if d < -308:
         return math.copysign(0.0, val)
 
-    dx = Decimal(ax)
-    if d > 0:
-        k = int(dx * (Decimal(10) ** d))
-        lo_f = float(f"{k}e{-d}")
-        hi_f = float(f"{k + 1}e{-d}")
-        if lo_f > ax:
-            k -= 1
-            hi_f = lo_f
+    with localcontext() as ctx:
+        ctx.prec = max(1200, abs(d) + 360)
+        dx = Decimal(ax)
+        if d > 0:
+            k = int(dx * (Decimal(10) ** d))
             lo_f = float(f"{k}e{-d}")
-        elif hi_f < ax:
-            k += 1
-            lo_f = hi_f
             hi_f = float(f"{k + 1}e{-d}")
-    else:
-        scale = Decimal(10) ** (-d)
-        k = int(dx // scale)
-        lo_f = float(Decimal(k) * scale)
-        hi_f = float(Decimal(k + 1) * scale)
-        if lo_f > ax:
-            k -= 1
-            hi_f = lo_f
+            if lo_f > ax:
+                k -= 1
+                hi_f = lo_f
+                lo_f = float(f"{k}e{-d}")
+            elif hi_f < ax:
+                k += 1
+                lo_f = hi_f
+                hi_f = float(f"{k + 1}e{-d}")
+        else:
+            scale = Decimal(10) ** (-d)
+            k = int(dx // scale)
             lo_f = float(Decimal(k) * scale)
-        elif hi_f < ax:
-            k += 1
-            lo_f = hi_f
             hi_f = float(Decimal(k + 1) * scale)
+            if lo_f == hi_f:
+                return val
+            if lo_f > ax:
+                k -= 1
+                hi_f = lo_f
+                lo_f = float(Decimal(k) * scale)
+            elif hi_f < ax:
+                k += 1
+                lo_f = hi_f
+                hi_f = float(Decimal(k + 1) * scale)
 
-    d_lo = dx - Decimal(lo_f)
-    d_hi = Decimal(hi_f) - dx
-    if d_lo < d_hi:
-        return math.copysign(lo_f, val)
-    if d_hi < d_lo:
-        return math.copysign(hi_f, val)
-    return math.copysign(lo_f if (k % 2 == 0) else hi_f, val)
+        d_lo = dx - Decimal(lo_f)
+        d_hi = Decimal(hi_f) - dx
+        if d_lo < d_hi:
+            return math.copysign(lo_f, val)
+        if d_hi < d_lo:
+            return math.copysign(hi_f, val)
+        return math.copysign(lo_f if (k % 2 == 0) else hi_f, val)
 
 
 def r_round_half_up(x: float, digits: int = 0) -> float:
@@ -265,13 +269,17 @@ def r_round_half_up(x: float, digits: int = 0) -> float:
     val = _require_float_any(x, "x")
     if not math.isfinite(val) or val == 0.0:
         return val
+    if d >= 0 and abs(val) >= _EXACT_INT_FLOAT:
+        return val
     if d > 308:
         return val
     if d < -308:
         return math.copysign(0.0, val)
-    quantum = Decimal(1).scaleb(-d)
-    rounded = Decimal(str(val)).quantize(quantum, rounding=ROUND_HALF_UP)
-    result = float(rounded)
+    with localcontext() as ctx:
+        ctx.prec = max(1200, abs(d) + 360)
+        quantum = Decimal(1).scaleb(-d)
+        rounded = Decimal(str(val)).quantize(quantum, rounding=ROUND_HALF_UP)
+        result = float(rounded)
     return math.copysign(0.0, val) if result == 0.0 else result
 
 
