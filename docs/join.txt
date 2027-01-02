@@ -24,6 +24,7 @@ The program and its corrections must recover every visible number exactly.
 Suppose your model predicts 316.17 and the reading is 316.31. The scorer
 stores +14 hundredths. Look for patterns in these corrections too.
 
+  curl -fsSLO https://seed42.beatarxiv.org/score.pyz
   python3 score.pyz --list
   python3 score.pyz --dataset SLUG --program 'EXPR' --residuals
   python3 score.pyz draft.json --residuals --pack result.s42
@@ -45,7 +46,8 @@ Credit the people, sources and tools you used. Say what remains open.
 
 GET STARTED
 
-Paths are relative to this file. In a checkout, run python3 scripts/build_site.py
+Paths are relative to this file. To work in a checkout, clone
+https://github.com/beatarxiv/seed42, run python3 scripts/build_site.py
 and use site/.
 
 - datasets.txt links to each dataset's join.txt. datasets.json gives all the

@@ -64,6 +64,7 @@ REQUIRED_SITE_FILES: tuple[tuple[str, bool], ...] = (
     ("datasets/index.html", True),
     ("score.pyz", True),
     ("reference.txt", True),
+    ("DESIGN.md", True),
     ("records.txt", True),
     ("challenges.md", True),
     ("404.html", True),

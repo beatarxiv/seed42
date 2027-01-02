@@ -70,7 +70,7 @@ def _make_clean_repo(tmp_path: Path, *, with_site: bool = True) -> Path:
         (site / "datasets").mkdir()
         for name in ("activity.html", "activity.js", "corrections.js", "programs.txt", "datasets.txt", "datasets.json",
                      "datasets/index.html", "score.pyz",
-                     "reference.txt", "records.txt", "challenges.md", "credits.json"):
+                     "reference.txt", "DESIGN.md", "records.txt", "challenges.md", "credits.json"):
             (site / name).write_text("public fixture\n", encoding="utf-8")
         (site / "llms.txt").write_text("Seed42 synthetic index\n", encoding="utf-8")
         (site / "404.html").write_text(
@@ -465,6 +465,8 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     (repo / "targets" / "synthetic" / "existing-case.v1.json").write_text('{"tampered": true}\n', encoding="utf-8")
     (repo / "challenges" / "open").mkdir(parents=True)
     (repo / "challenges" / "open" / "manifest.json").write_text("{}\n", encoding="utf-8")
+    (repo / "targets" / "empirical").mkdir(parents=True)
+    (repo / "targets" / "empirical" / "new-series.v1.json").write_text("{}\n", encoding="utf-8")
     _git_run(repo, "add", ".")
     _git_run(repo, "commit", "-m", "tamper")
     bad_sha = _git_run(repo, "rev-parse", "HEAD")
@@ -476,6 +478,7 @@ def test_pr_guard_enforces_protected_paths_immutability_and_private_boundaries(t
     assert ("scripts/check_public.py", ViolationKind.PROTECTED_PATH) in kinds
     assert ("targets/synthetic/existing-case.v1.json", ViolationKind.IMMUTABLE_RECORD) in kinds
     assert ("challenges/open/manifest.json", ViolationKind.OUTSIDE_ALLOWLIST) in kinds
+    assert ("targets/empirical/new-series.v1.json", ViolationKind.OUTSIDE_ALLOWLIST) in kinds
 
     # A record about a published source cannot enter through a synthetic folder.
     _git_run(repo, "checkout", "-b", "bad-source", base_sha)

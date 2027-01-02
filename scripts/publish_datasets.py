@@ -459,7 +459,7 @@ def export_datasets(site: Path, pages: Sequence[Page]) -> None:
             for p in pages
         ],
     })
-    for name in ("programs.txt", "reference.txt"):
+    for name in ("programs.txt", "reference.txt", "DESIGN.md"):
         shutil.copyfile(ROOT / "docs" / name, site / name)
     shutil.copyfile(ROOT / "challenges" / "README.md", site / "challenges.md")
     build_scorer(site, pages)

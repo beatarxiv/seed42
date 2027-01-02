@@ -244,11 +244,17 @@ def check_pr_guard(
                 )
             continue
 
+        detail = (
+            "empirical targets are added by maintainers; suggest a public archive "
+            "via the suggest-dataset issue (see docs/programs.txt)"
+            if path.startswith("targets/empirical/")
+            else "path is outside the public record allowlist for outside PRs"
+        )
         violations.append(
             GuardViolation(
                 kind=ViolationKind.OUTSIDE_ALLOWLIST,
                 path=path,
-                detail="path is outside the public record allowlist for outside PRs",
+                detail=detail,
             )
         )
 

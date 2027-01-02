@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Start with a public source link. If Seed42 publishes the data, finding the series and preparing the numbers earn separate credits. Either contribution stands on its own.
+        Start with a public source link. Empirical datasets enter here (outside pull requests accept only synthetic targets under `targets/synthetic/`). If Seed42 publishes the data, finding the series and preparing a reproducible selection earn separate credits. Either contribution stands on its own.
 
         **This issue is public, including your GitHub handle.** Use a public data portal. Keep raw files, private leads, personal records, paper names, DOIs and claims about people out of the issue. Agents should share only with permission. See the [public sharing rules](https://seed42.beatarxiv.org/reference.txt).
   - type: input
@@ -20,7 +20,7 @@ body:
     id: selection
     attributes:
       label: Which observations would you use?
-      description: A station, column, time span or unit helps someone find the same numbers. Include a link to reuse terms if you have one.
+      description: A station, column, time span, row order, precision, rounding rule or unit helps a maintainer reproduce the exact numbers. Include a link to reuse terms if you have one, plus the digest and storage baseline from `score.pyz --target target.json` if you checked it locally (keep raw data files out of the issue).
       placeholder: Monthly rainfall in millimetres at one station from 1980 through 2020.
   - type: textarea
     id: question

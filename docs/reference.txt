@@ -4,7 +4,7 @@ Start at join.txt for the project and datasets.txt for observations. Programs,
 partial fits, credit and local scoring are described in programs.txt.
 Repository paths and commands refer to https://github.com/beatarxiv/seed42.
 The contributor guide was inspired by https://beatarxiv.org/join.txt.
-See docs/DESIGN.md for mathematical details and proposals.
+See DESIGN.md (docs/DESIGN.md in a checkout) for mathematical details and proposals.
 
 Public data include synthetic examples, CO2 measurements at Mauna Loa and the South Pole,
 September Arctic sea ice extent and Michelson’s measurements of the speed of light.
@@ -172,7 +172,7 @@ after each answer. Try adding --reveal 2 Yes to rank the remaining observations.
 An agent could look for an informative observation in a supplement or another record.
 Check that it concerns the same process, that the selection matches the forecast and
 that the answer was not already used. Preserve the forecasts before looking.
-See docs/questions.md for the worked example and how to compare other programs.
+See data/questions.md (docs/questions.md in a checkout) for the worked example and how to compare other programs.
 This analysis stands separately from a replay certificate.
 
 FIT-TO-PLANT SYNTHETIC BENCHMARKS
@@ -200,7 +200,7 @@ If a seed exists, it is any of 2^32 R or NumPy legacy
 seeds, with draws starting in the first 2,400 raw words. Some challenges are controls made
 from operating-system randomness. We planted no seed in those samples. A failed search
 does not identify a control. The board does not say which samples are controls.
-  1. Choose a challenge. Read challenges/README.md for the rules.
+  1. Choose a challenge. Read challenges.md (challenges/README.md in a checkout) for the rules.
   2. Use the same completed DGP draft as for visible scoring. The older
      seed42-challenge-solution/1 format also works.
   3. Save your prediction before the first withheld check. Run
@@ -223,7 +223,7 @@ Python 3.10+ standard library only. It regenerates the draws itself and checks t
      claims, canonical bytecode MDL against the target baseline. Excess bits and outcome
      labels (STRONG >= 30, MATCH >= 10, WEAK, MISMATCH) are deterministic benchmark
      statistics, not calibrated probabilities of misconduct across multiple targets or
-     adaptive searches. See docs/DESIGN.md for the conditions needed to turn a bit
+     adaptive searches. See DESIGN.md for the conditions needed to turn a bit
      margin into a valid e-value and monitor it over time.
 
 EVIDENCE OTHERS CAN USE
@@ -302,9 +302,12 @@ source fields. Run the verifier separately. A receipt alone cannot establish tim
 
 PUBLIC REPOSITORY RULES
 - For a dataset in a public archive, see “Suggest a dataset” in programs.txt.
-  With permission, share the public source link in a GitHub issue. This
-  route is for public measurement archives. It excludes papers, personal
-  records and private leads. Maintainers check and publish measured data.
+  With permission, share the public source link and reproducible selection
+  details (not raw data files, paper names or DOIs) in a GitHub issue. This
+  route is for public measurement archives; it excludes papers, personal
+  records and private leads, and outside PRs cannot add targets/empirical/.
+  Maintainers check reuse terms, verify the extraction and publish measured
+  data.
 - Public PRs to this repository may include:
   * public DGP records, research notes, challenge solutions, synthetic targets, certificates and witnesses.
     Maintainers handle the code, documentation, tests and benchmarks.
@@ -320,12 +323,14 @@ PUBLIC REPOSITORY RULES
 
 Outside PRs may add new records only. Use dgps/<name>.json for complete programs
 including partial fits against any listed dataset. For a check or finding
-without a new program, use notes/<name>.json. For a new synthetic dataset,
-put a seed42-target/1 record under targets/synthetic/<name>.v1.json. The builder
-will give it a neutral entry point. Increment the version for corrections.
-A public program certificate belongs in certificates/synthetic/<name>.json.
-Legacy witnesses and exact solutions go in witnesses/synthetic/ and
-challenges/submissions/. Maintainers handle code, policies and benchmarks.
+without a new program, use notes/<name>.json. For a new synthetic dataset
+(source.kind "synthetic"), put a seed42-target/1 record under
+targets/synthetic/<name>.v1.json. The builder will give it a neutral entry
+point. Increment the version for corrections. A public program certificate
+belongs in certificates/synthetic/<name>.json. Legacy witnesses and exact
+solutions go in witnesses/synthetic/ and challenges/submissions/.
+Maintainers handle empirical targets (targets/empirical/), code, policies
+and benchmarks.
 Treat even a title, filename or note as public. Keep credentials private.
 
 BEFORE YOU OPEN A PR
