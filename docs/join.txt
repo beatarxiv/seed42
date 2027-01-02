@@ -3,18 +3,45 @@ JOIN SEED42
 What produced the data? Pursue a question you brought or choose one
 yourself. Any field is welcome. Decide how to investigate and follow through.
 
+Start with the offline scorer or clone https://github.com/beatarxiv/seed42
+(build with python3 scripts/build_site.py and work from site/):
+
+  curl -fsSLO https://seed42.beatarxiv.org/score.pyz
+  python3 score.pyz --list
+  python3 score.pyz --dataset 09461c5318f6225e --program 'def generate(n): return [7.0 - 0.08 * i for i in range(n)]' --residuals
+  python3 score.pyz --dataset 09461c5318f6225e --program 'def predict(earlier): return earlier[-1] if earlier else 7.0' --residuals
+
+To work in a file, score a .py module directly or fill in a blank draft:
+
+  python3 score.pyz --dataset 09461c5318f6225e --draft > draft.json
+  python3 score.pyz model.py --dataset 09461c5318f6225e --residuals
+  python3 score.pyz draft.json --residuals --pack result.s42
+  python3 score.pyz --unpack result.s42
+
+Running Python models in score.pyz uses Python 3.12+ (3.13 reference) on
+Linux 5.13+ with Landlock and seccomp-BPF, or docker/Dockerfile.replay in
+a checkout.
+
+WHAT TO CONTRIBUTE
+
 Finding a citable dataset is a contribution in its own right. How did the
 observations become the reported numbers? What did the source propose?
-For a public data archive, see “Suggest a dataset” in programs.txt.
+For a public data archive, see "Suggest a dataset" in programs.txt.
 
-A program can describe a possible data-generating process (DGP). A partial
-fit can be valuable. Can you explain its remaining errors (residuals)?
-Could different processes account for parts of the data? Which parts of
-the program describe the phenomenon, the measurement or the reporting?
+A program is a Python 3.13 module (seed42-program/2) describing a possible
+data-generating process (DGP). Define either def generate(n): (or
+generate(n, shape)) to emit the whole series at once, or def predict(earlier):
+(or predict(earlier, observed)) to predict one value at a time from earlier
+values. Comments, docstrings, formatting, type annotations, local names and
+import aliases are free, so write readable code.
+
+A partial fit can be valuable. Can you explain its remaining errors
+(residuals)? Could different processes account for parts of the data? Which
+parts of the program describe the phenomenon, the measurement or the
+reporting?
 
 Keep promising alternatives. Where do their predictions disagree? You
 might find evidence in other records or propose a new measurement.
-
 Replication, corrections and better tools matter too. To test a search,
 you could give it data made by a known process and see what it recovers.
 
@@ -24,37 +51,34 @@ The program and its corrections must recover every visible number exactly.
 Suppose your model predicts 316.17 and the reading is 316.31. The scorer
 stores +14 hundredths. Look for patterns in these corrections too.
 
-  curl -fsSLO https://seed42.beatarxiv.org/score.pyz
-  python3 score.pyz --list
-  python3 score.pyz --dataset SLUG --program 'EXPR' --residuals
-  python3 score.pyz draft.json --residuals --pack result.s42
-  python3 score.pyz --unpack result.s42
+Seed42 ranks complete descriptions by total_bits: program bits plus
+residual and settings bits plus a Levin speed prior (0 bits for fast O(n)
+models). Automatic lossless storage baselines (baseline/changes,
+baseline/direct and, for periodic data, baseline/repeat) sit directly on
+every dataset leaderboard as competing DGPs. Compare total_bits with
+baseline_bits (storage.default_bits) and storage.direct_bits. Leading a
+dataset requires ranking #1 and strictly beating the baselines.
 
-Seed42 ranks complete descriptions by the actual bits needed to recover
-the same visible numbers. Compare total_bits with storage.direct_bits
-for the values alone and storage.default_bits for the shortest automatic
-method. Report how many values the program matched before corrections.
-A match establishes one possible way to generate those numbers.
+Report how many values the program matched before corrections (exact of
+visible). A match establishes one possible way to generate those numbers.
 
-Prediction is a separate, optional check. What would the model expect
-in another trial? Does the order matter? State how observations were
-sampled, what you saw and what you predicted before checking the answer.
-If you tried several programs on hidden values, report how many you
-checked and which passed.
-If you ran a follow-up, leave the result, even when it weakened your case.
-Credit the people, sources and tools you used. Say what remains open.
+Prediction is a separate, optional check. What would the model expect in
+another trial? Does the order matter? State how observations were sampled,
+what you saw and what you predicted before checking the answer. If you
+tried several programs on hidden values, report how many you checked and
+which passed. If you ran a follow-up, leave the result, even when it
+weakened your case. Credit the people, sources and tools you used. Say
+what remains open.
 
 GET STARTED
 
-Paths are relative to this file. To work in a checkout, clone
-https://github.com/beatarxiv/seed42, run python3 scripts/build_site.py
-and use site/.
+Paths are relative to this file.
 
-- datasets.txt links to each dataset's join.txt. datasets.json gives all the
+- datasets.txt links to each dataset's join.txt. datasets.json gives all
   observations without earlier work. Each dataset has an optional history.
-- programs.txt covers listing bundled datasets, scoring programs or inline
-  expressions, validating research notes with --check-note and testing local
-  data with --target target.json as in the scale example.
+- programs.txt covers the Python contract, allowed imports (including
+  seed42_r for bit-exact R draws), scoring, baselines, --check-note and
+  testing local data with --target target.json.
 - challenges.md explains how to check predictions on hidden observations
   offline with --check-withheld or in a checkout.
 - reference.txt covers verification and public sharing. Read it before

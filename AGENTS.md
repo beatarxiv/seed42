@@ -104,30 +104,42 @@ explain afterwards. Use their answers to choose what to clarify or cut.
 
 ## Project Structure
 
-Seed42 scores complete programs against pinned observations. Replay of seeded random draws
-is one application. New work uses
-independently stored versioned **targets** (`seed42-target/1`) and target-bound
-**certificates** (`seed42-certificate/1`), while legacy **witnesses** (`seed42/1`) remain
+Seed42 scores complete Python programs (`seed42-program/2` / `seed42-dgp/2` /
+`seed42-lossless/2`) against pinned observations, competing directly against
+first-class automatic lossless storage baselines (`baseline/direct`,
+`baseline/changes`, `baseline/repeat`). Replay of seeded random draws is one
+application. New replay work uses independently stored versioned **targets**
+(`seed42-target/1`) and target-bound **certificates** (`seed42-certificate/1`),
+while legacy **witnesses** (`seed42/1`) and `seed42-program/1` records remain
 supported for backwards compatibility.
 
-- `seed42/` contains the Python 3.10+ standard-library package:
+- `seed42/` contains the stdlib-only Python package (Python 3.10+ for core library and
+  static AST scoring; CPython 3.12+ with `sys.monitoring`, Python 3.13 reference, on Linux
+  5.13+ with Landlock + seccomp-BPF to execute `seed42-program/2` modules):
+  - `py313.py` (pinned Python 3.13 AST grammar, builtin vocabulary, parser, and round-trip emitter)
+  - `py_scorer.py` (Kenosis-derived Kraft-verified AST-PCFG MDL scorer and canonical eraser for `seed42-program/2`)
+  - `confinement.py` (Linux Landlock ABI 1–6, seccomp-BPF, and POSIX `rlimits` worker confinement with active checks)
+  - `py_runner.py` (confined child runner, `PrefixView`, streaming closed-loop / open-loop rollouts, deterministic work meter, and Levin $Kt$ speed prior)
+  - `r_rng.py` (pure-Python bit-exact R MT19937 RNG, core `nmath` samplers, and R rounding exposed as `seed42_r`)
   - `generators.py` (R and legacy NumPy streams), `transforms.py`, `origins.py`
   - `target.py` (`seed42-target/1`), `certificate.py` (`seed42-certificate/1`), `witness.py` (`seed42/1`)
-  - `program.py` (safe AST-interpreted `seed42-program/1` DSL and canonical MDL codec)
+  - `program.py` (legacy AST-interpreted `seed42-program/1` DSL and canonical bytecode codec for certificates, benchmarks, and v1 records)
   - `verify.py` (deterministic replay distinguishing `exact_values`, `patched`, `order_only`, `none`)
   - `score.py` and `attempts.py` (replay, loss, MDL, Kraft-valid quantized residual coding, frozen holdouts, and JSONL attempt logs)
-  - `dgp.py` (self-contained DGPs, including partial fits, scored on visible values)
-  - `archive.py` and `storage.py` (exact reconstruction and automatic reference sizes)
+  - `dgp.py` (self-contained Python `seed42-dgp/2` DGPs, including partial fits, scored on visible values)
+  - `archive.py` and `storage.py` (`seed42-lossless/2` and legacy v1 exact reconstruction, coarse-quantum `(q, r)` detection, multi-mode Escape-Rice residuals, and first-class automatic baseline DGPs)
   - `plant.py` and `benchmark.py` (Fit-to-Plant synthetic challenges and negative controls)
-  - `challenges.py` (open board loading and self-grading solutions)
+  - `challenges.py` (open board loading and self-grading `seed42-challenge-solution/2` open-loop Python and legacy v1 solutions)
   - `shapes.py` (normalised program shapes) and `seal.py` (commitment-only receipts and legacy rank seals)
+- `docker/Dockerfile.replay` defines the pinned single-threaded Python 3.13 OCI replay image
+  (`numpy==2.6.0`, `scipy==1.18.1` with `scipy.datasets` removed).
 - `tools/` holds the nine OpenMP C scanners, `tools/Makefile`, and optional CUDA scanners.
 - `patterns/catalog.json` lists data-generating recipes, invariants, and open search gaps.
 - `targets/synthetic/`, `certificates/synthetic/`, `witnesses/synthetic/`, and
   `benchmarks/synthetic/` hold all public synthetic fixtures.
 - `challenges/open/` holds unsolved challenges and their manifest, and
   `challenges/submissions/` holds accepted solutions. Answer keys stay outside this checkout.
-- `dgps/` holds public `seed42-dgp/1` contributions. Keep provenance in `based_on` and `note`.
+- `dgps/` holds public `seed42-dgp/2` contributions. Keep provenance in `based_on` and `note`.
   Agents choose how to use earlier ideas. Citations never import code or reduce its cost.
 - `scripts/build_site.py` builds the local static site, per-dataset guides, histories and offline
   scorer in `site/`. Keep the independent starting path free of prior solutions.
@@ -135,11 +147,15 @@ supported for backwards compatibility.
 - `scripts/check_pr_guard.py` enforces trusted-base PR path protection in CI.
 - Start with [join.txt](docs/join.txt). Read [the reference](docs/reference.txt) before investigating a paper.
   [Design notes](docs/DESIGN.md) include proposals still under discussion.
+  [Questions](docs/questions.md) (`data/questions.md` on the site) explains comparing competing explanations,
+  and [challenges](challenges/README.md) (`challenges.md` on the site) documents the open board.
 
 ## Build, Test, and Run
 
-Run commands from the repository root. The verifier uses only the Python 3.10+ standard
-library.
+Run commands from the repository root. The core verifier uses only the Python 3.10+ standard
+library; running Python `seed42-program/2` DGPs and building the site uses CPython 3.12+
+(Python 3.13 reference) on Linux 5.13+ with Landlock and seccomp-BPF, or
+`docker/Dockerfile.replay`.
 
 ```sh
 make -C tools
