@@ -11,8 +11,9 @@ from pathlib import Path
 from scripts.corrections import series_meta
 from scripts.credits import Byline, Kind, dataset_credits
 from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, header
-from scripts.publish_datasets import Entry, Page
-from scripts.storage import difference, explanation
+from scripts.publish_datasets import BaselineRow, Entry, Page
+from scripts.storage import bits, difference, explanation
+from seed42.dgp import PROGRAM_V1_SCHEMA
 from seed42.target import RoundingRule
 
 STYLES = """
@@ -139,6 +140,7 @@ def _verified_solution(page: Page, bylines: Mapping[str, Byline] | None) -> tupl
                 return entry, row
     return None
 
+
 def document(title: str, body: str, *, index: bool = False) -> str:
     up = "" if index else "../"
     return f"""<!doctype html>
@@ -177,36 +179,35 @@ def plot(page: Page, *, small: bool = False) -> str:
 def _complete_status(page: Page, models: Sequence[Entry]) -> str:
     if page.data.target.rounding is RoundingRule.INTERVAL:
         return '<span>Recipe or order claims only</span>'
-    default_bits = page.data.storage.default_bits
+    best_base = page.data.storage_v2.best
+    default_bits = best_base.bits
     if not models:
         goal = _target_bytes(default_bits)
         if page.empirical_file:
             return (
                 '<span class="badge b-order">First model</span>'
-                f'<span>Beat default in {goal:,} bytes or less</span>'
+                f'<span>Beat {escape(best_base.id)} ({default_bits:,} bits / {goal:,} B)</span>'
             )
-        return f'<span>Beat default in {goal:,} bytes or less</span>'
+        return f'<span>Beat {escape(best_base.id)} ({default_bits:,} bits / {goal:,} B)</span>'
     leader_bits = models[0].score.total_bits
     model_count = f"{len(models)} model{'s' if len(models) != 1 else ''}"
     board_link = f'<a href="../models.html#{page.slug}">{model_count}</a>'
     if leader_bits >= default_bits:
         goal = _target_bytes(default_bits)
         return (
-            '<span class="badge b-order">Default unbeaten</span>'
-            f'<span>Beat default in {goal:,} bytes or less · {board_link}</span>'
+            '<span class="badge b-order">Baseline leads</span>'
+            f'<span>Beat {escape(best_base.id)} ({default_bits:,} bits / {goal:,} B) · {board_link}</span>'
         )
-    leader_bytes = leader_bits // 8
-    goal = _target_bytes(leader_bits)
     return (
         f'<span class="badge b-exact">{model_count}</span>'
-        f'<span>Lead {leader_bytes:,} bytes · beat in {goal:,} bytes or less · '
+        f'<span>Lead {leader_bits:,} bits · beat {leader_bits:,} bits · '
         f'<a href="../models.html#{page.slug}">Rankings</a></span>'
     )
 
 
 def _challenge_status(page: Page, solved: tuple[Entry, Byline | None] | None) -> str:
     if solved is None:
-        goal = _target_bytes(page.data.storage.default_bits)
+        goal = _target_bytes(page.data.storage_v2.best.bits)
         return (
             '<span class="badge b-order">Open</span>'
             f'<span>No exact solution yet · {goal:,} bytes or less (visible)</span>'
@@ -249,7 +250,7 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
         models = models_by_slug[page.slug]
         if not models:
             return (0 if page.empirical_file else 2, page.title)
-        if models[0].score.total_bits >= page.data.storage.default_bits:
+        if models[0].score.total_bits >= page.data.storage_v2.best.bits:
             return (1, page.title)
         return (2, page.title)
 
@@ -260,9 +261,13 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
     solved_challenges = [p for p in withheld if solved_by_slug[p.slug] is not None]
 
     unbeaten_measured = [
-        p for p in measured
+        p
+        for p in measured
         if p.data.target.rounding is not RoundingRule.INTERVAL
-        and (not models_by_slug[p.slug] or models_by_slug[p.slug][0].score.total_bits >= p.data.storage.default_bits)
+        and (
+            not models_by_slug[p.slug]
+            or models_by_slug[p.slug][0].score.total_bits >= p.data.storage_v2.best.bits
+        )
     ]
     summary_parts: list[str] = []
     if unbeaten_measured:
@@ -279,13 +284,16 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
         )
     summary = (
         f'<p class="dir-summary">{" and ".join(summary_parts)}.</p>'
-        if summary_parts else ""
+        if summary_parts
+        else ""
     )
 
     body = [
         f'<span class="eyebrow">{len(pages)} datasets</span><h1>Choose a dataset</h1>',
-        ('<p class="lead">Open a dataset to see the numbers and try your own explanation. '
-        'History includes earlier attempts, scores and credits. It may give away an answer.</p>'),
+        (
+            '<p class="lead">Open a dataset to see the numbers and try your own explanation. '
+            'History includes automatic baselines, earlier attempts, scores and credits. It may give away an answer.</p>'
+        ),
         '<div class="actions"><a href="../models.html">Model rankings by dataset</a>'
         '<a href="../challenges.html">Open challenges</a>'
         '<a href="../datasets.txt">Plain text index</a>'
@@ -296,8 +304,8 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
     if complete:
         body.append('<h2 id="complete-observations">Complete observations</h2>')
         body.append(
-            '<p class="section-sub">Each byte goal is the maximum size of a complete lossless file '
-            '(program, settings and corrections) that beats the current mark.</p>'
+            '<p class="section-sub">Each target shows the current mark (program bits + corrections/settings + speed prior) '
+            'that a model must beat to take Rank #1.</p>'
         )
         if measured and synthetic_complete:
             body.append('<h3 id="measured-datasets">Measured datasets</h3>')
@@ -305,7 +313,10 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
             body.append('<h3 id="synthetic-datasets">Synthetic datasets</h3>')
             body.extend(_sample_row(p, _complete_status(p, models_by_slug[p.slug])) for p in synthetic_complete)
         else:
-            body.extend(_sample_row(p, _complete_status(p, models_by_slug[p.slug])) for p in (*measured, *synthetic_complete))
+            body.extend(
+                _sample_row(p, _complete_status(p, models_by_slug[p.slug]))
+                for p in (*measured, *synthetic_complete)
+            )
     if withheld:
         body.append('<h2 id="withheld-observations">Withheld observations</h2>')
         body.append(
@@ -322,7 +333,10 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
             body.append(
                 f'<h3 id="solved-challenges">Solved challenges ({len(solved_challenges)})</h3>'
             )
-            body.extend(_sample_row(p, _challenge_status(p, solved_by_slug[p.slug])) for p in solved_challenges)
+            body.extend(
+                _sample_row(p, _challenge_status(p, solved_by_slug[p.slug]))
+                for p in solved_challenges
+            )
     return document("Datasets", "".join(body), index=True)
 
 
@@ -364,17 +378,21 @@ def observation_table(page: Page) -> str:
 
 
 def automatic(page: Page, *, show_goal: bool = False) -> str:
+    sv2 = page.data.storage_v2
     goal = ""
     if show_goal and page.data.target.rounding is not RoundingRule.INTERVAL:
-        target = _target_bytes(page.data.storage.default_bits)
+        best = sv2.best
+        target = _target_bytes(best.bits)
         hidden = math.prod(page.data.shape) > len(page.data.visible)
         gaps = " The shared map of hidden positions is free." if hidden else ""
         goal = (
-            f" To beat the automatic default, fit the program, settings and corrections "
-            f"in <strong>{target:,} bytes or less</strong>.{gaps}"
+            f" To beat the automatic baseline (<code>{escape(best.id)}</code>), "
+            f"keep total bits below <strong>{best.bits:,} bits</strong> ({target:,} bytes or less).{gaps}"
         )
-    return (f'<h2>How much space do the numbers take?</h2><p>{explanation(page.data.storage)}{goal} '
-            '<a href="../../notebook/storing-changes.html">How Seed42 chooses a default</a></p>')
+    return (
+        f'<h2>How much space do the numbers take?</h2><p>{explanation(sv2)}{goal} '
+        '<a href="../../notebook/storing-changes.html">How Seed42 builds automatic baselines</a></p>'
+    )
 
 
 def start(page: Page) -> str:
@@ -389,7 +407,7 @@ def start(page: Page) -> str:
     is_interval = page.data.target.rounding is RoundingRule.INTERVAL
     draft = "" if is_interval else '<a class="btn" download href="draft.json">Get draft</a>'
     # Keep the fresh starting path observation-only: use the built-in storage baseline, never history.
-    beat_bits = None if is_interval else page.data.storage.default_bits
+    beat_bits = None if is_interval else page.data.storage_v2.best.bits
     title = _co2(page.title)
     return document(title, f"""
 <span class="eyebrow">Observations</span><h1>{escape(title)}</h1>
@@ -411,7 +429,7 @@ def start(page: Page) -> str:
 <a class="btn" href="../../programs.txt">How to contribute</a>
 </div>
 <p>Ready to see earlier work? <a href="history.html">Open history</a> for sources and credits
-or <a href="history.html#leaderboard">compare programs on the leaderboard</a>.</p>
+or <a href="history.html#leaderboard">compare programs and baselines on the leaderboard</a>.</p>
 """)
 
 
@@ -423,25 +441,54 @@ def citations(refs: Sequence[str], links: dict[str, str], label: str = "Based on
 
 
 def leaderboard(page: Page, bylines: Mapping[str, Byline]) -> str:
+    ranked_rows = list(page.leaderboard())
+    show_speed = any(
+        isinstance(item, Entry) and item.score.speed_bits > 0 for _, item in ranked_rows
+    )
     rows = []
-    for rank, entry in page.leaderboard():
-        sources = [(entry.id, entry.dgp.author), *((c.id, c.author) for c in entry.also)]
-        authors = dict.fromkeys(bylines[ref].signature if ref in bylines else author
-                                for ref, author in sources)
+    for rank, item in ranked_rows:
+        if isinstance(item, BaselineRow):
+            speed_td = '<td class="num">0</td>' if show_speed else ""
+            rows.append(
+                f'<tr class="baseline-row"><td class="num">{rank}</td>'
+                f'<td><strong>{escape(item.label)}</strong> <span class="badge b-mut">baseline</span>'
+                f'<span class="sub">{escape(item.author)} · <code>{escape(item.id)}</code> · '
+                f'<a href="{escape(item.archive_name)}" download>.s42 ({len(item.baseline.archive):,} B)</a></span></td>'
+                f'<td class="num">0</td>'
+                f'<td class="num">{item.total_bits:,}</td>'
+                f'{speed_td}<td class="num"><strong>{item.total_bits:,}</strong></td>'
+                f'<td class="num">—</td></tr>'
+            )
+            continue
+        sources = [(item.id, item.dgp.author), *((c.id, c.author) for c in item.also)]
+        authors = dict.fromkeys(
+            bylines[ref].signature if ref in bylines else author for ref, author in sources
+        )
         label = escape(", ".join(authors))
-        if any(bylines[ref].withdrawal for ref in entry.references if ref in bylines):
+        if any(bylines[ref].withdrawal for ref in item.references if ref in bylines):
             label += " · Withdrawn"
-        score = entry.score
+        score = item.score
+        if score.program_schema == PROGRAM_V1_SCHEMA:
+            tag = ' <span class="badge b-mut">v1 DSL</span>'
+        elif score.mode is not None:
+            tag = f' <span class="badge b-info">{escape(score.mode.name.lower())}</span>'
+        else:
+            tag = ""
+        speed_td = f'<td class="num">{score.speed_bits:,}</td>' if show_speed else ""
         rows.append(
-            f'<tr><td class="num">{rank}</td><td><a href="#{entry.filename[:-5]}">{label}</a>'
-            f'<span class="sub">{escape(entry.id)}</span></td>'
-            f'<td class="num">{score.total_bits:,}</td>'
+            f'<tr><td class="num">{rank}</td><td><a href="#{item.filename[:-5]}">{label}</a>{tag}'
+            f'<span class="sub">{escape(item.id)}</span></td>'
+            f'<td class="num">{score.program_bits:,}</td>'
+            f'<td class="num">{score.residual_bits:,}</td>'
+            f'{speed_td}<td class="num"><strong>{score.total_bits:,}</strong></td>'
             f'<td class="num">{score.exact}/{score.visible}</td></tr>'
         )
+    speed_th = '<th class="num">Speed</th>' if show_speed else ""
     return (
         '<div class="wrap"><table class="leaderboard" aria-labelledby="leaderboard">'
-        '<thead><tr><th class="num">Rank</th><th>Program credit</th>'
-        '<th class="num">Total bits</th><th class="num">Matches</th></tr></thead>'
+        '<thead><tr><th class="num">Rank</th><th>Program or baseline</th>'
+        '<th class="num">Code</th><th class="num">Residuals</th>'
+        f'{speed_th}<th class="num">Total bits</th><th class="num">Matches</th></tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table></div>'
     )
 
@@ -464,18 +511,24 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
         return label
 
     entries = page.ranked
+    sv2 = page.data.storage_v2
     source = page.data.target.source
     title = _co2(page.title)
     body = [
         f'<span class="eyebrow">History</span><h1>{escape(title)}</h1>',
         f'<p class="lead">{escape(_co2(page.question))}</p>',
-        ('<div class="cta-row"><a class="btn" href="index.html">Observations</a>'
-        '<a class="btn" href="history.json">History (JSON)</a>'
-        f'<a class="btn" href="{escape(page.source)}">Source record</a></div>'),
+        (
+            '<div class="cta-row"><a class="btn" href="index.html">Observations</a>'
+            '<a class="btn" href="history.json">History (JSON)</a>'
+            f'<a class="btn" href="{escape(page.source)}">Source record</a></div>'
+        ),
     ]
     body.append('<div class="source" id="source">')
-    for label, detail in (("Source", source.citation), ("Location", source.locator),
-                          ("Starting hypothesis", source.hypothesis)):
+    for label, detail in (
+        ("Source", source.citation),
+        ("Location", source.locator),
+        ("Starting hypothesis", source.hypothesis),
+    ):
         if detail:
             rendered = _linkify_urls(detail) if label in ("Source", "Location") else escape(detail)
             body.append(f'<p><strong>{label}</strong> · {rendered}</p>')
@@ -483,17 +536,21 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
         body.append(f'<p><strong>{label}</strong> · {byline(ref, name)}</p>')
     body.append('</div>')
     if page.notes:
-        body.append('<h2 id="notes">Research notes</h2>'
-                    '<p>Contributors describe their own checks and open questions. These notes carry no score.</p>')
+        body.append(
+            '<h2 id="notes">Research notes</h2>'
+            '<p>Contributors describe their own checks and open questions. These notes carry no score.</p>'
+        )
         for name, note in page.notes.items():
             paragraphs = "".join(f"<p>{escape(line)}</p>" for line in note.note.splitlines() if line.strip())
             row = bylines.get(name)
             publication = row.publication if row and not row.withdrawal else None
             heading = f"<h3>{escape(publication.title)}</h3>" if publication and publication.title else ""
             if publication and publication.description:
-                paragraphs = (f"<p>{escape(publication.description)}</p>"
-                              "<details><summary>Read the submitted research note</summary>"
-                              f"{paragraphs}</details>")
+                paragraphs = (
+                    f"<p>{escape(publication.description)}</p>"
+                    "<details><summary>Read the submitted research note</summary>"
+                    f"{paragraphs}</details>"
+                )
             body.append(
                 f'<article class="record panel" id="note-{Path(name).stem}">'
                 f'{heading}<strong>{byline(name, note.author)}</strong>{paragraphs}'
@@ -502,17 +559,16 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
             )
     body.append(automatic(page))
     body.append('<h2 id="leaderboard">Leaderboard</h2>')
+    body.append(
+        '<p class="key">Lower totals rank first. Equal totals share a rank. '
+        'Automatic storage baselines compete directly alongside submitted models. '
+        'Each bar adds the <b>program</b> to its <em>corrections and settings</em> (plus speed prior when nonzero). '
+        'Matches count visible values before corrections. Every file recovers all visible values. '
+        '<a href="../../notebook/storing-changes.html">How scoring works</a>.</p>'
+    )
+    body.append(leaderboard(page, bylines))
     if entries:
-        scale = max(page.data.storage.direct_bits, entries[-1].score.total_bits)
-        body.append(
-            f'<p class="key">Lower totals rank first. Equal totals share a rank. '
-            f'Each bar adds the <b>program</b> to its <em>corrections and settings</em>. '
-            'Matches count visible values before we add corrections. Every file recovers all visible values. '
-            'We count the actual bits, excluding the shared map of any gaps. '
-            '<a href="../../notebook/storing-changes.html">How scoring works</a>. '
-            'Contributors’ original notes may quote earlier scores.</p>'
-        )
-        body.append(leaderboard(page, bylines))
+        scale = max(sv2.direct.bits, entries[-1].score.total_bits)
         body.append("<h2>Programs and notes</h2>")
         for entry in entries:
             score, dgp = entry.score, entry.dgp
@@ -529,21 +585,41 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
                 match += f" after corrections ({count}, {score.inline_patch_bits:.0f} bits charged)"
             also = "".join(
                 f'<p>Same program recorded by {byline(c.id, c.author)} in <code>{escape(c.id)}</code></p>'
-                f'<p>{escape(c.note)}</p>{citations(c.based_on, links)}' for c in entry.also
+                f'<p>{escape(c.note)}</p>{citations(c.based_on, links)}'
+                for c in entry.also
             )
+            speed_span = f" + <b>{score.speed_bits:,} speed</b>" if score.speed_bits else ""
+            if score.mode is not None:
+                details_parts = [
+                    f"Mode: {score.mode.name.lower()}",
+                    f"Work: {score.work_units:,} units ({bits(score.speed_bits)} speed)",
+                    f"RMSE: {score.rmse:.4g}",
+                ]
+                if score.residual_mode is not None:
+                    details_parts.append(f"Residuals: {score.residual_mode.name.lower()}")
+                if score.quantum.q > 1:
+                    details_parts.append(f"Quantum: {score.quantum.q}")
+                detail_line = f'<p class="meta">{" · ".join(details_parts)}</p>'
+            elif score.legacy is not None:
+                detail_line = (
+                    f'<p class="meta">Legacy v1 DSL · Previous probability-based score · '
+                    f'{score.legacy.total_bits:,.2f} bits</p>'
+                )
+            else:
+                detail_line = ""
             body.append(f"""
 <article class="record panel" id="{entry.filename[:-5]}">
 <div class="scoreline"><strong>{score.total_bits:,} bits</strong>
-<span class="key"><b>{score.program_bits:,} program</b> + <em>{score.residual_bits:,} corrections and settings</em></span>
+<span class="key"><b>{score.program_bits:,} program</b> + <em>{score.residual_bits:,} corrections and settings</em>{speed_span}</span>
 <a href="{entry.filename}" download>Get program</a>
 <a href="{entry.archive_name}" download>Reconstruction ({len(score.archive.data):,} bytes)</a></div>
 <div class="track" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
-<i style="width:{100*score.residual_bits/scale:.4f}%"></i></div>
+<i style="width:{100*(score.residual_bits + score.speed_bits)/scale:.4f}%"></i></div>
 <p class="meta">{match} · {byline(entry.id, dgp.author)}</p>
 {check_history}
 {citations(entry.cited_in_notes, links, "Cited in")}
-<p>{difference(score, page.data.storage)}</p>
-<p class="meta">Previous probability-based score · {score.legacy.total_bits:,.2f} bits</p>
+<p>{difference(score, sv2)}</p>
+{detail_line}
 <p class="meta">Original submission · Scores in this note may predate changes to the scorer.</p>
 <p>{escape(dgp.note)}</p>
 <pre><code>{escape(dgp.program)}</code></pre>
@@ -551,7 +627,10 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
 {citations(dgp.based_on, links)}{also}
 </article>""")
     else:
-        body.append('<p>No model has been scored for this dataset yet.</p>')
+        body.append(
+            f'<p>No model has been submitted for this dataset yet. '
+            f'Automatic baseline <code>{escape(sv2.best.id)}</code> currently leads at {sv2.best.bits:,} bits.</p>'
+        )
     if page.evidence:
         body.append("<h2>Other records and checks</h2><ul>")
         body.extend(f'<li><a href="{escape(e.path)}">{escape(e.label)}</a></li>' for e in page.evidence)

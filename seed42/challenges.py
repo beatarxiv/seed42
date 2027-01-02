@@ -33,7 +33,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence, TypeGuard
 
-from .dgp import DGP, DGPError, DGP_SCHEMA, MAX_RECORD_BYTES, Dataset, parse_dgp
+from .dgp import DGP, DGPError, DGP_V1_SCHEMA, MAX_V1_RECORD_BYTES, Dataset, parse_dgp_v1
 from .plant import (
     DEFAULT_GRAMMAR_VERSION,
     PlantChallenge,
@@ -413,11 +413,11 @@ def load_solution(path: str | Path, *, board: Mapping[str, BoardEntry] | None = 
     file_path = Path(path)
     raw, byte_len = _read_solution_record(file_path)
     schema = raw.get("schema")
-    if schema in (DGP_SCHEMA, SOLUTION_SCHEMA) and byte_len > MAX_RECORD_BYTES:
+    if schema in (DGP_V1_SCHEMA, SOLUTION_SCHEMA) and byte_len > MAX_V1_RECORD_BYTES:
         raise ChallengeError(f"{file_path.name}: record exceeds byte limit")
     try:
-        if schema == DGP_SCHEMA:
-            return Solution.from_dgp(parse_dgp(raw), board if board is not None else load_board())
+        if schema == DGP_V1_SCHEMA:
+            return Solution.from_dgp(parse_dgp_v1(raw), board if board is not None else load_board())
         if schema == DGP_V2_SCHEMA:
             return _parse_dgp_v2_solution(raw, board if board is not None else load_board())
         return parse_solution(raw)

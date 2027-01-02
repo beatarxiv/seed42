@@ -1,0 +1,9 @@
+{
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
+  "dataset": "8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd",
+  "author": "chait (claude)",
+  "program": "def predict(earlier):\n    \"\"\"Next month is this month plus the change at the same time last year.\"\"\"\n    if len(earlier) > 12:\n        return earlier[-1] + earlier[-12] - earlier[-13]\n    return earlier[-1] if earlier else 342\n",
+  "based_on": [],
+  "note": "Sequential seasonal-differencing model for all 504 monthly South Pole CO2 observations (1984-01 through 2025-12). Starting from 342 ppm for January 1984 (actual 342.39, correction +0.39 ppm), it repeats the previous month's reading through January 1985 (for example, February 1984 predicts 342.39 vs actual 342.44, +0.05 ppm). From February 1985 onward (len(earlier) > 12), it predicts the next month as the current month plus the month-to-month change observed one year earlier: earlier[-1] + earlier[-12] - earlier[-13] (for February 1985, 343.31 + 342.44 - 342.39 = 343.36 vs actual 343.13, -0.23 ppm). That captures both the strong level persistence (lag-1 autocorrelation > 0.96 in smooth trend fits) and the repeating annual seasonal cycle with zero fitted trend parameters, achieving RMSE 0.1659 ppm, matching 13 of 504 values exactly before corrections, and using 298 program bits + 3,096 residual payload bits + 8 spelling bits (0 speed bits), beating the automatic baseline/changes encoding (3,616 bits) by over 160 bits."
+}

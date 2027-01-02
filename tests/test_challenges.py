@@ -36,7 +36,7 @@ from seed42.challenges import (
     parse_solution,
     withheld_digest,
 )
-from seed42.dgp import DGP, DGPError, MAX_RECORD_BYTES
+from seed42.dgp import DGP, DGPError, MAX_V1_RECORD_BYTES
 from seed42.plant import (
     PlantChallenge,
     PlantKey,
@@ -192,7 +192,12 @@ def test_reader_replay_matches_the_public_challenge_and_both_gaps() -> None:
 
 def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: BoardEntry, tmp_path: Path) -> None:
     board = {entry.challenge.plant_id: entry}
-    draft = DGP(entry.dataset.digest, "Taylor", PROGRAM, (), "An exact visible fit.")
+    py_program = (
+        "import seed42_r\n\n"
+        "def generate(n):\n"
+        "    return [100 + 15 * x for x in seed42_r.RRng(987654).rnorm(n)]\n"
+    )
+    draft = DGP(entry.dataset.digest, "Taylor", py_program, (), "An exact visible fit.")
     records = tmp_path / "dgps"
     records.mkdir()
     (records / "fit.json").write_text(json.dumps(draft.record()))
@@ -246,13 +251,13 @@ def test_credits_distinguish_the_check_from_the_program_and_the_byline(entry: Bo
     assert shared[visible["id"]]["name"] == "A.\u00a0Taylor" and shared[checked["id"]]["name"] == "Taylor"
     assert "profile_url" not in shared[checked["id"]]
     assert "model_rank" not in shared[checked["id"]]
-    assert shared[visible["id"]]["model_rank"]["count"] == 1
+    assert shared[visible["id"]]["model_rank"]["count"] == 1 + len(entry.dataset.storage_v2.baselines)
     # A hidden value verified by the grader cannot inflate the savings on visible data.
-    direct = baseline_bits(entry.dataset.target)
+    sv2 = entry.dataset.storage_v2
     for credit in (checked, visible):
         result = shared[credit["id"]]
-        assert result["baseline_bits"] == direct
-        assert result["storage"]["direct_bits"] == direct
+        assert result["baseline_bits"] == sv2.best.bits
+        assert result["storage"]["direct_bits"] == sv2.direct.bits
         assert result["bits_saved_vs_default"] == result["storage"]["default_bits"] - result["total_bits"]
     assert sorted((r.solved, r.programs) for r in standings(records)) == [(0, 1), (1, 0)]
 
@@ -284,7 +289,14 @@ def test_batch_grades_the_same_draft_and_counts_only_the_shortest_success(
     folder = tmp_path / "entries"
     folder.mkdir()
     assert not grade_files(load_board(tmp_path / "open"), [folder]).ok
-    draft = DGP(entry.dataset.digest, "Investigator", PROGRAM, (), "Fitted visible values.")
+    draft = DGP(
+        entry.dataset.digest,
+        "Investigator",
+        PROGRAM,
+        (),
+        "Fitted visible values.",
+        program_schema=PROGRAM_SCHEMA,
+    )
     (folder / "fit.json").write_text(json.dumps(draft.record()))
     legacy = {"schema": "seed42-challenge-solution/1", "plant_id": entry.challenge.plant_id,
               "challenge_digest": draft.dataset, "solver": "Another", "program": f"0 + ({PROGRAM})"}
@@ -455,7 +467,7 @@ def test_v2_solution_schema_validation_and_utf8_size_cap(entry: BoardEntry, tmp_
     large_v2_src = "def generate(n):\n    return [0.0] * n\n# " + ("a" * 40_000)
     v2_path = tmp_path / "large-v2.json"
     v2_path.write_text(json.dumps({**base, "program": large_v2_src}), encoding="utf-8")
-    assert v2_path.stat().st_size > MAX_RECORD_BYTES
+    assert v2_path.stat().st_size > MAX_V1_RECORD_BYTES
     loaded_v2 = load_solution(v2_path)
     assert loaded_v2.program_schema == PROGRAM_V2_SCHEMA
 
@@ -466,7 +478,7 @@ def test_v2_solution_schema_validation_and_utf8_size_cap(entry: BoardEntry, tmp_
             "plant_id": c.plant_id,
             "challenge_digest": c.challenge_digest,
             "solver": "Scout",
-            "program": "0 + " * (MAX_RECORD_BYTES // 4) + "arange(40)",
+            "program": "0 + " * (MAX_V1_RECORD_BYTES // 4) + "arange(40)",
         }),
         encoding="utf-8",
     )

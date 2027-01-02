@@ -42,6 +42,7 @@ import sys
 import tokenize
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from hashlib import sha256
 from itertools import product
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -83,6 +84,7 @@ from seed42.challenges import (  # noqa: E402
 from seed42.generators import draws  # noqa: E402
 from seed42.origins import as_set_seed, step as origin_step  # noqa: E402
 from seed42.program import apply_patches, parse_program, run_program  # noqa: E402
+from seed42.py_scorer import PROGRAM_V2_SCHEMA, score_python_program  # noqa: E402
 from seed42.questions import NEW_RECORD, Observation, compare, load_study  # noqa: E402
 from seed42.shapes import block_of, tally  # noqa: E402
 from seed42.target import (  # noqa: E402
@@ -2612,7 +2614,7 @@ def render_challenges_section(
     for plant_id, entry in open_items:
         c = entry.challenge
         slug = c.challenge_digest[:16]
-        goal_bytes = max(0, (entry.dataset.storage.default_bits - 1) // 8)
+        goal_bytes = max(0, (entry.dataset.storage_v2.best.bits - 1) // 8)
         open_rows.append(
             "<tr>"
             f'<th scope="row"><a href="datasets/{slug}/"><code>{esc(plant_id)}</code></a>'
@@ -2632,11 +2634,23 @@ def render_challenges_section(
         c = entry.challenge
         slug = c.challenge_digest[:16]
         candidates = solutions_by_target.get(c.challenge_digest, ())
-        winning_bytecode = parse_program(win.solution.program).bytecode
-        matched = [
-            res for res in candidates
-            if res.entry and parse_program(res.entry.dgp.program).bytecode == winning_bytecode
-        ]
+        if win.solution.program_schema == PROGRAM_V2_SCHEMA:
+            scored_win = score_python_program(win.solution.program)
+            winning_key = (scored_win.mode, sha256(scored_win.erased_source.encode("utf-8")).hexdigest())
+            matched = [
+                res
+                for res in candidates
+                if res.entry and (res.entry.score.mode, res.entry.score.source_sha256) == winning_key
+            ]
+        else:
+            winning_bytecode = parse_program(win.solution.program).bytecode
+            matched = [
+                res
+                for res in candidates
+                if res.entry
+                and res.entry.dgp.program_schema != PROGRAM_V2_SCHEMA
+                and parse_program(res.entry.dgp.program).bytecode == winning_bytecode
+            ]
         picked = matched or list(candidates[:1])
         if picked:
             solution_html = "<br>".join(

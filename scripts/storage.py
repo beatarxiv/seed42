@@ -1,11 +1,11 @@
-"""Reader-facing comparisons against automatic storage, including datasets with no fits."""
+"""Reader-facing comparisons against automatic storage baselines, including datasets with no fits."""
 
 from __future__ import annotations
 
 from typing import NamedTuple
 
 from seed42.dgp import Score
-from seed42.storage import Method, Storage
+from seed42.storage import Method, Storage, StorageV2Summary
 
 LABEL = {
     Method.DIRECT: "Store the values directly",
@@ -27,47 +27,60 @@ class FileSize(NamedTuple):
     bits: int
 
 
-def comparison(storage: Storage, score: Score) -> tuple[FileSize, ...]:
+def _unpack_storage(storage: StorageV2Summary | Storage) -> tuple[Method, int, int]:
+    if isinstance(storage, StorageV2Summary):
+        method = Method(storage.best.id.removeprefix("baseline/"))
+        return method, storage.direct.bits, storage.best.bits
+    return storage.method, storage.direct_bits, storage.default_bits
+
+
+def comparison(storage: StorageV2Summary | Storage, score: Score) -> tuple[FileSize, ...]:
     """Use the same rows for the compact site charts and the share images."""
-    rows = [FileSize("Values stored directly", storage.direct_bits)]
-    if storage.method is Method.CHANGES:
-        rows.append(FileSize("First value + changes", storage.default_bits))
-    elif storage.method is Method.REPEAT:
-        rows.append(FileSize("One repeating block", storage.default_bits))
-    rows.append(FileSize("Model + corrections", score.total_bits))
+    method, direct_bits, default_bits = _unpack_storage(storage)
+    rows = [FileSize("Values stored directly", direct_bits)]
+    if method is Method.CHANGES:
+        rows.append(FileSize("First value + changes", default_bits))
+    elif method is Method.REPEAT:
+        rows.append(FileSize("One repeating block", default_bits))
+    model_label = "Model + corrections + speed" if score.speed_bits else "Model + corrections"
+    rows.append(FileSize(model_label, score.total_bits))
     return tuple(rows)
 
 
-def explanation(storage: Storage) -> str:
-    direct = f"Storing the visible values directly takes {bits(storage.direct_bits)}."
-    if storage.method is Method.DIRECT:
-        return direct + " This is the shortest automatic option."
-    if storage.method is Method.CHANGES:
-        method = "Storing the first value and each change"
+def explanation(storage: StorageV2Summary | Storage) -> str:
+    method, direct_bits, default_bits = _unpack_storage(storage)
+    direct = f"Storing the visible values directly takes {bits(direct_bits)}."
+    if method is Method.DIRECT:
+        return direct + " This is the shortest automatic baseline."
+    if method is Method.CHANGES:
+        name = "Storing the first value and each change"
     else:
-        method = "Storing the repeating pattern once"
-    return direct + f" {method} takes {bits(storage.default_bits)}."
+        name = "Storing the repeating pattern once"
+    return direct + f" {name} takes {bits(default_bits)}."
 
 
-def difference(score: Score, storage: Storage) -> str:
-    saved = storage.default_bits - score.total_bits
+def difference(score: Score, storage: StorageV2Summary | Storage) -> str:
+    _, _, default_bits = _unpack_storage(storage)
+    saved = default_bits - score.total_bits
     if saved == 0:
-        return "The program ties the automatic default."
+        return "The program ties the best automatic baseline."
     if saved > 0:
-        return f"The program saves {bits(saved)} compared with the automatic default."
-    return f"The automatic default takes {bits(-saved)} less than the program with corrections."
+        return f"The program saves {bits(saved)} compared with the best automatic baseline."
+    return f"The best automatic baseline takes {bits(-saved)} less than the program with corrections."
 
 
-def storage_bars(storage: Storage, scale: float) -> str:
-    def bar(method: Method, amount: int) -> str:
+def storage_bars(storage: StorageV2Summary | Storage, scale: float) -> str:
+    method, direct_bits, default_bits = _unpack_storage(storage)
+
+    def bar(kind: Method, amount: int) -> str:
         width = 100 * amount / scale
         return f"""
 <div class="cost-row">
-<div>{LABEL[method]}<strong>{bits(amount)}</strong></div>
+<div>{LABEL[kind]}<strong>{bits(amount)}</strong></div>
 <div class="cost-bar direct" aria-hidden="true" style="width:{width:.4f}%"></div>
 </div>"""
 
-    direct = bar(Method.DIRECT, storage.direct_bits)
-    if storage.method is Method.DIRECT:
+    direct = bar(Method.DIRECT, direct_bits)
+    if method is Method.DIRECT:
         return direct
-    return direct + bar(storage.method, storage.default_bits)
+    return direct + bar(method, default_bits)

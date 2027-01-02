@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from html import escape
@@ -14,8 +13,8 @@ from scripts.credits import Byline
 from scripts.layout import agent_invitation
 from scripts.publish_datasets import Entry, Page
 from scripts.storage import storage_bars
-from seed42.program import run_program
-from seed42.storage import Method
+from seed42.py_runner import run_python_program
+from seed42.py_scorer import ProgramMode, score_python_program
 
 WAVE = "dgps/mauna-loa-short-annual.json"
 BEND = "dgps/mauna-loa-monthly-break.json"
@@ -68,19 +67,29 @@ def first_months(page: Page, entry: Entry) -> str:
 
 
 def extend_to_2025(source: str) -> tuple[float, ...]:
-    """Extend just the two calendar lengths in these two submitted programs."""
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        match node:
-            case ast.Call(func=ast.Name(id="arange"), args=[ast.Constant(value=468) as months]):
-                months.value = 804
-            case ast.Call(func=ast.Name(id="repeat"), args=[_, ast.Constant(value=39) as years]):
-                years.value = 67
-    values = run_program(ast.unparse(tree)).values
-    original = run_program(source).values
-    if len(values) != 804 or values[:468] != original:
+    """Run a batch Python seed42-program/2 model out to 804 months (1959–2025)."""
+    scored = score_python_program(source)
+    if scored.mode is not ProgramMode.BATCH:
+        raise ValueError("Calendar extension requires a batch generate(n) program")
+    extended = run_python_program(
+        scored.erased_source,
+        mode="batch",
+        entrypoint_name=scored.entrypoint_name,
+        arity=scored.entrypoint_arity,
+        n=804,
+        shape=(804,),
+    ).predictions
+    original = run_python_program(
+        scored.erased_source,
+        mode="batch",
+        entrypoint_name=scored.entrypoint_name,
+        arity=scored.entrypoint_arity,
+        n=468,
+        shape=(468,),
+    ).predictions
+    if len(extended) != 804 or extended[:468] != original:
         raise ValueError("Check the calendar extension against the submitted program")
-    return values
+    return extended
 
 
 def has_comparison(bylines: Mapping[str, Byline]) -> bool:
@@ -94,7 +103,8 @@ def later_years(entries: Mapping[str, Entry], bylines: Mapping[str, Byline]) -> 
     a, b = extend_to_2025(quad.dgp.program), extend_to_2025(exp.dgp.program)
     gap = b[-1] - a[-1]
     first = (DECEMBERS[0][0] - 1959) * 12 + 11
-    if (exp.score.total_bits - quad.score.total_bits != 16 or abs(b[first] - a[first]) >= .5
+    diff_bits = exp.score.total_bits - quad.score.total_bits
+    if (diff_bits <= 0 or abs(b[first] - a[first]) >= 0.5
             or not float(DECEMBERS[-1][1]) < a[-1] < b[-1]):
         raise ValueError("Review the Mauna Loa comparison for December 2025")
     rows = []
@@ -111,7 +121,7 @@ least space to describe the past?</p>
 <p>Two more programs let us try that comparison. Both allow for slowdowns
 in the 1960s and the 1990s. One uses a <a href="{bylines[QUADRATIC].link}">quadratic curve</a>
 for the long-term rise. The other uses an <a href="{bylines[EXPONENTIAL].link}">exponential curve</a>
-that gets steeper more quickly. Just two bytes separate their files for 1959 through 1997.</p>
+that gets steeper more quickly. Only {diff_bits:,} bits separate their descriptions for 1959 through 1997.</p>
 <p>We extended both curves without using any later readings to adjust them. In December 1998
 they were less than half a part per million apart. By December 2025 the gap
 had grown to <strong>{gap:.2f} parts per million</strong>. Both estimates were high.</p>
@@ -127,11 +137,10 @@ that changed the growth rate in 1989 did better than either one.</p>
 <p>We compare Decembers because CO₂ varies with the seasons.
 The later measurements were already public when the programs were written.</p>
 <details><summary>Check the numbers</summary>
-<p>The two files took {quad.score.total_bits:,} and {exp.score.total_bits:,} bits, including
-corrections. To extend each program from 39 years to 67, change
-<code>arange(468)</code> to <code>arange(804)</code> and repeat its list of monthly
-adjustments 67 times. Leave the other numbers alone. The table shows the estimates
-before any corrections.</p>
+<p>The two models scored {quad.score.total_bits:,} and {exp.score.total_bits:,} bits, including
+corrections. To extend each program from 39 years to 67, call
+<code>generate(804)</code> instead of <code>generate(468)</code>. Leave the other numbers alone.
+The table shows the estimates before any corrections.</p>
 <p>Over all 336 months, the root mean square error was 2.82 parts per million
 for the <a href="{bylines[BEND].link}">1989 model</a>, 3.71 for the quadratic
 and 9.82 for the exponential. This measure gives more weight to large errors.</p>
@@ -152,8 +161,8 @@ def partial_fit(pages: Sequence[Page], bylines: Mapping[str, Byline]) -> str:
     score = pause.score
     growth = entries[GROWTH].score
     wave = entries[WAVE].score
-    storage = page.data.storage
-    scale = max(storage.direct_bits, *(entries[ref].score.total_bits for ref in MODELS))
+    storage = page.data.storage_v2
+    scale = max(storage.direct.bits, *(entries[ref].score.total_bits for ref in MODELS))
     marches = wave.residual_steps[2::12]
     junes = wave.residual_steps[5::12]
     high_march = sum(step is not None and step < 0 for step in marches)
@@ -166,7 +175,7 @@ def partial_fit(pages: Sequence[Page], bylines: Mapping[str, Byline]) -> str:
     extra = growth.program_bits - score.program_bits
     saved = score.residual_bits - growth.residual_bits
     if (score.visible != 468 or score.exact != 6 or page.data.visible != tuple(range(score.visible))
-            or storage.method is not Method.CHANGES or not score.total_bits < storage.default_bits < wave.total_bits
+            or storage.best.id != "baseline/changes" or not score.total_bits < storage.best.bits < wave.total_bits
             or not 0 < saved < extra or score.total_bits >= entries[BEND].score.total_bits):
         raise ValueError("Review the Mauna Loa comparison against the current scores")
 
@@ -242,8 +251,8 @@ Extra detail pays off if it saves more bits on corrections than it adds to the p
 {february.text}. Once you know January’s reading, I can give you February’s just by
 telling you it went up by {february.decimal - page.data.target.values[0].decimal:.2f}.</p>
 <p>Seed42 tried that for every month. Storing the first reading and the changes took
-<strong>{storage.default_bits:,} bits</strong>, down from {storage.direct_bits:,} for the readings themselves.
-That gives us a starting point. Can a model of the seasons and the long-term rise do better?</p>
+<strong>{storage.best.bits:,} bits</strong>, down from {storage.direct.bits:,} for the readings themselves.
+That gives us an automatic baseline. Can a model of the seasons and the long-term rise do better?</p>
 </div>
 <div class="spread case-study">
 <div><h2>How did the first four models compare?</h2>
@@ -254,7 +263,7 @@ were too low in {low_june}. That suggested giving each month its own adjustment.
 long-term rise in CO₂. One allowed a permanent change in the growth rate in 1989.
 {credit(PAUSE)} tried a temporary slowdown from 1991 to 1993.</p>
 <p>The slowdown model, shown in the table above, got just {score.exact} months exactly right.
-With its corrections, it used <strong>{storage.default_bits-score.total_bits:,} fewer bits</strong>
+With its corrections, it used <strong>{storage.best.bits-score.total_bits:,} fewer bits</strong>
 than storing the monthly changes. The yearly wave used more.</p>
 <p>For the fourth model, we kept the slowdown and let the seasonal drop
 grow over time. The file used {saved:,} fewer bits for corrections but needed {extra:,} more bits of code.
@@ -272,13 +281,13 @@ grow over time. The file used {saved:,} fewer bits for corrections but needed {e
 Select a model to see the contributor’s original notes.</p>
 </figure></div>
 <figure class="paper-figure replay">
-<figcaption><strong>Temporary slowdown</strong><span>Seed42 program</span></figcaption>
+<figcaption><strong>Temporary slowdown</strong><span>Python (seed42-program/2)</span></figcaption>
 <pre><code id="pause-program">{escape(pause.dgp.program)}</code></pre>
 <div class="replay-actions"><button class="btn btn-sm" type="button" data-copy-target="pause-program">Copy code</button>
 <a download href="datasets/{page.slug}/{pause.filename}">Download program</a>
 <a download href="datasets/{page.slug}/{pause.archive_name}">Download reconstruction ({len(score.archive.data)} bytes)</a></div>
 <p>With the corrections, this file recovers all {score.visible} readings.
-<a href="{bylines[PAUSE].link}#replay">Try the decoder and see the previous score</a>.</p>
+<a href="{bylines[PAUSE].link}#replay">Try the decoder and see the bit breakdown</a>.</p>
 </figure>
 <div class="reader-text" id="seasons"><h2>Did the seasonal drop grow?</h2>{evidence}</div>
 {later_years(entries, bylines)}

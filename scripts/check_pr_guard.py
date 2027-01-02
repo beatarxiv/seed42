@@ -24,7 +24,7 @@ MAINTAINER_IDS: frozenset[str] = frozenset({"1896674", "376172434"})
 REGULAR_FILE_MODE = "100644"
 MAX_NEW_DGPS = 16
 # Mirror the scorer without importing the package in the trusted-base guard.
-MAX_DGP_BYTES = 32 * 1024
+MAX_DGP_BYTES = 128 * 1024
 MAX_RECORD_BYTES = 1024 * 1024
 
 _SLUG = r"[a-z0-9][a-z0-9-]{2,80}"

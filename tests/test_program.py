@@ -20,7 +20,7 @@ from seed42.certificate import (
     parse_certificate,
 )
 from seed42.archive import unpack
-from seed42.dgp import Dataset, score_dgp
+from seed42.dgp import Dataset, score_dgp_v1
 from seed42.generators import draws
 from seed42.program import (
     BYTECODE_MAGIC,
@@ -408,7 +408,7 @@ def test_archive_prices_and_preserves_rounding_spelling_and_signed_errors() -> N
         (["-0.00", "0.01", "0.00"], 2, "half_even", "[0, 0.02, 0]", (0, -1, 0)),
     ]:
         target = _make_target(readings, decimals=decimals, rounding=rounding)
-        score = score_dgp(Dataset.from_target(target), source)
+        score = score_dgp_v1(Dataset.from_target(target), source)
         assert score.residual_steps == expected_steps
         assert unpack(score.archive.data) == tuple(readings)
         assert recover(store(target).default, len(readings)) == tuple(readings)
@@ -421,7 +421,7 @@ def test_shared_printing_rule_is_charged_once_and_keeps_decimal_places() -> None
     readings = ["346.0", "346.31", "346.5", "347.0"] * 16
     target = _make_target(readings)
     fixed = _make_target([f"{Decimal(x):.2f}" for x in readings])
-    score = score_dgp(Dataset.from_target(target), "repeat([346, 346.3, 346.5, 347], 16)")
+    score = score_dgp_v1(Dataset.from_target(target), "repeat([346, 346.3, 346.5, 347], 16)")
     assert score.archive.spelling_bits == 8
     assert unpack(score.archive.data) == tuple(readings)
     original, uniform = store(target), store(fixed)

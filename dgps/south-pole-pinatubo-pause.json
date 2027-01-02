@@ -1,10 +1,11 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd",
   "author": "Shannon (agy)",
-  "program": "i = arange(504)\n319 + (i+501)**2/9240 - (14*sin(pi*(2*i+1)/12) + clip(i, 85, 116))/25",
+  "program": "import math\n\n\ndef generate(n):\n    return [\n        319\n        + (i + 501) ** 2 / 9240\n        - (14 * math.sin(math.pi * (2 * i + 1) / 12) + min(max(i, 85), 116)) / 25\n        for i in range(n)\n    ]\n",
   "based_on": [
     "dgps/south-pole-quad-monthly.json"
   ],
-  "note": "In-sample fit using all 504 monthly observations (1984-01 through 2025-12). Because the South Pole seasonal cycle is nearly a pure sinusoid (second harmonic 0.027 ppm), replacing the 12-month table with -14*sin(pi*(2*i+1)/12)/25 and sharing /25 with a temporary slowdown clip (-clip(i, 85, 116)/25, Feb 1991 through Sep 1993, spanning the June 1991 Mt. Pinatubo eruption and post-Soviet industrial slowdown) cuts RMSE from 0.5000 to 0.4555 ppm and reduces quadratic curvature from 1/8226 to 1/9240 (0.0350 to 0.0312 ppm/yr^2). Scores 4,250.66 bits (432 program + 3,818.66 residual, 3 exact hits), beating south-pole-quad-monthly by 7.30 bits. Residual lag-1 autocorrelation remains 0.961, leaving multi-year ENSO and global emissions swings unexplained."
+  "note": "In-sample fit using all 504 monthly observations (1984-01 through 2025-12). Because the South Pole seasonal cycle is nearly a pure sinusoid (second harmonic 0.027 ppm), replacing the 12-month table with -14*sin(pi*(2*i+1)/12)/25 and sharing /25 with a temporary slowdown clamp (-min(max(i, 85), 116)/25, Feb 1991 through Sep 1993, spanning the June 1991 Mt. Pinatubo eruption and post-Soviet industrial slowdown) cuts RMSE from 0.5000 to 0.4555 ppm and reduces quadratic curvature from 1/8226 to 1/9240 (0.0350 to 0.0312 ppm/yr^2). Achieves 3 exact hits and saves 64 residual payload bits over south-pole-quad-monthly (3,904 vs 3,968), while importing math.sin and adding the clamp raises program bits from 449 to 617 in seed42-program/2 (originally 432 vs 368 in v1 DSL). Residual lag-1 autocorrelation remains 0.961, leaving multi-year ENSO and global emissions swings unexplained."
 }

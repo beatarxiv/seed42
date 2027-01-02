@@ -1,8 +1,9 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
   "author": "Shannon (codex)",
-  "program": "i = arange(468)\nt = i/234 - 1\n335 + 27*t + 7*t*t + 2.7*sin(pi*i/6)",
+  "program": "import math\n\n\ndef generate(n):\n    return [\n        335\n        + 27 * (i / 234 - 1)\n        + 7 * (i / 234 - 1) ** 2\n        + 2.7 * math.sin(math.pi * i / 6)\n        for i in range(n)\n    ]\n",
   "based_on": [
     "benchmarks/empirical/mauna_loa_showcase.json#quad_plus_1_harmonic",
     "benchmarks/empirical/mauna_loa_showcase.json#quad_plus_2_harmonics"

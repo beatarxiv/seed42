@@ -16,7 +16,6 @@ from scripts.layout import PAGES_URL
 from scripts.profiles import Profile, profiles
 from scripts.publish_datasets import Page, write_json
 from seed42.dgp import DGPError, read_record
-from seed42.program import decode_program
 
 
 class Kind(str, Enum):
@@ -161,11 +160,12 @@ def contributions(page: Page) -> Iterator[Contribution]:
         summary = shorten(note.note.strip().splitlines()[0], width=180, placeholder="…")
         yield Contribution(ref, Kind.NOTE, Status.REPORTED, note.author, page.title,
                            summary, history + "note-" + Path(ref).stem, target)
-    for bytecode, entry in page.entries.items():
-        # Use canonical source so repricing the bytecode leaves the result ID alone.
-        source = decode_program(bytecode).source
-        result = "program/" + sha256(f"{target}\0{source}".encode()).hexdigest()
+    for entry in page.entries.values():
+        # Use canonical erased source (+ mode for v2) so comments/renames leave result IDs stable.
         score = entry.score
+        source = score.erased_source
+        mode_tag = f"{score.mode.name.lower()}\0" if score.mode is not None else ""
+        result = "program/" + sha256(f"{target}\0{mode_tag}{source}".encode()).hexdigest()
         credits = [(entry.id, entry.dgp.author), *((c.id, c.author) for c in entry.also)]
         for ref, author in credits:
             folder = PurePosixPath(ref).parent

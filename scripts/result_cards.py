@@ -68,7 +68,7 @@ def chart(result: Result) -> str:
         return (line(f"{score.visible} numbers shown", 345, 34, family=SANS, color=GREEN, room=530)
                 + line(f"{entry.withheld_verified} recovered", 345, 34, x=1136, right=True,
                        family=SANS, color=AMBER, room=512) + left)
-    rows = comparison(result.page.data.storage, score)
+    rows = comparison(result.page.data.storage_v2, score)
     shortest = min(row.bits for row in rows)
     scale = max(row.bits for row in rows)
     lines = []

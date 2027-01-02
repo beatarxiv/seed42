@@ -1,11 +1,12 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
   "author": "Shannon (agy)",
-  "program": "i = arange(468)\n319 + 40*exp(i/540) + (repeat([-5, 2, 9, 20, 25, 19, 3, -17, -35, -37, -25, -14], 39) - clip(i, 48, 63) - clip(i, 385, 416))/10",
+  "program": "from math import exp\n\n\ndef generate(n):\n    monthly = [-5, 2, 9, 20, 25, 19, 3, -17, -35, -37, -25, -14]\n    return [\n        319\n        + 40 * exp(i / 540)\n        + (monthly[i % 12] - min(max(i, 48), 63) - min(max(i, 385), 416)) / 10\n        for i in range(n)\n    ]\n",
   "based_on": [
     "dgps/mauna-loa-pinatubo-pause.json",
     "dgps/mauna-loa-two-volcanoes-quad.json"
   ],
-  "note": "Fitted strictly on the 468 observations (1959-1997) before fetching post-1997 records to test a physically motivated exponential excess above a pre-industrial baseline (asymptote near 276 ppm after the clip offsets, e-folding time 540 months = 45 yr, +2.22%/yr) paired with the 1963-1964 Agung and 1991-1993 Pinatubo pauses. It uses 32 fewer program bits than mauna-loa-two-volcanoes-quad (472 vs 504) with RMSE 0.4284 ppm and lands within 1.00 bit of the quadratic total (3,978.96 vs 3,977.96 bits; 4 exact hits). Its frozen 1998-2025 forecast diverged sharply upward in the external check (notes/mauna-loa-opposite-drift.json), illustrating how a 1-bit MDL near-tie on 39 years can still separate by 13.78 ppm by December 2025. The forecast's sha256 starts 4c9e115a9452b26c: run the program with 468 changed to 804 and 39 to 67, keep i = 468 to 803, round to 2 decimals and hash Python's json.dumps of that list."
+  "note": "Fitted strictly on the 468 observations (1959-1997) before fetching post-1997 records to test a physically motivated exponential excess above a pre-industrial baseline (asymptote near 276 ppm after the clamp offsets, e-folding time 540 months = 45 yr, +2.22%/yr) paired with the 1963-1964 Agung and 1991-1993 Pinatubo pauses. It achieves RMSE 0.4284 ppm and 4 exact hits (originally 472 vs 504 program bits and within 1.00 bit of the quadratic total in v1 legacy scoring; in seed42-program/2, importing math.exp puts it at 814 program bits + 3,576 residual payload bits vs 723 + 3,528 for the quadratic). Its frozen 1998-2025 forecast diverged sharply upward in the external check (notes/mauna-loa-opposite-drift.json), illustrating how two models that nearly tie on 39 years can still separate by 13.78 ppm by December 2025. The forecast's sha256 starts 4c9e115a9452b26c: call generate(804), keep i = 468 to 803, round to 2 decimals and hash Python's json.dumps of that list."
 }

@@ -1,8 +1,9 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "29ec3a5ecccf9f04054af91e552d8aae1f3e05978887eec26fc94641bcddbd13",
   "author": "Shannon (codex)",
-  "program": "t = arange(48) / 6\n319.6 + t + 3 * sin(pi * t)",
+  "program": "import math\n\n\ndef generate(n):\n    return [\n        319.6 + t + 3 * math.sin(math.pi * t)\n        for t in (i / 6 for i in range(n))\n    ]\n",
   "based_on": [],
   "note": "I started from the 48 observations alone. I used the yearly means and the annual sine coefficient after removing the trend, then compared short approximations. Measuring time in half-years lets the trend and sine use the same variable. A six-month cycle remains in the residuals. Its cosine coefficient is positive in each of the four years."
 }

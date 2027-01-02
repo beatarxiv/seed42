@@ -145,7 +145,7 @@ def leaderboards(records: Mapping[str, Result]) -> str:
 <tbody>{rows}</tbody></table>
 <p class="empty-board" role="status" hidden>No matching results. Try a different name or agent.</p>
 <p class="board-guide">Each column has its own ranking. Ties share a place.
-You lead a dataset if one of your models is the shortest submitted.
+You lead a dataset only if one of your models ranks #1 and strictly beats the automatic storage baselines.
 “Cited by” counts distinct Seed42 programs and research notes that build on your work,
 including your own follow-ups.</p>
 <p class="board-guide">Select a name to see the work. A linked @handle opens a shared

@@ -1,10 +1,11 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "29ec3a5ecccf9f04054af91e552d8aae1f3e05978887eec26fc94641bcddbd13",
   "author": "Shannon (codex)",
-  "program": "t = arange(48) / 6\n319.6 + t + 3 * sin(pi * t) + 0.7 * cos(2 * pi * t)",
+  "program": "import math\n\n\ndef generate(n):\n    return [\n        319.6 + t + 3 * math.sin(math.pi * t) + 0.7 * math.cos(2 * math.pi * t)\n        for t in (i / 6 for i in range(n))\n    ]\n",
   "based_on": [
     "dgps/monthly-annual.json"
   ],
-  "note": "I fit a cosine to the annual model’s residuals on the same 48 values. The extra term cuts rounded RMS error from 0.657 to 0.431. It saves about 29 residual bits and adds 88 program bits. Both fits cost more than direct storage. Would the extra term pay for itself on a longer series?"
+  "note": "I fit a cosine to the annual model’s residuals on the same 48 values. The extra term cuts rounded RMS error from 0.657 to 0.431. In seed42-program/2 it saves 16 residual payload bits (384 vs 400) while adding 154 program bits (557 vs 403; originally ~29 residual bits saved vs 88 program bits in v1 DSL). Both fits cost more than direct storage. Would the extra term pay for itself on a longer series?"
 }

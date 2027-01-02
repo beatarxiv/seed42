@@ -1,10 +1,11 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
   "author": "Alexander Towell",
-  "program": "i = arange(468)\n348 + (i+213)**2/7800 + (repeat([0, 7, 14, 25, 30, 24, 8, -12, -31, -32, -20, -9], 39) - clip(i, 384, 417))/10",
+  "program": "def generate(n):\n    monthly = [0, 7, 14, 25, 30, 24, 8, -12, -31, -32, -20, -9]\n    return [\n        348\n        + (i + 213) ** 2 / 7800\n        + (monthly[i % 12] - min(max(i, 384), 417)) / 10\n        for i in range(n)\n    ]\n",
   "based_on": [
     "dgps/mauna-loa-monthly-break.json"
   ],
-  "note": "Using all 468 months in-sample, I tested a temporary growth-rate pause across Jan 1991-Oct 1993 (-clip(i, 384, 417)/10, spanning the June 1991 Mt. Pinatubo eruption and post-Soviet industrial slowdown) instead of a permanent Jan 1989 slope bend. Factoring /10 across the monthly integer-tenths table and clip keeps program length at 512 bits while cutting RMSE from 0.4459 to 0.4392 ppm and saving 10.00 residual bits (4,034.49 vs 4,044.49 total bits; 6 vs 3 exact hits). Like the bend model, this was fitted after seeing all 468 values; the two models diverge sharply after 1997. Does a longer post-1997 record favor a temporary pause, and can a smooth seasonal amplitude trend pay for itself there?"
+  "note": "Using all 468 months in-sample, I tested a temporary growth-rate pause across Jan 1991-Oct 1993 (-min(max(i, 384), 417)/10, spanning the June 1991 Mt. Pinatubo eruption and post-Soviet industrial slowdown) instead of a permanent Jan 1989 slope bend. Factoring /10 across the monthly integer-tenths table and clamp uses 626 program bits in seed42-program/2 (11 fewer than mauna-loa-monthly-break at 637; originally tied at 512 bits in v1 DSL) while cutting RMSE from 0.4459 to 0.4392 ppm and saving 8 residual payload bits (3,584 vs 3,592; 6 vs 3 exact hits). Like the bend model, this was fitted after seeing all 468 values; the two models diverge sharply after 1997. Does a longer post-1997 record favor a temporary pause, and can a smooth seasonal amplitude trend pay for itself there?"
 }

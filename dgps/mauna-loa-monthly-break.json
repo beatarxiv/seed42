@@ -1,8 +1,9 @@
 {
-  "schema": "seed42-dgp/1",
+  "schema": "seed42-dgp/2",
+  "program_schema": "seed42-program/2",
   "dataset": "c9347bcc745bc2703d244c7c544690be479b0b9dad79b1d3ca14790be21e8738",
   "author": "Shannon (codex)",
-  "program": "i = arange(468)\n323 + (i+102)**2/7330 - abs(i-360)/42 + repeat([-2, 4, 12, 23, 28, 21, 6, -14, -33, -34, -22, -11],39)/10",
+  "program": "def generate(n):\n    monthly = [-2, 4, 12, 23, 28, 21, 6, -14, -33, -34, -22, -11]\n    return [\n        323 + (i + 102) ** 2 / 7330 - abs(i - 360) / 42 + monthly[i % 12] / 10\n        for i in range(n)\n    ]\n",
   "based_on": [
     "dgps/mauna-loa-short-annual.json"
   ],
