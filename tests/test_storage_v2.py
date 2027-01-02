@@ -7,10 +7,14 @@ from pathlib import Path
 
 import pytest
 
+from seed42.archive import unpack
 from seed42.program import ProgramError
 from seed42.score import quantize_on_grid
 from seed42.storage import (
     EscapeRice,
+    Method,
+    Printing,
+    PrintingStyle,
     Quantum,
     ResidualMode,
     Rice,
@@ -282,10 +286,180 @@ def test_storage_v2_empirical_targets_round_trip(filename: str) -> None:
 
     assert summary.best == summary.baselines[0]
     assert summary.direct in summary.baselines
+    if len(target.shape) == 2:
+        assert summary.column_changes is not None
+        assert summary.column_changes in summary.baselines
+    else:
+        assert summary.column_changes is None
     for baseline in summary.baselines:
         assert baseline.mask_bytes == 0
         assert baseline.bits == 8 * len(baseline.archive)
         assert unpack_storage_v2(baseline.archive) == texts
+        assert unpack(baseline.archive) == texts
+
+
+def test_storage_v2_mixed_precision_trailing_and_leading_zeros() -> None:
+    # 1. Trimmed trailing zeros with bare integers (e.g. "3977.1", "4185.32", "4000").
+    trimmed: list[str] = ["3977.1", "4185.32", "4000"]
+    cur = 400000
+    for i in range(117):
+        cur += ((i * 53) % 401) - 200
+        if i % 5 == 0:
+            v = (cur // 100) * 100
+        elif i % 3 == 0:
+            v = (cur // 10) * 10
+        else:
+            v = cur
+        text = str(Decimal(v).scaleb(-2)).rstrip("0").rstrip(".")
+        trimmed.append(text)
+    uniform_fixed = [f"{Decimal(s):.2f}" for s in trimmed]
+
+    s_trim = describe_storage_v2(trimmed)
+    s_fixed = describe_storage_v2(uniform_fixed)
+    assert s_trim.changes is not None and s_fixed.changes is not None
+    # Compact 1-byte PrintingStyle.TRIM_BARE adds only 8 bits over fixed(2), never UTF-8 blowup.
+    assert s_trim.best.bits <= s_fixed.best.bits + 8
+    assert s_trim.direct.bits <= s_fixed.direct.bits + 8
+    for b in s_trim.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(trimmed)
+        assert unpack(b.archive) == tuple(trimmed)
+
+    # 2. Omitted leading zeros (e.g. "-.19", ".03", ".00", raw NASA GISTEMP style).
+    omitted: list[str] = ["-.19", ".03", ".00"]
+    val = 3
+    for i in range(117):
+        val = max(-140, min(140, val + ((i * 29) % 15) - 7))
+        raw = f"{Decimal(val).scaleb(-2):.2f}"
+        if raw.startswith("0."):
+            raw = raw[1:]
+        elif raw.startswith("-0."):
+            raw = "-." + raw[3:]
+        omitted.append(raw)
+    normalized = [f"{Decimal(s):.2f}" for s in omitted]
+
+    s_omit = describe_storage_v2(omitted)
+    s_norm = describe_storage_v2(normalized)
+    assert s_omit.best.bits <= s_norm.best.bits + 8
+    assert s_omit.direct.bits <= s_norm.direct.bits + 8
+    for b in s_omit.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(omitted)
+        assert unpack(b.archive) == tuple(omitted)
+
+    # 3. Irregular mixed precision where no global trim rule matches (uses MIXED_GRID parity)
+    #    plus tiny fixed(7) strings ("0.0000009") using FIXED_POINT instead of 9E-7 exceptions.
+    irregular: list[str] = []
+    base = 10000
+    for i in range(160):
+        base += ((i * 37) % 29) - 14
+        r = i % 4
+        if r == 0:
+            irregular.append(str(base // 1000))
+        elif r == 1:
+            irregular.append(f"{Decimal((base // 100) * 100).scaleb(-3):.1f}")
+        elif r == 2:
+            irregular.append(f"{Decimal((base // 10) * 10).scaleb(-3):.2f}")
+        else:
+            irregular.append(f"{Decimal(base).scaleb(-3):.3f}")
+    s_irreg = describe_storage_v2(irregular)
+    raw_ascii_bits = sum(len(s) + 1 for s in irregular) * 8
+    assert s_irreg.changes is not None
+    assert s_irreg.best.bits < raw_ascii_bits // 2
+    for b in s_irreg.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(irregular)
+        assert unpack(b.archive) == tuple(irregular)
+
+    tiny_fixed = [f"{Decimal(((i * 17) % 41) - 20).scaleb(-7):.7f}" for i in range(80)]
+    s_tiny = describe_storage_v2(tiny_fixed)
+    printing_tiny, _ = Printing.read(s_tiny.direct.archive)
+    assert printing_tiny.style is PrintingStyle.FIXED_POINT
+    assert not printing_tiny.exceptions
+    for b in s_tiny.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(tiny_fixed)
+        assert unpack(b.archive) == tuple(tiny_fixed)
+
+
+def test_storage_v2_column_changes_heterogeneous_2d_and_gaps() -> None:
+    # Heterogeneous 2D table (120 x 3):
+    # - col 0: fixed(1), coarse quantum q=10 (steps of 1.0)
+    # - col 1: fixed(0), coarse quantum q=25 (steps of 25)
+    # - col 2: fixed(2), unit quantum q=1
+    rows, cols = 120, 3
+    table: list[str] = []
+    c0, c1, c2 = 500, 3500, 1200
+    state = 1234567
+    for _ in range(rows):
+        state = (1103515245 * state + 12345) & 0x7FFFFFFF
+        c0 += 10 * (((state >> 16) % 7) - 3)
+        state = (1103515245 * state + 12345) & 0x7FFFFFFF
+        c1 += 25 * (((state >> 16) % 9) - 4)
+        state = (1103515245 * state + 12345) & 0x7FFFFFFF
+        c2 += ((state >> 16) % 11) - 5
+        table.extend([
+            f"{Decimal(c0).scaleb(-1):.1f}",
+            str(c1),
+            f"{Decimal(c2).scaleb(-2):.2f}",
+        ])
+
+    summary = describe_storage_v2(table, shape=(rows, cols))
+    assert summary.changes is not None
+    assert summary.column_changes is not None
+    assert summary.column_changes.id == "baseline/column_changes"
+    assert Method(summary.column_changes.id.removeprefix("baseline/")) is Method.COLUMN_CHANGES
+    assert summary.column_changes.column_quantums == (
+        Quantum(10, 0),
+        Quantum(25, 0),
+        Quantum(1, 0),
+    )
+    assert summary.column_changes.bits < summary.changes.bits // 2
+    assert summary.best == summary.column_changes
+    assert summary.baselines[0] == summary.column_changes
+
+    col_sum = sum(describe_storage_v2(table[c::cols]).best.bits for c in range(cols))
+    assert summary.column_changes.bits <= col_sum
+    for b in summary.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(table)
+        assert unpack(b.archive) == tuple(table)
+
+    # Gapped 2D table with shifted per-column quantums, an empty column, a single-value column,
+    # and an internally mixed-precision column.
+    g_rows, g_cols = 28, 5
+    gapped: list[str | None] = []
+    for r in range(g_rows):
+        v0 = None if r in (0, 7, 19) else str(855 + 10 * ((r * 3 + (r // 2)) % 23))
+        v1 = None if r in (2, 27) else f"{Decimal(110 + 25 * ((r * 7 + (r // 2)) % 19)).scaleb(-2):.2f}"
+        v2 = None  # completely masked column
+        v3 = "42.500" if r == 13 else None  # single-visible-cell column
+        if r % 8 == 0:
+            v4: str | None = None
+        elif r % 4 == 0:
+            v4 = f"{4000 + r}"
+        elif r % 4 == 1:
+            v4 = f"{4000 + r}.1"
+        elif r % 4 == 2:
+            v4 = f"{4000 + r}.10"
+        else:
+            v4 = f"{4000 + r}.123"
+        gapped.extend([v0, v1, v2, v3, v4])
+
+    s_gap = describe_storage_v2(gapped, shape=(g_rows, g_cols))
+    assert s_gap.column_changes is not None
+    assert s_gap.column_changes.column_quantums == (
+        Quantum(10, 5),
+        Quantum(25, 10),
+        Quantum(1, 0),
+        Quantum(1, 0),
+        Quantum(1, 0),
+    )
+    expected_mask_bytes = (g_rows * g_cols + 7) // 8
+    for b in s_gap.baselines:
+        assert b.mask_bytes == expected_mask_bytes
+        assert b.bits == (len(b.archive) - expected_mask_bytes) * 8
+        assert unpack_storage_v2(b.archive) == tuple(gapped)
+        assert unpack(b.archive) == tuple(gapped)
+
+    # Degenerate 2D shapes / 0 vertical diffs omit baseline/column_changes cleanly.
+    assert describe_storage_v2(["1.0", "2.0", "3.0", "4.0"], shape=(1, 4)).column_changes is None
+    assert describe_storage_v2(["1.0", None, None, "2.0"], shape=(2, 2)).column_changes is None
 
 
 def test_storage_v2_shifted_fractional_repeat_gapped_and_mixed_series() -> None:
@@ -350,18 +524,43 @@ def test_storage_v2_shifted_fractional_repeat_gapped_and_mixed_series() -> None:
 
 
 def test_storage_v2_rejects_corrupt_archives_and_invalid_inputs() -> None:
-    samples: list[list[str | None]] = [
-        ["850", "740", "900", "1070", "930"],
-        ["1.25", "4.75"] * 12,
-        ["346.0", None, "346.31", "346.5"],
-        ["0.1234567890123456789012345678912345", "-0.0070", "2"],
+    samples: list[tuple[list[str | None], tuple[int, ...]]] = [
+        (["850", "740", "900", "1070", "930"], ()),
+        (["1.25", "4.75"] * 12, ()),
+        (["346.0", None, "346.31", "346.5"], ()),
+        (["-.19", ".03", ".00", "1.25", "-.05"], ()),
+        (["10.0", "12.34", "13", "15.500", "20.00"] * 6, ()),
+        (["0.1234567890123456789012345678912345", "-0.0070", "2"], ()),
+        (
+            [
+                None if (r == 2 and c == 0) else (f"{10 * r:.1f}" if c == 0 else str(3000 + 25 * r))
+                for r in range(12)
+                for c in range(2)
+            ],
+            (12, 2),
+        ),
     ]
-    for values in samples:
-        summary = describe_storage_v2(values)
+    for values, shape in samples:
+        summary = describe_storage_v2(values, shape=shape)
         for b in summary.baselines:
             for corrupt in (b.archive[:-1], b.archive + b"\x00"):
                 with pytest.raises(ProgramError):
                     unpack_storage_v2(corrupt)
+
+    # Reject non-canonical/reserved printing style bytes and invalid extended v2 changes headers.
+    valid_direct = describe_storage_v2(["10", "20", "30"]).direct.archive
+    for bad_stream in (
+        b"\x18" + valid_direct,  # non-canonical TRIM_FRACTION style byte (canonical is 0x08)
+        b"\xc8" + valid_direct,  # reserved printing style code 12
+        b"\xf7\x01\x00\x010" + valid_direct,  # reserved printing style code 15 with exceptions
+        b"\x28",  # printing style byte with missing body
+        b"\xcc",  # truncated extended _V2_CHANGES header (missing byte 1)
+        b"\xcc\x02",  # reserved extended _V2_CHANGES subtype 2
+        b"\xdc\x11\x02\x02\x00\x00\x00\x00",  # forbidden global QUANTUM flag on COLUMN_CHANGES
+        b"\xcc\x91\x02\x02\x00\x00\x00\x00",  # reserved bit 7 set in COLUMN_CHANGES ext_flags
+    ):
+        with pytest.raises(ProgramError):
+            unpack_storage_v2(bad_stream)
 
     for bad_values, bad_shape in (
         ([], ()),

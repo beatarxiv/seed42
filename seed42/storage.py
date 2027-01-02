@@ -35,12 +35,35 @@ _V2_REPEAT = 11
 _V2_CHANGES = 12
 _V2_DECIMALS = 13
 
+# Extended sub-header selector for `_V2_CHANGES` (bits 6..7 == 3 in byte 0).
+_V2_CHANGES_EXT_MODE = 3
+_V2_CHANGES_SUB_MIXED = 0
+_V2_CHANGES_SUB_COLUMN = 1
+
 _MAX_RICE_K = 63
 _MAX_QUANTUM = 1 << 63
 _MAX_EXPONENT_ABS = 400
+_MAX_EXP_OFFSET_WIDTH = (2 * _MAX_EXPONENT_ABS).bit_length()
 _MAX_STORAGE_V2_LEN = 1 << 24
 _BLOCK_SIZES: tuple[int, ...] = (16, 32, 64)
 _DECIMAL_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+class PrintingStyle(IntEnum):
+    """Compact whole-series formatting rule applied to reconstructed `Decimal` values."""
+
+    NONE = 0
+    TRIM_FRACTION = 1
+    TRIM_BARE = 2
+    OMIT_LEADING_ZERO = 3
+    TRIM_FRACTION_OMIT_ZERO = 4
+    TRIM_BARE_OMIT_ZERO = 5
+    FIXED_POINT = 6
+    FIXED_POINT_TRIM_FRACTION = 7
+    FIXED_POINT_TRIM_BARE = 8
+    FIXED_POINT_OMIT_ZERO = 9
+    FIXED_POINT_TRIM_FRACTION_OMIT_ZERO = 10
+    FIXED_POINT_TRIM_BARE_OMIT_ZERO = 11
 
 
 @dataclass(frozen=True)
@@ -49,34 +72,131 @@ class Printing:
 
     exceptions: tuple[tuple[int, str], ...] = ()
     trim_fraction: bool = False
+    style: PrintingStyle = PrintingStyle.NONE
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.style, PrintingStyle):
+            raise ProgramError(f"invalid printing style: {self.style!r}")
+        if self.trim_fraction and self.style is PrintingStyle.NONE:
+            object.__setattr__(self, "style", PrintingStyle.TRIM_FRACTION)
+        elif self.style is PrintingStyle.TRIM_FRACTION and not self.trim_fraction:
+            object.__setattr__(self, "trim_fraction", True)
+        elif self.trim_fraction and self.style is not PrintingStyle.TRIM_FRACTION:
+            raise ProgramError("conflicting trim_fraction and PrintingStyle")
+
+    @property
+    def is_identity(self) -> bool:
+        return self.style is PrintingStyle.NONE and not self.exceptions
 
     @staticmethod
     def _trim(text: str) -> str:
         """Keep a decimal place for whole readings, as in 346.0."""
-        if "." not in text or "E" in text:
+        if "." not in text or "E" in text or "e" in text:
             return text
         shorter = text.rstrip("0")
         return shorter + "0" if shorter.endswith(".") else shorter
 
+    @staticmethod
+    def _trim_bare(text: str) -> str:
+        """Strip trailing fractional zeros and drop '.' for whole readings, as in 4000."""
+        if "." not in text or "E" in text or "e" in text:
+            return text
+        shorter = text.rstrip("0")
+        return shorter[:-1] if shorter.endswith(".") else shorter
+
+    @staticmethod
+    def _omit_leading_zero(text: str) -> str:
+        """Drop the leading '0' before '.' for |x| < 1 (e.g. '0.03' -> '.03', '-0.19' -> '-.19')."""
+        if text.startswith("0."):
+            return text[1:]
+        if text.startswith("-0."):
+            return "-." + text[3:]
+        return text
+
+    @classmethod
+    def _format(cls, number: Decimal, style: PrintingStyle) -> str:
+        if style >= PrintingStyle.FIXED_POINT:
+            exp = number.as_tuple().exponent
+            if (
+                isinstance(exp, int)
+                and -_MAX_EXPONENT_ABS <= exp <= _MAX_EXPONENT_ABS
+                and abs(number.adjusted()) <= _MAX_EXPONENT_ABS
+            ):
+                text = format(number, "f")
+            else:
+                text = str(number)
+            sub = int(style) - int(PrintingStyle.FIXED_POINT)
+        else:
+            text = str(number)
+            sub = int(style)
+        if sub in (1, 4):
+            text = cls._trim(text)
+        elif sub in (2, 5):
+            text = cls._trim_bare(text)
+        if sub in (3, 4, 5):
+            text = cls._omit_leading_zero(text)
+        return text
+
     @classmethod
     def describe(cls, numbers: Sequence[Decimal | None], printed: Sequence[str | None]) -> Printing:
-        differences: list[tuple[int, str]] = []
+        visible: list[tuple[int, Decimal, str, str]] = []
+        base_diffs: list[tuple[int, str]] = []
         for i, (number, text) in enumerate(zip(numbers, printed, strict=True)):
             if (number is None) != (text is None):
                 raise ProgramError("printed positions differ from the numerical series")
-            if text is not None and str(number) != text:
-                differences.append((i, text))
-        if differences and all(cls._trim(str(v)) == text for v, text in zip(numbers, printed, strict=True)
-                               if v is not None):
-            return cls(trim_fraction=True)
-        return cls(tuple(differences))
+            if number is not None and text is not None:
+                default_str = str(number)
+                visible.append((i, number, default_str, text))
+                if default_str != text:
+                    base_diffs.append((i, text))
+        if not base_diffs:
+            return cls()
+
+        has_sci = any("E" in default_str or "e" in default_str for _, _, default_str, _ in visible)
+        has_omit_zero = any(text.startswith((".", "-.")) for _, _, _, text in visible)
+        has_trim = has_sci or any(
+            cls._trim(default_str) != default_str or cls._trim_bare(default_str) != default_str
+            for _, _, default_str, _ in visible
+        )
+
+        bases = (0, int(PrintingStyle.FIXED_POINT)) if has_sci else (0,)
+        subs = [0]
+        if has_trim:
+            subs.extend((1, 2))
+        if has_omit_zero:
+            subs.append(3)
+            if has_trim:
+                subs.extend((4, 5))
+
+        best = cls(tuple(base_diffs), style=PrintingStyle.NONE)
+        best_len = len(best.prefix())
+        for base in bases:
+            for sub in subs:
+                style = PrintingStyle(base + sub)
+                if style is PrintingStyle.NONE:
+                    continue
+                diffs = [
+                    (i, text)
+                    for i, num, _, text in visible
+                    if cls._format(num, style) != text
+                ]
+                cand = cls(tuple(diffs), style=style)
+                cand_len = len(cand.prefix())
+                if cand_len < best_len:
+                    best = cand
+                    best_len = cand_len
+                    if best_len == 1:
+                        return best
+        return best
 
     def prefix(self) -> bytes:
-        if self.trim_fraction:
-            return bytes([_TRIM_FRACTION])
         if not self.exceptions:
-            return b""
-        buf = bytearray([_PRINTING])
+            if self.style is PrintingStyle.NONE:
+                return b""
+            if self.style is PrintingStyle.TRIM_FRACTION:
+                return bytes([_TRIM_FRACTION])
+            return bytes([(int(self.style) << 4) | _TRIM_FRACTION])
+        buf = bytearray([(int(self.style) << 4) | _PRINTING])
         buf.extend(_encode_uleb128(len(self.exceptions)))
         for i, text in self.exceptions:
             value = text.encode("utf-8")
@@ -85,10 +205,27 @@ class Printing:
 
     @classmethod
     def read(cls, data: bytes) -> tuple[Printing, bytes]:
-        if data.startswith(bytes([_TRIM_FRACTION])):
-            return cls(trim_fraction=True), data[1:]
-        if not data.startswith(bytes([_PRINTING])):
+        if not data:
             return cls(), data
+        first = data[0]
+        tag = first & 0x0F
+        style_bits = (first >> 4) & 0x0F
+        if tag == _TRIM_FRACTION:
+            if style_bits == 0:
+                return cls(style=PrintingStyle.TRIM_FRACTION), data[1:]
+            if style_bits == int(PrintingStyle.TRIM_FRACTION):
+                raise ProgramError("non-canonical printing style byte")
+            try:
+                style = PrintingStyle(style_bits)
+            except ValueError as exc:
+                raise ProgramError("unknown printing style") from exc
+            return cls(style=style), data[1:]
+        if tag != _PRINTING:
+            return cls(), data
+        try:
+            style = PrintingStyle(style_bits)
+        except ValueError as exc:
+            raise ProgramError("unknown printing style") from exc
         count, pos = _decode_uleb128(data, 1, max_value=len(data))
         exceptions: list[tuple[int, str]] = []
         for _ in range(count):
@@ -103,12 +240,13 @@ class Printing:
             pos += size
         if not count:
             raise ProgramError("empty printed forms")
-        return cls(tuple(exceptions)), data[pos:]
+        return cls(tuple(exceptions), style=style), data[pos:]
 
     def apply(self, numbers: Sequence[Decimal | None]) -> tuple[str | None, ...]:
-        result = [str(v) if v is not None else None for v in numbers]
-        if self.trim_fraction:
-            return tuple(self._trim(text) if text is not None else None for text in result)
+        result = [
+            self._format(v, self.style) if v is not None else None
+            for v in numbers
+        ]
         for i, text in self.exceptions:
             try:
                 if i >= len(numbers) or numbers[i] is None or Decimal(text) != numbers[i]:
@@ -123,6 +261,7 @@ class Method(str, Enum):
     DIRECT = "direct"
     REPEAT = "repeat"
     CHANGES = "changes"
+    COLUMN_CHANGES = "column_changes"
 
 
 @dataclass(frozen=True)
@@ -913,17 +1052,28 @@ def decode_residuals_v2(
 class _V2Flag(IntFlag):
     QUANTUM = 0x10
     GAPS = 0x20
+    MIXED_GRID = 0x40
+
+
+class _V2ColFlag(IntFlag):
+    """Flags in byte 1 (bits 4..6) for extended `_V2_CHANGES` `COLUMN_CHANGES` streams."""
+
+    UNIFORM_EXP = 0x10
+    MIXED_GRID = 0x20
+    HAS_QUANTUMS = 0x40
 
 
 _BASELINE_LABELS: dict[str, str] = {
     "baseline/direct": "Store the values directly",
     "baseline/changes": "Store the first value and the changes",
+    "baseline/column_changes": "Store the first row and column changes",
     "baseline/repeat": "Store the repeating pattern once",
 }
 _BASELINE_TIE_ORDER: dict[str, int] = {
     "baseline/direct": 0,
     "baseline/changes": 1,
-    "baseline/repeat": 2,
+    "baseline/column_changes": 2,
+    "baseline/repeat": 3,
 }
 
 
@@ -943,6 +1093,7 @@ class BaselineDGP:
     quantum: Quantum
     residual_mode: ResidualMode | None
     mask_bytes: int = 0
+    column_quantums: tuple[Quantum, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -954,6 +1105,7 @@ class StorageV2Summary:
     direct: BaselineDGP
     changes: BaselineDGP | None
     repeat: BaselineDGP | None
+    column_changes: BaselineDGP | None = None
 
 
 def _parse_storage_v2_values(
@@ -1046,6 +1198,77 @@ def _try_scale_to_ints(decimals: Sequence[Decimal]) -> tuple[int, tuple[int, ...
     return min_exp, tuple(ints)
 
 
+def _encode_exp_offsets(offsets: Sequence[int]) -> bytes:
+    """Pack per-cell non-negative exponent offsets (`min == 0`, `max >= 1`) canonically."""
+    max_off = max(offsets)
+    exp_width = max_off.bit_length()
+    return bytes([exp_width]) + _pack_unsigned_bits(offsets, exp_width)
+
+
+def _decode_exp_offsets(
+    stream: bytes,
+    pos: int,
+    count: int,
+    *,
+    require_zero_min: bool = True,
+) -> tuple[tuple[int, ...], int]:
+    if pos >= len(stream):
+        raise ProgramError("truncated mixed-grid exponent width")
+    exp_width = stream[pos]
+    pos += 1
+    if not 1 <= exp_width <= _MAX_EXP_OFFSET_WIDTH:
+        raise ProgramError(f"invalid mixed-grid exponent width: {exp_width}")
+    byte_len = (count * exp_width + 7) // 8
+    if pos + byte_len > len(stream):
+        raise ProgramError("truncated mixed-grid exponent offsets")
+    offsets = _unpack_unsigned_bits_strict(stream[pos:pos + byte_len], count, exp_width)
+    pos += byte_len
+    max_off = max(offsets)
+    if max_off.bit_length() != exp_width or max_off > 2 * _MAX_EXPONENT_ABS:
+        raise ProgramError("non-canonical mixed-grid exponent width")
+    if require_zero_min and min(offsets) != 0:
+        raise ProgramError("non-canonical mixed-grid minimum exponent")
+    return offsets, pos
+
+
+def _decimal_from_mixed_step(
+    step: int,
+    base_exp: int,
+    quantum: Quantum,
+    exp_offset: int,
+    pow10_cache: dict[int, int],
+) -> Decimal:
+    cell_exp = base_exp + exp_offset
+    if cell_exp > _MAX_EXPONENT_ABS:
+        raise ProgramError(f"mixed-grid exponent out of range: {cell_exp}")
+    scaled_int = step * quantum.q + quantum.r
+    if exp_offset == 0:
+        return _decimal_from_scaled_int(scaled_int, base_exp)
+    scale = pow10_cache.get(exp_offset)
+    if scale is None:
+        scale = 10**exp_offset
+        pow10_cache[exp_offset] = scale
+    quot, rem = divmod(scaled_int, scale)
+    if rem != 0:
+        raise ProgramError("mixed-grid value does not lie on cell exponent")
+    return _decimal_from_scaled_int(quot, cell_exp)
+
+
+def _reconstructed_series_mixed(
+    n: int,
+    visible_indices: Sequence[int],
+    base_exp: int,
+    quantum: Quantum,
+    steps: Sequence[int],
+    exp_offsets: Sequence[int],
+) -> tuple[Decimal | None, ...]:
+    out: list[Decimal | None] = [None] * n
+    pow10_cache: dict[int, int] = {}
+    for idx, step, off in zip(visible_indices, steps, exp_offsets, strict=True):
+        out[idx] = _decimal_from_mixed_step(step, base_exp, quantum, off, pow10_cache)
+    return tuple(out)
+
+
 def _encode_v2_decimals(texts: Sequence[str | None], n: int, mask: bytes) -> bytes:
     flags = _V2Flag.GAPS if mask else _V2Flag(0)
     buf = bytearray([_V2_DECIMALS | flags])
@@ -1064,6 +1287,8 @@ def _encode_v2_direct_packed(
     exponent: int,
     quantum: Quantum,
     steps: Sequence[int],
+    *,
+    exp_offsets: Sequence[int] | None = None,
 ) -> bytes | None:
     lo = min(steps)
     if not -(1 << 63) <= lo < (1 << 63):
@@ -1076,11 +1301,15 @@ def _encode_v2_direct_packed(
         flags |= _V2Flag.QUANTUM
     if mask:
         flags |= _V2Flag.GAPS
+    if exp_offsets is not None:
+        flags |= _V2Flag.MIXED_GRID
     buf = bytearray([_V2_DIRECT | flags])
     buf.extend(_encode_uleb128(n))
     buf.extend(mask)
     buf.extend(_encode_sleb128(exponent))
     buf.extend(encode_quantum(quantum))
+    if exp_offsets is not None:
+        buf.extend(_encode_exp_offsets(exp_offsets))
     buf.extend(_encode_sleb128(lo))
     buf.append(width)
     buf.extend(_pack_unsigned_bits([s - lo for s in steps], width))
@@ -1094,6 +1323,8 @@ def _encode_v2_repeat_packed(
     exponent: int,
     quantum: Quantum,
     unit_steps: Sequence[int],
+    *,
+    unit_exp_offsets: Sequence[int] | None = None,
 ) -> bytes | None:
     lo = min(unit_steps)
     if not -(1 << 63) <= lo < (1 << 63):
@@ -1106,12 +1337,16 @@ def _encode_v2_repeat_packed(
         flags |= _V2Flag.QUANTUM
     if mask:
         flags |= _V2Flag.GAPS
+    if unit_exp_offsets is not None:
+        flags |= _V2Flag.MIXED_GRID
     buf = bytearray([_V2_REPEAT | flags])
     buf.extend(_encode_uleb128(n))
     buf.extend(mask)
     buf.extend(_encode_uleb128(period))
     buf.extend(_encode_sleb128(exponent))
     buf.extend(encode_quantum(quantum))
+    if unit_exp_offsets is not None:
+        buf.extend(_encode_exp_offsets(unit_exp_offsets))
     buf.extend(_encode_sleb128(lo))
     buf.append(width)
     buf.extend(_pack_unsigned_bits([s - lo for s in unit_steps], width))
@@ -1126,6 +1361,8 @@ def _encode_v2_changes_stream(
     steps: Sequence[int],
     effective_shape: tuple[int, ...],
     visible_indices: Sequence[int],
+    *,
+    exp_offsets: Sequence[int] | None = None,
 ) -> tuple[bytes, ResidualMode] | None:
     if len(steps) < 2:
         return None
@@ -1147,13 +1384,109 @@ def _encode_v2_changes_stream(
     common.extend(mask)
     common.extend(_encode_sleb128(exponent))
     common.extend(encode_quantum(quantum))
+    if exp_offsets is not None:
+        common.extend(_encode_exp_offsets(exp_offsets))
     common.extend(_encode_sleb128(steps[0]))
 
     best: tuple[bytes, ResidualMode] | None = None
     for mode, payload in candidates:
         extra = _encode_uleb128(effective_shape[1]) if mode is ResidualMode.COLUMN_RICE else b""
-        tag_byte = _V2_CHANGES | int(base_flags) | (int(mode) << 6)
-        stream = bytes([tag_byte]) + bytes(common) + extra + payload
+        if exp_offsets is None:
+            header = bytes([_V2_CHANGES | int(base_flags) | (int(mode) << 6)])
+        else:
+            tag0 = _V2_CHANGES | int(base_flags) | (_V2_CHANGES_EXT_MODE << 6)
+            ext_flags = _V2_CHANGES_SUB_MIXED | (int(mode) << 2)
+            header = bytes([tag0, ext_flags])
+        stream = header + bytes(common) + extra + payload
+        if best is None or len(stream) < len(best[0]):
+            best = (stream, mode)
+    return best
+
+
+def _encode_v2_column_changes_stream(
+    rows: int,
+    cols: int,
+    mask: bytes,
+    visible_indices: Sequence[int],
+    active_cols: Sequence[int],
+    col_min_exp: dict[int, int],
+    col_quantums: dict[int, Quantum],
+    col_steps: dict[int, tuple[int, ...]],
+    *,
+    exp_offsets: Sequence[int] | None = None,
+) -> tuple[bytes, ResidualMode] | None:
+    n = rows * cols
+    for c in active_cols:
+        if any(not -(1 << 63) <= s < (1 << 63) for s in col_steps[c]):
+            return None
+
+    # Column-major vertical diffs for GLOBAL_RICE and BLOCK_RICE (keeps blocks inside columns).
+    cm_diffs: list[int] = []
+    for c in active_cols:
+        cm_diffs.extend(b - a for a, b in pairwise(col_steps[c]))
+    if not cm_diffs:
+        return None
+
+    # Row-major vertical diffs for COLUMN_RICE (aligns with decode_residuals_v2's idx % cols).
+    rm_diffs: list[int] = []
+    rm_col_of: list[int] = []
+    col_seen = [0] * cols
+    for flat_idx in visible_indices:
+        c = flat_idx % cols
+        j = col_seen[c]
+        col_seen[c] = j + 1
+        if j > 0:
+            rm_diffs.append(col_steps[c][j] - col_steps[c][j - 1])
+            rm_col_of.append(c)
+
+    cm_folded = _zigzag_fold(cm_diffs)
+    candidates: list[tuple[ResidualMode, bytes]] = [
+        (ResidualMode.GLOBAL_RICE, _encode_global_rice(cm_folded)),
+        (ResidualMode.COLUMN_RICE, _encode_column_rice(_zigzag_fold(rm_diffs), cols, rm_col_of)),
+    ]
+    block_payload = _encode_block_rice(cm_folded)
+    if block_payload is not None:
+        candidates.append((ResidualMode.BLOCK_RICE, block_payload))
+
+    uniform_exp = len({col_min_exp[c] for c in active_cols}) == 1
+    has_quantums = any(col_quantums[c].q > 1 for c in active_cols)
+
+    col_flags = _V2ColFlag(0)
+    if uniform_exp:
+        col_flags |= _V2ColFlag.UNIFORM_EXP
+    if exp_offsets is not None:
+        col_flags |= _V2ColFlag.MIXED_GRID
+    if has_quantums:
+        col_flags |= _V2ColFlag.HAS_QUANTUMS
+
+    tag0 = _V2_CHANGES | (_V2_CHANGES_EXT_MODE << 6) | (int(_V2Flag.GAPS) if mask else 0)
+    common = bytearray()
+    common.extend(_encode_uleb128(rows))
+    common.extend(_encode_uleb128(cols))
+    common.extend(mask)
+    if uniform_exp:
+        common.extend(_encode_sleb128(col_min_exp[active_cols[0]]))
+    else:
+        for c in active_cols:
+            common.extend(_encode_sleb128(col_min_exp[c]))
+    if has_quantums:
+        q_bmp = 0
+        for j, c in enumerate(active_cols):
+            if col_quantums[c].q > 1:
+                q_bmp |= 1 << j
+        common.extend(q_bmp.to_bytes((len(active_cols) + 7) // 8, "little"))
+        for c in active_cols:
+            if col_quantums[c].q > 1:
+                common.extend(encode_quantum(col_quantums[c]))
+    if exp_offsets is not None:
+        common.extend(_encode_exp_offsets(exp_offsets))
+    for c in active_cols:
+        common.extend(_encode_sleb128(col_steps[c][0]))
+
+    best: tuple[bytes, ResidualMode] | None = None
+    for mode, payload in candidates:
+        ext_flags = _V2_CHANGES_SUB_COLUMN | (int(mode) << 2) | int(col_flags)
+        stream = bytes([tag0, ext_flags]) + bytes(common) + payload
         if best is None or len(stream) < len(best[0]):
             best = (stream, mode)
     return best
@@ -1172,6 +1505,200 @@ def _reconstructed_series(
     return tuple(out)
 
 
+def _decode_storage_v2_changes_ext(
+    stream: bytes,
+    raw_flags: int,
+    printing: Printing,
+) -> tuple[str | None, ...]:
+    if len(stream) < 2:
+        raise ProgramError("truncated extended storage v2 changes header")
+    ext_flags = stream[1]
+    sub_kind = ext_flags & 0x03
+    ext_mode_bits = (ext_flags >> 2) & 0x03
+    try:
+        mode = ResidualMode(ext_mode_bits)
+    except ValueError as exc:
+        raise ProgramError(
+            f"reserved residual mode in extended storage v2 changes: {ext_mode_bits}"
+        ) from exc
+
+    if sub_kind == _V2_CHANGES_SUB_MIXED:
+        if ext_flags & 0xF0:
+            raise ProgramError("invalid flags for mixed-grid storage v2 changes")
+        n, pos = _decode_uleb128(stream, 2, max_value=_MAX_STORAGE_V2_LEN)
+        if n < 2:
+            raise ProgramError("storage v2 changes requires length >= 2")
+        if raw_flags & _V2Flag.GAPS:
+            visible_indices, pos = _decode_gap_mask(stream, pos, n, min_visible=2)
+        else:
+            visible_indices = tuple(range(n))
+        exponent, pos = _decode_sleb128(
+            stream, pos, min_value=-_MAX_EXPONENT_ABS, max_value=_MAX_EXPONENT_ABS,
+        )
+        if raw_flags & _V2Flag.QUANTUM:
+            if pos >= len(stream):
+                raise ProgramError("truncated quantum in mixed-grid storage v2 changes")
+            quantum, pos = decode_quantum(stream, pos)
+            if quantum.q < 2:
+                raise ProgramError("non-canonical quantum flag")
+        else:
+            quantum = Quantum(1, 0)
+        exp_offsets, pos = _decode_exp_offsets(stream, pos, len(visible_indices))
+        first_step, pos = _decode_sleb128(stream, pos)
+        dec_shape: tuple[int, ...] = ()
+        diff_mask: list[bool] | None = None
+        if mode is ResidualMode.COLUMN_RICE:
+            cols, pos = _decode_uleb128(stream, pos, max_value=n)
+            if cols < 2 or n % cols != 0:
+                raise ProgramError("invalid column count in storage v2 changes")
+            dec_shape = (n // cols, cols)
+            diff_mask = [False] * n
+            for idx in visible_indices[1:]:
+                diff_mask[idx] = True
+        diffs = decode_residuals_v2(
+            mode,
+            stream[pos:],
+            count=len(visible_indices) - 1,
+            shape=dec_shape,
+            visible_mask=diff_mask,
+        )
+        steps = [first_step]
+        cur = first_step
+        for delta in diffs:
+            cur += delta
+            steps.append(cur)
+        numbers = _reconstructed_series_mixed(
+            n, visible_indices, exponent, quantum, steps, exp_offsets,
+        )
+        return printing.apply(numbers)
+
+    if sub_kind == _V2_CHANGES_SUB_COLUMN:
+        if raw_flags & _V2Flag.QUANTUM:
+            raise ProgramError("global QUANTUM flag is invalid on column-changes stream")
+        if ext_flags & 0x80:
+            raise ProgramError("reserved flag bit set in column-changes header")
+        col_flags = _V2ColFlag(ext_flags & 0x70)
+        rows, pos = _decode_uleb128(stream, 2, max_value=_MAX_STORAGE_V2_LEN)
+        cols, pos = _decode_uleb128(stream, pos, max_value=_MAX_STORAGE_V2_LEN)
+        if rows < 2 or cols < 2 or rows * cols > _MAX_STORAGE_V2_LEN:
+            raise ProgramError("invalid 2D shape in column-changes stream")
+        n = rows * cols
+        if raw_flags & _V2Flag.GAPS:
+            visible_indices, pos = _decode_gap_mask(stream, pos, n, min_visible=2)
+        else:
+            visible_indices = tuple(range(n))
+
+        col_vis_indices: list[list[int]] = [[] for _ in range(cols)]
+        for flat_idx in visible_indices:
+            col_vis_indices[flat_idx % cols].append(flat_idx)
+        active_cols = tuple(c for c in range(cols) if col_vis_indices[c])
+        total_diffs = sum(max(0, len(col_vis_indices[c]) - 1) for c in active_cols)
+        if total_diffs < 1:
+            raise ProgramError("column-changes stream requires at least one vertical difference")
+
+        col_min_exp: dict[int, int] = {}
+        if col_flags & _V2ColFlag.UNIFORM_EXP:
+            common_exp, pos = _decode_sleb128(
+                stream, pos, min_value=-_MAX_EXPONENT_ABS, max_value=_MAX_EXPONENT_ABS,
+            )
+            for c in active_cols:
+                col_min_exp[c] = common_exp
+        else:
+            for c in active_cols:
+                col_min_exp[c], pos = _decode_sleb128(
+                    stream, pos, min_value=-_MAX_EXPONENT_ABS, max_value=_MAX_EXPONENT_ABS,
+                )
+            if len(set(col_min_exp.values())) < 2:
+                raise ProgramError("non-canonical per-column exponents on uniform table")
+
+        col_quantums: dict[int, Quantum] = {c: Quantum(1, 0) for c in active_cols}
+        if col_flags & _V2ColFlag.HAS_QUANTUMS:
+            q_bmp_len = (len(active_cols) + 7) // 8
+            if pos + q_bmp_len > len(stream):
+                raise ProgramError("truncated column quantum bitmap")
+            q_bmp = int.from_bytes(stream[pos:pos + q_bmp_len], "little")
+            pos += q_bmp_len
+            if q_bmp == 0 or (q_bmp >> len(active_cols)):
+                raise ProgramError("invalid column quantum bitmap")
+            for j, c in enumerate(active_cols):
+                if (q_bmp >> j) & 1:
+                    if len(col_vis_indices[c]) < 2:
+                        raise ProgramError("non-canonical quantum on single-value column")
+                    if pos >= len(stream):
+                        raise ProgramError("truncated column quantum")
+                    q_c, pos = decode_quantum(stream, pos)
+                    if q_c.q < 2:
+                        raise ProgramError("non-canonical column quantum")
+                    col_quantums[c] = q_c
+
+        col_exp_offsets: tuple[int, ...] | None = None
+        if col_flags & _V2ColFlag.MIXED_GRID:
+            col_exp_offsets, pos = _decode_exp_offsets(stream, pos, len(visible_indices))
+            col_has_zero = {c: False for c in active_cols}
+            for flat_idx, off in zip(visible_indices, col_exp_offsets, strict=True):
+                if off == 0:
+                    col_has_zero[flat_idx % cols] = True
+            if not all(col_has_zero.values()):
+                raise ProgramError("non-canonical column minimum exponent in mixed-grid table")
+
+        first_steps: dict[int, int] = {}
+        for c in active_cols:
+            first_steps[c], pos = _decode_sleb128(stream, pos)
+
+        step_by_idx: dict[int, int] = {}
+        if mode is ResidualMode.COLUMN_RICE:
+            rm_mask = [False] * n
+            col_seen = [0] * cols
+            for flat_idx in visible_indices:
+                c = flat_idx % cols
+                if col_seen[c] > 0:
+                    rm_mask[flat_idx] = True
+                col_seen[c] += 1
+            diffs = decode_residuals_v2(
+                mode,
+                stream[pos:],
+                count=total_diffs,
+                shape=(rows, cols),
+                visible_mask=rm_mask,
+            )
+            diff_iter = iter(diffs)
+            col_cur: dict[int, int] = {}
+            for flat_idx in visible_indices:
+                c = flat_idx % cols
+                if c not in col_cur:
+                    col_cur[c] = first_steps[c]
+                else:
+                    col_cur[c] += next(diff_iter)
+                step_by_idx[flat_idx] = col_cur[c]
+        else:
+            diffs = decode_residuals_v2(mode, stream[pos:], count=total_diffs)
+            diff_iter = iter(diffs)
+            for c in active_cols:
+                cur_c = first_steps[c]
+                for j, flat_idx in enumerate(col_vis_indices[c]):
+                    if j > 0:
+                        cur_c += next(diff_iter)
+                    step_by_idx[flat_idx] = cur_c
+
+        out: list[Decimal | None] = [None] * n
+        pow10_cache: dict[int, int] = {}
+        if col_exp_offsets is None:
+            for flat_idx in visible_indices:
+                c = flat_idx % cols
+                out[flat_idx] = reconstruct_with_quantum(
+                    step_by_idx[flat_idx], 0, col_min_exp[c], col_quantums[c],
+                )
+        else:
+            for flat_idx, off in zip(visible_indices, col_exp_offsets, strict=True):
+                c = flat_idx % cols
+                out[flat_idx] = _decimal_from_mixed_step(
+                    step_by_idx[flat_idx], col_min_exp[c], col_quantums[c], off, pow10_cache,
+                )
+        return printing.apply(out)
+
+    raise ProgramError(f"reserved extended storage v2 changes subtype: {sub_kind}")
+
+
 def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | None, ...]:
     if not stream:
         raise ProgramError("missing storage v2 stream")
@@ -1181,7 +1708,7 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
     if tag == _V2_DECIMALS:
         if raw_flags & ~int(_V2Flag.GAPS):
             raise ProgramError("invalid flags for storage v2 decimals")
-        if printing.trim_fraction or printing.exceptions:
+        if not printing.is_identity:
             raise ProgramError("non-canonical printing prefix on decimal-string stream")
         n, pos = _decode_uleb128(stream, 1, max_value=_MAX_STORAGE_V2_LEN)
         if n < 1:
@@ -1214,7 +1741,7 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
         return tuple(out_str)
 
     if tag == _V2_DIRECT:
-        if raw_flags & ~int(_V2Flag.QUANTUM | _V2Flag.GAPS):
+        if raw_flags & ~int(_V2Flag.QUANTUM | _V2Flag.GAPS | _V2Flag.MIXED_GRID):
             raise ProgramError("invalid flags for storage v2 direct")
         n, pos = _decode_uleb128(stream, 1, max_value=_MAX_STORAGE_V2_LEN)
         if n < 1:
@@ -1232,6 +1759,9 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
                 raise ProgramError("non-canonical quantum flag")
         else:
             quantum = Quantum(1, 0)
+        exp_offsets: tuple[int, ...] | None = None
+        if raw_flags & _V2Flag.MIXED_GRID:
+            exp_offsets, pos = _decode_exp_offsets(stream, pos, len(visible_indices))
         lo, pos = _decode_sleb128(stream, pos)
         if pos >= len(stream):
             raise ProgramError("truncated bit width in storage v2 direct")
@@ -1241,11 +1771,16 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
             raise ProgramError(f"invalid bit width: {width}")
         deltas = _unpack_unsigned_bits_strict(stream[pos:], len(visible_indices), width)
         steps = [lo + d for d in deltas]
-        numbers = _reconstructed_series(n, visible_indices, exponent, quantum, steps)
+        if exp_offsets is not None:
+            numbers = _reconstructed_series_mixed(
+                n, visible_indices, exponent, quantum, steps, exp_offsets,
+            )
+        else:
+            numbers = _reconstructed_series(n, visible_indices, exponent, quantum, steps)
         return printing.apply(numbers)
 
     if tag == _V2_REPEAT:
-        if raw_flags & ~int(_V2Flag.QUANTUM | _V2Flag.GAPS):
+        if raw_flags & ~int(_V2Flag.QUANTUM | _V2Flag.GAPS | _V2Flag.MIXED_GRID):
             raise ProgramError("invalid flags for storage v2 repeat")
         n, pos = _decode_uleb128(stream, 1, max_value=_MAX_STORAGE_V2_LEN)
         if n < 2:
@@ -1267,6 +1802,9 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
                 raise ProgramError("non-canonical quantum flag")
         else:
             quantum = Quantum(1, 0)
+        unit_exp_offsets: tuple[int, ...] | None = None
+        if raw_flags & _V2Flag.MIXED_GRID:
+            unit_exp_offsets, pos = _decode_exp_offsets(stream, pos, period)
         lo, pos = _decode_sleb128(stream, pos)
         if pos >= len(stream):
             raise ProgramError("truncated bit width in storage v2 repeat")
@@ -1277,11 +1815,19 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
         deltas = _unpack_unsigned_bits_strict(stream[pos:], period, width)
         unit = [lo + d for d in deltas]
         steps = [unit[j % period] for j in range(vis_count)]
-        numbers = _reconstructed_series(n, visible_indices, exponent, quantum, steps)
+        if unit_exp_offsets is not None:
+            full_offsets = [unit_exp_offsets[j % period] for j in range(vis_count)]
+            numbers = _reconstructed_series_mixed(
+                n, visible_indices, exponent, quantum, steps, full_offsets,
+            )
+        else:
+            numbers = _reconstructed_series(n, visible_indices, exponent, quantum, steps)
         return printing.apply(numbers)
 
     if tag == _V2_CHANGES:
         mode_bits = (raw_flags >> 6) & 0x03
+        if mode_bits == _V2_CHANGES_EXT_MODE:
+            return _decode_storage_v2_changes_ext(stream, raw_flags, printing)
         try:
             mode = ResidualMode(mode_bits)
         except ValueError as exc:
@@ -1331,6 +1877,113 @@ def _decode_storage_v2_body(stream: bytes, printing: Printing) -> tuple[str | No
     raise ProgramError(f"unknown storage v2 tag: 0x{tag:02x}")
 
 
+def _build_column_changes(
+    texts: tuple[str | None, ...],
+    visible_indices: tuple[int, ...],
+    decimals: tuple[Decimal, ...],
+    rows: int,
+    cols: int,
+    mask: bytes,
+) -> tuple[bytes, Quantum, ResidualMode, tuple[Quantum, ...]] | None:
+    """Build the shortest lossless 2D column-wise vertical changes baseline."""
+    n = rows * cols
+    col_vis_indices: list[list[int]] = [[] for _ in range(cols)]
+    col_decimals: list[list[Decimal]] = [[] for _ in range(cols)]
+    for flat_idx, dec in zip(visible_indices, decimals, strict=True):
+        c = flat_idx % cols
+        col_vis_indices[c].append(flat_idx)
+        col_decimals[c].append(dec)
+    active_cols = tuple(c for c in range(cols) if col_vis_indices[c])
+    total_diffs = sum(max(0, len(col_vis_indices[c]) - 1) for c in active_cols)
+    if total_diffs < 1:
+        return None
+
+    col_min_exp: dict[int, int] = {}
+    col_ints: dict[int, tuple[int, ...]] = {}
+    col_detected_q: dict[int, Quantum] = {}
+    col_greedy_q: dict[int, Quantum] = {}
+    for c in active_cols:
+        scaled_c = _try_scale_to_ints(col_decimals[c])
+        if scaled_c is None:
+            return None
+        exp_c, ints_c = scaled_c
+        col_min_exp[c] = exp_c
+        col_ints[c] = ints_c
+        det_q = detect_quantum(col_decimals[c], exp_c)
+        col_detected_q[c] = det_q
+        if det_q.q == 1:
+            col_greedy_q[c] = det_q
+        else:
+            steps_q = tuple((v - det_q.r) // det_q.q for v in ints_c)
+            cost_q = (
+                len(encode_quantum(det_q))
+                + len(_encode_sleb128(steps_q[0]))
+                + len(_encode_global_rice(_zigzag_fold([b - a for a, b in pairwise(steps_q)])))
+            )
+            cost_1 = (
+                len(_encode_sleb128(ints_c[0]))
+                + len(_encode_global_rice(_zigzag_fold([b - a for a, b in pairwise(ints_c)])))
+            )
+            col_greedy_q[c] = det_q if cost_q < cost_1 else Quantum(1, 0)
+
+    reconstructed_uniform: list[Decimal | None] = [None] * n
+    for c in active_cols:
+        exp_c = col_min_exp[c]
+        for flat_idx, v_int in zip(col_vis_indices[c], col_ints[c], strict=True):
+            reconstructed_uniform[flat_idx] = _decimal_from_scaled_int(v_int, exp_c)
+    printing_uniform = Printing.describe(reconstructed_uniform, texts).prefix()
+
+    grid_options: list[tuple[tuple[int, ...] | None, bytes]] = [(None, printing_uniform)]
+    if len(printing_uniform) >= 2:
+        vis_exps = [d.as_tuple().exponent for d in decimals]
+        if all(isinstance(e, int) and e <= _MAX_EXPONENT_ABS for e in vis_exps):
+            offsets = tuple(
+                int(e) - col_min_exp[flat_idx % cols]
+                for flat_idx, e in zip(visible_indices, vis_exps, strict=True)
+            )
+            if max(offsets) >= 1:
+                reconstructed_mixed: list[Decimal | None] = [None] * n
+                for flat_idx, dec in zip(visible_indices, decimals, strict=True):
+                    reconstructed_mixed[flat_idx] = dec
+                printing_mixed = Printing.describe(reconstructed_mixed, texts).prefix()
+                grid_options.append((offsets, printing_mixed))
+
+    q_sets: list[dict[int, Quantum]] = [{c: Quantum(1, 0) for c in active_cols}]
+    if any(col_greedy_q[c].q > 1 for c in active_cols):
+        q_sets.insert(0, col_greedy_q)
+    if any(col_detected_q[c] != col_greedy_q[c] for c in active_cols):
+        q_sets.append(col_detected_q)
+
+    best: tuple[bytes, Quantum, ResidualMode, tuple[Quantum, ...]] | None = None
+    for q_map in q_sets:
+        col_steps = {
+            c: tuple((v - q_map[c].r) // q_map[c].q for v in col_ints[c])
+            for c in active_cols
+        }
+        col_q_tuple = tuple(q_map.get(c, Quantum(1, 0)) for c in range(cols))
+        active_qs = {q_map[c] for c in active_cols}
+        summary_q = next(iter(active_qs)) if len(active_qs) == 1 else Quantum(1, 0)
+        for offsets_opt, print_prefix in grid_options:
+            encoded = _encode_v2_column_changes_stream(
+                rows,
+                cols,
+                mask,
+                visible_indices,
+                active_cols,
+                col_min_exp,
+                q_map,
+                col_steps,
+                exp_offsets=offsets_opt,
+            )
+            if encoded is None:
+                continue
+            stream, mode = encoded
+            archive = print_prefix + stream
+            if best is None or len(archive) < len(best[0]):
+                best = (archive, summary_q, mode, col_q_tuple)
+    return best
+
+
 def unpack_storage_v2(data: bytes) -> tuple[str | None, ...]:
     """Decode any v2 automatic baseline archive back to exact printed strings (and `None` gaps)."""
     if not isinstance(data, (bytes, bytearray)) or not data:
@@ -1364,6 +2017,8 @@ def describe_storage_v2(
         archive: bytes,
         quantum: Quantum,
         residual_mode: ResidualMode | None,
+        *,
+        column_quantums: tuple[Quantum, ...] | None = None,
     ) -> BaselineDGP:
         if unpack_storage_v2(archive) != texts:
             raise ProgramError(f"lossless check failed for {baseline_id}")
@@ -1375,6 +2030,7 @@ def describe_storage_v2(
             quantum=quantum,
             residual_mode=residual_mode,
             mask_bytes=mask_bytes,
+            column_quantums=column_quantums,
         )
 
     # 1. baseline/direct: shortest of decimal-string fallback and quantum-aware bit-packed.
@@ -1382,6 +2038,7 @@ def describe_storage_v2(
     direct_best_quantum = Quantum(1, 0)
 
     changes_dgp: BaselineDGP | None = None
+    column_changes_dgp: BaselineDGP | None = None
     repeat_dgp: BaselineDGP | None = None
 
     if scaled is not None:
@@ -1394,28 +2051,54 @@ def describe_storage_v2(
         reconstructed = _reconstructed_series(n, visible_indices, min_exp, Quantum(1, 0), ints)
         printing_prefix = Printing.describe(reconstructed, texts).prefix()
 
+        grid_options: list[tuple[tuple[int, ...] | None, bytes]] = [(None, printing_prefix)]
+        mixed_offsets: tuple[int, ...] | None = None
+        mixed_printing_prefix = b""
+        if len(printing_prefix) >= 2:
+            raw_exps = [d.as_tuple().exponent for d in decimals]
+            if all(isinstance(e, int) and e <= _MAX_EXPONENT_ABS for e in raw_exps):
+                offsets = tuple(int(e) - min_exp for e in raw_exps)
+                if max(offsets) >= 1:
+                    reconstructed_mixed: list[Decimal | None] = [None] * n
+                    for idx, dec in zip(visible_indices, decimals, strict=True):
+                        reconstructed_mixed[idx] = dec
+                    mixed_offsets = offsets
+                    mixed_printing_prefix = Printing.describe(reconstructed_mixed, texts).prefix()
+                    grid_options.append((mixed_offsets, mixed_printing_prefix))
+
         for quantum in quantums:
             steps = tuple((v - quantum.r) // quantum.q for v in ints)
-            packed = _encode_v2_direct_packed(n, mask, min_exp, quantum, steps)
-            if packed is not None:
-                candidate = printing_prefix + packed
-                if len(candidate) < len(direct_best_archive):
-                    direct_best_archive = candidate
-                    direct_best_quantum = quantum
+            for offsets_opt, print_prefix in grid_options:
+                packed = _encode_v2_direct_packed(
+                    n, mask, min_exp, quantum, steps, exp_offsets=offsets_opt,
+                )
+                if packed is not None:
+                    candidate = print_prefix + packed
+                    if len(candidate) < len(direct_best_archive):
+                        direct_best_archive = candidate
+                        direct_best_quantum = quantum
 
-        # 2. baseline/changes (when >= 2 visible values fit on the uniform integer grid).
+        # 2. baseline/changes (when >= 2 visible values fit on the integer grid).
         if len(ints) >= 2:
             best_changes: tuple[bytes, Quantum, ResidualMode] | None = None
             for quantum in quantums:
                 steps = tuple((v - quantum.r) // quantum.q for v in ints)
-                encoded = _encode_v2_changes_stream(
-                    n, mask, min_exp, quantum, steps, norm_shape, visible_indices,
-                )
-                if encoded is not None:
-                    stream, mode = encoded
-                    archive = printing_prefix + stream
-                    if best_changes is None or len(archive) < len(best_changes[0]):
-                        best_changes = (archive, quantum, mode)
+                for offsets_opt, print_prefix in grid_options:
+                    encoded = _encode_v2_changes_stream(
+                        n,
+                        mask,
+                        min_exp,
+                        quantum,
+                        steps,
+                        norm_shape,
+                        visible_indices,
+                        exp_offsets=offsets_opt,
+                    )
+                    if encoded is not None:
+                        stream, mode = encoded
+                        archive = print_prefix + stream
+                        if best_changes is None or len(archive) < len(best_changes[0]):
+                            best_changes = (archive, quantum, mode)
             if best_changes is not None:
                 changes_dgp = make_dgp(
                     "baseline/changes", best_changes[0], best_changes[1], best_changes[2],
@@ -1423,9 +2106,9 @@ def describe_storage_v2(
 
         # 3. baseline/repeat (when visible sequence repeats with period <= vis_count // 2).
         if len(ints) >= 2:
+            best_repeat: tuple[bytes, Quantum] | None = None
             period = _shortest_period(ints)
             if period <= len(ints) // 2:
-                best_repeat: tuple[bytes, Quantum] | None = None
                 for quantum in quantums:
                     unit_steps = tuple((v - quantum.r) // quantum.q for v in ints[:period])
                     packed_rep = _encode_v2_repeat_packed(
@@ -1435,13 +2118,52 @@ def describe_storage_v2(
                         archive = printing_prefix + packed_rep
                         if best_repeat is None or len(archive) < len(best_repeat[0]):
                             best_repeat = (archive, quantum)
-                if best_repeat is not None:
-                    repeat_dgp = make_dgp("baseline/repeat", best_repeat[0], best_repeat[1], None)
+            if mixed_offsets is not None:
+                paired = [(v << 12) | off for v, off in zip(ints, mixed_offsets, strict=True)]
+                mixed_period = _shortest_period(paired)
+                if mixed_period <= len(ints) // 2:
+                    unit_offsets = mixed_offsets[:mixed_period]
+                    if min(unit_offsets) == 0 and max(unit_offsets) >= 1:
+                        for quantum in quantums:
+                            unit_steps = tuple(
+                                (v - quantum.r) // quantum.q for v in ints[:mixed_period]
+                            )
+                            packed_rep = _encode_v2_repeat_packed(
+                                n,
+                                mask,
+                                mixed_period,
+                                min_exp,
+                                quantum,
+                                unit_steps,
+                                unit_exp_offsets=unit_offsets,
+                            )
+                            if packed_rep is not None:
+                                archive = mixed_printing_prefix + packed_rep
+                                if best_repeat is None or len(archive) < len(best_repeat[0]):
+                                    best_repeat = (archive, quantum)
+            if best_repeat is not None:
+                repeat_dgp = make_dgp("baseline/repeat", best_repeat[0], best_repeat[1], None)
+
+    # 4. baseline/column_changes (2D tables with >= 2 rows and >= 2 columns; independent of global scale).
+    if len(norm_shape) == 2 and norm_shape[0] >= 2 and norm_shape[1] >= 2:
+        col_best = _build_column_changes(
+            texts, visible_indices, decimals, norm_shape[0], norm_shape[1], mask,
+        )
+        if col_best is not None:
+            column_changes_dgp = make_dgp(
+                "baseline/column_changes",
+                col_best[0],
+                col_best[1],
+                col_best[2],
+                column_quantums=col_best[3],
+            )
 
     direct_dgp = make_dgp("baseline/direct", direct_best_archive, direct_best_quantum, None)
     all_baselines = [direct_dgp]
     if changes_dgp is not None:
         all_baselines.append(changes_dgp)
+    if column_changes_dgp is not None:
+        all_baselines.append(column_changes_dgp)
     if repeat_dgp is not None:
         all_baselines.append(repeat_dgp)
     all_baselines.sort(key=lambda b: (b.bits, _BASELINE_TIE_ORDER[b.id]))
@@ -1452,4 +2174,5 @@ def describe_storage_v2(
         direct=direct_dgp,
         changes=changes_dgp,
         repeat=repeat_dgp,
+        column_changes=column_changes_dgp,
     )

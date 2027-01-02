@@ -10,6 +10,7 @@ from seed42.storage import Method, Storage, StorageV2Summary
 LABEL = {
     Method.DIRECT: "Store the values directly",
     Method.CHANGES: "Store the first value and the changes",
+    Method.COLUMN_CHANGES: "Store the first row and column changes",
     Method.REPEAT: "Store the repeating pattern once",
 }
 
@@ -40,6 +41,8 @@ def comparison(storage: StorageV2Summary | Storage, score: Score) -> tuple[FileS
     rows = [FileSize("Values stored directly", direct_bits)]
     if method is Method.CHANGES:
         rows.append(FileSize("First value + changes", default_bits))
+    elif method is Method.COLUMN_CHANGES:
+        rows.append(FileSize("First row + column changes", default_bits))
     elif method is Method.REPEAT:
         rows.append(FileSize("One repeating block", default_bits))
     model_label = "Model + corrections + speed" if score.speed_bits else "Model + corrections"
@@ -54,6 +57,8 @@ def explanation(storage: StorageV2Summary | Storage) -> str:
         return direct + " This is the shortest automatic baseline."
     if method is Method.CHANGES:
         name = "Storing the first value and each change"
+    elif method is Method.COLUMN_CHANGES:
+        name = "Storing the first value and each column change"
     else:
         name = "Storing the repeating pattern once"
     return direct + f" {name} takes {bits(default_bits)}."
