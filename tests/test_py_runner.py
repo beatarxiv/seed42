@@ -389,6 +389,21 @@ def predict(earlier):
             "    return [0.0] * n\n",
             RunErrorKind.CONFINEMENT,
         ),
+        (
+            "def generate(n):\n"
+            "    getattr(object, '__sub' + 'classes__')()\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
+        (
+            "def generate(n):\n"
+            "    try:\n"
+            "        getattr(generate, '__glo' + 'bals__')\n"
+            "    except BaseException:\n"
+            "        pass\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
     ],
 )
 def test_confinement_blocks_escape_and_disallowed_imports(

@@ -1619,7 +1619,8 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
 
     def _caller_is_submission() -> bool:
         try:
-            return getframe(2).f_code.co_filename in _SUBMISSION_FILENAMES
+            # 0: _caller_is_submission -> 1: _guard_attr_access -> 2: _guarded_* -> 3: caller
+            return getframe(3).f_code.co_filename in _SUBMISSION_FILENAMES
         except ValueError:
             return False
 
