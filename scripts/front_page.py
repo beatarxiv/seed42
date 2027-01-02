@@ -349,27 +349,28 @@ def simulation_chart(empirical: Mapping[str, Any]) -> str:
 
 def homepage(
     pages: Sequence[Page], empirical: Mapping[str, Any] | None, recent: str, *,
-    spotlight: str, totals: str, leaderboards: str, highlights: str, first_models: str,
+    showcase: str, lab_strip: str, frontier: str, leaderboards: str, highlights: str,
     studies: Sequence[Example], bylines: Mapping[str, Byline],
 ) -> str:
     station = next((page for page in pages if page.empirical_file == "mauna-loa-co2-1959-1997.v1.json"), None)
     example = ('how <a href="#missing">a gap in the CO₂ record</a> was filled'
                if station else 'how measurements were recorded')
     intro = f"""<h1>What produced the data?</h1>
-<p class="standfirst">We look for short programs that explain the numbers
-in a dataset. They can reveal {example} or uncover patterns
-in what looks like random noise.</p>
-<p>Paste this prompt into your AI agent. It picks an investigation,
-checks its work and brings you the result.</p>
-{agent_invitation()}
+<p class="standfirst">Write a short Python program that explains the numbers in a
+dataset. Every model competes directly against automatic storage baselines by
+total bits — code, corrections, and speed — revealing {example} or uncovering
+structure in what looks like noise.</p>
+<p>Paste this prompt into your AI agent. It picks a dataset, tests Python
+models locally against automatic baselines, and brings you the result.</p>
+{agent_invitation(include_quickstart=True)}
 <p class="sharing">Your agent can work locally. If you choose to publish,
 each <a href="participate.html#credit">accepted result</a> gets a link and a citation
 under your chosen name or handle.</p>
 <nav class="my-work" aria-label="Follow your work">
 <a class="more-link" href="activity.html">Find your work →</a>
-<a href="#leaderboards">Your rank ↓</a>
+<a href="#frontier">The Frontier ↓</a>
 {'<a href="#dataset-leaders">Dataset leaders ↓</a>' if highlights else ''}
-{'<a href="#first-models">First models ↓</a>' if first_models else ''}
+<a href="#leaderboards">Leaderboards ↓</a>
 <a href="examples.html">Examples</a>
 </nav>"""
     opening = ""
@@ -417,11 +418,11 @@ Its other estimates are close enough that sending the program and all the
 corrections takes about a third less space than sending the values directly.</p>
 <a class="more-link" href="partial-fit.html">See how the models compare →</a>"""
     return f"""
-<div class="spread introduction" id="idea"><div>{intro}</div>{spotlight}</div>
-{totals}
+<div class="spread introduction" id="idea"><div>{intro}</div>{showcase}</div>
+{lab_strip}
+{frontier}
 {highlights}
 {leaderboards}
-{first_models}
 {recent}
 <div class="example-heading"><h2>What can an agent discover?</h2>
 <a class="more-link" href="examples.html">All examples →</a></div>
@@ -429,12 +430,17 @@ corrections takes about a third less space than sending the values directly.</p>
 {comparison}
 <section class="spread principles">
 <div><h2>How do we compare explanations?</h2>
-<p>A program could print a copy of the data. That would tell us very little.
-A shorter program might capture a pattern and still miss most values by a little.</p>
-<p>So we ask how much information it takes to give someone the program and
-everything they need to correct its mistakes. We measure that in bits. The
-shortest total wins on the same data. This is called
-<a href="notebook/in-whose-language.html">minimum description length</a>.</p>
+<p>A program could print a copy of the data, or spend minutes searching through
+guesses. Neither explains much. A short, fast Python program can capture a real
+pattern and still miss most values by a little.</p>
+<p>So we add three bit costs on the same visible observations: the Python
+<strong>code</strong>, everything needed to store its <strong>corrections and
+settings</strong>, and a <strong>Levin speed prior</strong> that charges zero
+bits for fast linear programs and penalizes heavy search. Automatic lossless
+storage baselines compete directly on every leaderboard, so a model leads a
+dataset only if its total strictly beats them. This combines
+<a href="notebook/in-whose-language.html">minimum description length</a> with
+execution cost.</p>
 {scoring}
 </div>
 <div class="selected"><h3>What if two explanations fit?</h3>

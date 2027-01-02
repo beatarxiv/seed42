@@ -8,10 +8,12 @@ from dataclasses import dataclass
 from datetime import date
 from html import escape
 
+from scripts.credits import is_leading_model
 from scripts.publish_datasets import BASELINE_AUTHOR, Entry, Page, competition_ranks
 from scripts.results import ModelRank, Result, model_invitation
-from scripts.storage import bits, comparison, explanation
-from seed42.storage import BaselineDGP, Method
+from scripts.storage import bits, explanation
+from seed42.dgp import Score
+from seed42.storage import BaselineDGP, StorageV2Summary
 from seed42.target import RoundingRule
 
 
@@ -61,7 +63,7 @@ class Board:
 
     @property
     def submitted_leaders(self) -> tuple[Model, ...]:
-        return tuple(m for m in self.models if m.rank.position == 1 and m.rank.beats_baseline)
+        return tuple(m for m in self.models if is_leading_model(m.rank))
 
     @property
     def best_bits(self) -> int:
@@ -148,23 +150,73 @@ def model_boards(records: Mapping[str, Result]) -> list[Board]:
     )
 
 
+def stacked_mdl_bar(score: Score, scale: float) -> str:
+    """Render a 3-segment stacked MDL bar (code + corrections/settings + speed when > 0)."""
+    safe_scale = max(1.0, float(scale))
+    code_w = 100.0 * score.program_bits / safe_scale
+    res_w = 100.0 * score.residual_bits / safe_scale
+    speed_w = 100.0 * score.speed_bits / safe_scale if score.speed_bits > 0 else 0.0
+    speed_seg = (
+        f'<i class="seg-speed" style="width:{speed_w:.4f}%" '
+        f'title="Speed prior: {score.speed_bits:,} bits"></i>'
+        if score.speed_bits > 0
+        else ""
+    )
+    speed_key = (
+        f' + <span class="k-speed">{score.speed_bits:,} speed</span>'
+        if score.speed_bits > 0
+        else ""
+    )
+    return (
+        f'<span class="mdl-stack" aria-hidden="true">'
+        f'<i class="seg-code" style="width:{code_w:.4f}%" title="Code: {score.program_bits:,} bits"></i>'
+        f'<i class="seg-res" style="width:{res_w:.4f}%" title="Corrections and settings: {score.residual_bits:,} bits"></i>'
+        f'{speed_seg}</span>'
+        f'<small class="mdl-key">'
+        f'<span class="k-code">{score.program_bits:,} code</span> + '
+        f'<span class="k-res">{score.residual_bits:,} corrections/settings</span>{speed_key}'
+        f'</small>'
+    )
+
+
+def _comparison_rows(storage: StorageV2Summary, score: Score) -> tuple[tuple[str, int], ...]:
+    rows: list[tuple[str, int]] = [("Values stored directly", storage.direct.bits)]
+    if storage.best.id != "baseline/direct":
+        short_labels = {
+            "baseline/changes": "First value + changes",
+            "baseline/column_changes": "Column first values + changes",
+            "baseline/repeat": "One repeating block",
+        }
+        rows.append((short_labels.get(storage.best.id, storage.best.label), storage.best.bits))
+    model_label = "Model + corrections + speed" if score.speed_bits else "Model + corrections"
+    rows.append((model_label, score.total_bits))
+    return tuple(rows)
+
+
 def costs(board: Board) -> str:
-    """Each dataset has its own scale. The bars compare complete lossless files."""
+    """Each dataset has its own scale. Model rows split into code, corrections/settings, and speed."""
     storage = board.page.data.storage_v2
     score = board.models[0].entry.score
-    rows = comparison(storage, score)
-    scale = max(row.bits for row in rows)
-    lowest = min(row.bits for row in rows)
+    rows = _comparison_rows(storage, score)
+    scale = max(size for _, size in rows)
+    lowest = min(size for _, size in rows)
     bars = []
-    for label, size in rows:
-        best = ' class="shortest"' if size == lowest else ""
-        bars.append(
-            f'<div{best}><dt>{label}</dt><dd>{bits(size)}'
-            f'<span aria-hidden="true" style="width:{100 * size / scale:.4f}%"></span></dd></div>'
-        )
-    best_method = Method(storage.best.id.removeprefix("baseline/"))
+    for idx, (label, size) in enumerate(rows):
+        best = " shortest" if size == lowest else ""
+        is_model = idx == len(rows) - 1
+        if is_model:
+            bars.append(
+                f'<div class="bar-row bar-model{best}"><dt>{label}</dt><dd>{bits(size)}</dd>'
+                f'{stacked_mdl_bar(score, scale)}</div>'
+            )
+        else:
+            bars.append(
+                f'<div class="bar-row{best}"><dt>{label}</dt><dd>{bits(size)}'
+                f'<span aria-hidden="true" style="width:{100 * size / scale:.4f}%"></span></dd></div>'
+            )
+    best_id = storage.best.id
     saved = storage.best.bits - score.total_bits
-    if best_method is Method.DIRECT:
+    if best_id == "baseline/direct":
         if saved > 0:
             outcome = f"The model saves <strong>{bits(saved)}</strong> over direct storage."
         elif saved == 0:
@@ -172,7 +224,12 @@ def costs(board: Board) -> str:
         else:
             outcome = f"Direct storage leads the shortest submission by <strong>{bits(-saved)}</strong>."
     else:
-        method = "Storing changes" if best_method is Method.CHANGES else "Storing one copy of the pattern"
+        method_labels = {
+            "baseline/changes": "Storing changes",
+            "baseline/column_changes": "Storing column changes",
+            "baseline/repeat": "Storing one copy of the pattern",
+        }
+        method = method_labels.get(best_id, storage.best.label)
         outcome = f"{method} saves <strong>{bits(storage.direct.bits - storage.best.bits)}</strong>. "
         if saved > 0:
             outcome += f"The leading model saves another <strong>{bits(saved)}</strong>."
@@ -198,10 +255,10 @@ def code(model: Model, *, single: bool = True) -> str:
 The program alone matched {score.exact:,} of {score.visible:,} values.{mode_note}</p>"""
 
 
-def first_models(pages: Sequence[Page], boards: Sequence[Board], *, home: bool = False) -> str:
-    """Invite a first model on measured data until a scored submission is active."""
+def waiting_first_model_pages(pages: Sequence[Page], boards: Sequence[Board]) -> list[Page]:
+    """Measured non-interval datasets with zero scored submissions yet."""
     ranked = {board.page.data.digest for board in boards}
-    waiting = sorted(
+    return sorted(
         (
             p
             for p in pages
@@ -211,6 +268,11 @@ def first_models(pages: Sequence[Page], boards: Sequence[Board], *, home: bool =
         ),
         key=lambda p: p.title,
     )
+
+
+def first_models(pages: Sequence[Page], boards: Sequence[Board], *, home: bool = False) -> str:
+    """Invite a first model on measured data until a scored submission is active."""
+    waiting = waiting_first_model_pages(pages, boards)
     if not waiting:
         return ""
     more = ""

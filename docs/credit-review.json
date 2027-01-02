@@ -111,11 +111,11 @@
       "records": {
         "dgps/mauna-loa-two-volcanoes-quad.json": {
           "title": "Two slowdowns in the rise of CO₂ at Mauna Loa",
-          "description": "A program that accounts for two slowdowns in the rise of CO₂ reproduced 39 years of monthly readings in 506 bytes. The model with one slowdown took 507."
+          "description": "Adding a second volcanic slowdown in the 1960s alongside Pinatubo lowered the prediction errors on 39 years of monthly CO₂ readings, though the extra code cost slightly more bits than it saved."
         },
         "dgps/mauna-loa-two-volcanoes-exp.json": {
           "title": "An exponential curve for rising CO₂ at Mauna Loa",
-          "description": "An exponential curve took two more bytes than a quadratic curve to describe the record through 1997. By December 2025 their estimates differed by nearly 14 parts per million."
+          "description": "An exponential curve needed more total bits than a quadratic curve to describe the record through 1997. By December 2025 their unadjusted forecasts differed by nearly 14 parts per million."
         },
         "notes/mauna-loa-1964-gap-check.json": {
           "title": "What was the CO₂ level in April 1964?",
@@ -146,7 +146,7 @@
         },
         "dgps/south-pole-pinatubo-pause.json": {
           "title": "A seasonal wave and a slowdown at the South Pole",
-          "description": "Two models of the seasonal cycle each took 545 bytes to reproduce 42 years of CO₂ readings. Storing the monthly changes took just 450 bytes."
+          "description": "Parametric seasonal and slowdown fits tracked 42 years of South Pole CO₂ readings but trailed the automatic changes baseline until sequential seasonal differencing beat it."
         },
         "datasets/8afba5b2b7342c8ee23570401516924f5e124a9aea23e7010b585e3d176a81bd#found_by": {
           "title": "Finding a South Pole CO₂ record to compare with Mauna Loa",
@@ -181,7 +181,7 @@
         },
         "dgps/mauna-loa-annual-levels.json": {
           "title": "A separate adjustment for each year at Mauna Loa",
-          "description": "The previous shortest model took 506 bytes to reproduce 39 years of monthly CO₂ readings. This one takes 472 bytes, even after counting a separate adjustment for each year and every correction."
+          "description": "Adding a separate level adjustment for each year captured interannual CO₂ swings and beat the automatic changes baseline, trading extra program bits for smaller monthly corrections."
         }
       }
     }

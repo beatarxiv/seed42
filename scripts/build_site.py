@@ -58,9 +58,17 @@ from scripts.front_page import (  # noqa: E402
     GAP_CHECK, Example, Replay, earlier_years, examples_index, homepage, simulation_chart, six_years, station_chart,
 )
 from scripts.layout import (  # noqa: E402
-    GITHUB_URL, PAGES_URL, THEME_INIT_JS, Area, agent_invitation, challenges_invitation, header,
+    GITHUB_URL, PAGES_URL, THEME_INIT_JS, Area, agent_invitation, challenges_invitation, footer, header,
 )
-from scripts.models import first_models, highlights, model_boards, model_page  # noqa: E402
+from scripts.models import highlights, model_boards, model_page  # noqa: E402
+from scripts.observatory import (  # noqa: E402
+    build_observatory,
+    render_frontier_wall,
+    render_hero_showcase,
+    render_lab_shells,
+    render_savings_panel,
+    render_targets_panel,
+)
 from scripts.one_line import REFERENCE as ONE_LINE_CREDIT, one_line  # noqa: E402
 from scripts.partial_fit import (  # noqa: E402
     CHECK, LATER_RECORDS, MODELS, SEASON_CHECK, has_comparison, partial_fit,
@@ -68,7 +76,7 @@ from scripts.partial_fit import (  # noqa: E402
 from scripts.profiles import SNAPSHOT  # noqa: E402
 from scripts.results import Reading, Result, result_page, results, sitemap, write_index  # noqa: E402
 from scripts.result_cards import card as result_card  # noqa: E402
-from scripts.standings import leaderboards, spotlight, totals  # noqa: E402
+from scripts.standings import leaderboards  # noqa: E402
 from scripts.submissions import finder, submissions  # noqa: E402
 from scripts.publish_datasets import Page, collect_pages, export_datasets  # noqa: E402
 from seed42.certificate import Certificate, ProgramClaim, load_certificate  # noqa: E402
@@ -3510,6 +3518,7 @@ def document(
     description: str = "Find the process behind a dataset. Compare programs and the errors they leave.",
     interactive: bool = False, card: SocialCard = HOME_CARD,
     metadata: Mapping[str, object] | None = None, noindex: bool = False,
+    body_suffix: str = "",
 ) -> str:
     page_title = esc(f"{title} · Seed42")
     extra = '<script defer src="examples.js"></script>' if interactive else ""
@@ -3544,20 +3553,13 @@ def document(
 {legacy_links() if area is Area.HOME else ""}
 {THEME_INIT_JS}
 <link rel="stylesheet" href="site.css">
-<script defer src="common.js"></script>{extra}
+<script defer src="common.js"></script><script defer src="observatory.js"></script>{extra}
 </head>
 <body id="top" class="{area.name.lower()}">
 {header(area)}
 <main id="content">{body}</main>
-<footer>
-  <span>Seed42 · Alexander Richard Towell · 2026</span>
-  <nav aria-label="Resources">
-    <a href="{GITHUB_URL}">GitHub</a>
-    <a href="reference.txt">Reference</a>
-    <a href="llms.txt">llms.txt</a>
-    <a href="join.txt">join.txt</a>
-  </nav>
-</footer>
+{footer()}
+{body_suffix}
 </body></html>"""
 
 
@@ -3577,9 +3579,11 @@ def publish_site(
     has_summary: bool,
     has_showcase: bool,
 ) -> None:
-    def publish(path: str, title: str, content: str, area: Area) -> None:
+    def publish(path: str, title: str, content: str, area: Area, *, body_suffix: str = "") -> None:
         rel = "" if path == "index.html" else path
-        (site / path).write_text(document(title, content, area, rel), encoding="utf-8")
+        (site / path).write_text(
+            document(title, content, area, rel, body_suffix=body_suffix), encoding="utf-8"
+        )
 
     partial = partial_fit(pages, bylines)
     study = one_line(pages, bylines, Replay.ONE_LINE.render("Try the same calculation in R"),
@@ -3630,11 +3634,30 @@ def publish_site(
         else:
             (site / "data" / path.name).unlink(missing_ok=True)
     boards = model_boards(records)
+    obs = build_observatory(pages, records, boards, board, solved)
+    lab_strip, lab_modal = render_lab_shells()
+    obs_data_script = (
+        f'<script id="seed42-observatory-data" type="application/json">'
+        f'{safe_json_for_script(obs.to_client_json())}</script>'
+    )
     publish("models.html", "Model rankings by dataset", model_page(boards, pages), Area.DATA)
-    home = homepage(pages, empirical, recent, studies=choices, bylines=bylines, spotlight=spotlight(records),
-                    highlights=highlights(boards), first_models=first_models(pages, boards, home=True),
-                    totals=totals(pages, records, len(board)), leaderboards=leaderboards(records))
-    publish("index.html", "What produced the data?", home, Area.HOME)
+    home = homepage(
+        pages,
+        empirical,
+        recent,
+        studies=choices,
+        bylines=bylines,
+        showcase=render_hero_showcase(pages, records, boards),
+        lab_strip=lab_strip,
+        frontier=render_frontier_wall(obs),
+        highlights=highlights(boards),
+        leaderboards=leaderboards(
+            records,
+            savings_panel=render_savings_panel(obs),
+            targets_panel=render_targets_panel(obs),
+        ),
+    )
+    publish("index.html", "What produced the data?", home, Area.HOME, body_suffix=lab_modal + obs_data_script)
     publish("activity.html", "Activity and contributors", activity_page(work, search=finder(records)), Area.ACTIVITY)
     publish("examples.html", "Worked examples", examples_index(choices), Area.EXAMPLES)
     publish("challenges.html", "Open challenges", render_challenges_section(board, solved, records), Area.DATA)
@@ -3714,7 +3737,7 @@ def main() -> int:
     )
     out = site / "index.html"
     (site / "site.css").write_text(CSS, encoding="utf-8")
-    for script in ("common.js", "examples.js", "activity.js", "corrections.js"):
+    for script in ("common.js", "observatory.js", "examples.js", "activity.js", "corrections.js"):
         shutil.copyfile(ROOT / "scripts" / script, site / script)
 
     bench_note = f", {len(bench.families)} benchmark families" if bench is not None else ", no benchmark summary"

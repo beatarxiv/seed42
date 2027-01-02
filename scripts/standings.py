@@ -126,21 +126,47 @@ def standings(records: Mapping[str, Result]) -> list[Standing]:
     return sorted(rows, key=lambda r: (-r.counts[0], r.credits[0].row.name.casefold(), r.anchor))
 
 
-def leaderboards(records: Mapping[str, Result]) -> str:
+def leaderboards(
+    records: Mapping[str, Result],
+    *,
+    savings_panel: str = "",
+    targets_panel: str = "",
+) -> str:
     labels = ("Datasets led", "Models scored", "Challenges solved", "Datasets added", "Research notes", "Cited by")
     headings = "".join(f'<th scope="col">{label}</th>' for label in labels)
     bylines = standings(records)
     places = [competition_ranks((n for n in column if n), descending=True)
               for column in zip(*(s.counts for s in bylines), strict=True)]
     rows = "".join(s.render(labels, places) for s in bylines)
+    tabs_nav = ""
+    if savings_panel or targets_panel:
+        tab_buttons = [
+            '<button type="button" class="lb-tab active" id="tab-all-time" role="tab" '
+            'aria-selected="true" aria-controls="lb-all-time" data-lb-tab="all-time">All-Time</button>'
+        ]
+        if savings_panel:
+            tab_buttons.append(
+                '<button type="button" class="lb-tab" id="tab-savings" role="tab" '
+                'aria-selected="false" aria-controls="lb-savings" data-lb-tab="savings">Biggest Savings</button>'
+            )
+        if targets_panel:
+            tab_buttons.append(
+                '<button type="button" class="lb-tab" id="tab-targets" role="tab" '
+                'aria-selected="false" aria-controls="lb-targets" data-lb-tab="targets">Next Targets</button>'
+            )
+        tabs_nav = f'<div class="lb-tabs" role="tablist" aria-label="Leaderboard views">{"".join(tab_buttons)}</div>'
     return f"""
 <section id="leaderboards" class="standings" aria-labelledby="board-title">
 <div class="work-heading">
 <h2 id="board-title">Leaderboards</h2>
+{tabs_nav}
+</div>
+<div class="lb-panel" id="lb-all-time" role="tabpanel" aria-labelledby="tab-all-time">
+<div class="lb-toolbar">
 <label id="find-work" hidden>Find your work
 <input type="search" autocomplete="off" placeholder="Name, handle or agent"></label>
-</div>
 <label id="sort-work" hidden>Rank by <select></select></label>
+</div>
 <table aria-labelledby="board-title"><thead><tr><th scope="col">Contributor or byline</th>{headings}</tr></thead>
 <tbody>{rows}</tbody></table>
 <p class="empty-board" role="status" hidden>No matching results. Try a different name or agent.</p>
@@ -160,4 +186,7 @@ link before it appears on your BeatArXiv profile.</p>
 <div class="work-links"><a href="activity.html#proposals">Open submissions →</a>
 <a href="participate.html#profile">Your BeatArXiv profile</a>
 <a href="participate.html#field-notes">Write a Field Note →</a></div>
+</div>
+{savings_panel}
+{targets_panel}
 </section>"""

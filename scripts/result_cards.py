@@ -14,7 +14,7 @@ from scripts.credits import Kind
 from scripts.results import LABELS, Result
 from scripts.storage import comparison
 
-INK, GREEN, AMBER, PAPER = "#16181d", "#0b7448", "#b45309", "#faf9f5"
+INK, GREEN, AMBER, BLUE, PAPER = "#16181d", "#0b7448", "#b45309", "#1d4ed8", "#faf9f5"
 SERIF = "Liberation Serif, serif"
 SANS = "Liberation Sans, sans-serif"
 
@@ -77,7 +77,17 @@ def chart(result: Result) -> str:
         color = GREEN if bits == shortest else "#525966"
         lines.append(line(label, int(y), 30, family=SANS, color=color, room=335))
         lines.append(f'<rect x="428" y="{y-20}" width="492" height="16" rx="4" fill="#e2dfd6"/>')
-        lines.append(f'<rect x="428" y="{y-20}" width="{492*bits/scale:.2f}" height="16" rx="4" fill="{color}"/>')
+        if i == len(rows) - 1:
+            code_w = 492 * score.program_bits / scale
+            res_w = 492 * score.residual_bits / scale
+            speed_w = 492 * score.speed_bits / scale
+            lines.append(f'<rect x="428" y="{y-20}" width="{code_w:.2f}" height="16" rx="4" fill="{GREEN}"/>')
+            if res_w > 0:
+                lines.append(f'<rect x="{428 + code_w:.2f}" y="{y-20}" width="{res_w:.2f}" height="16" rx="2" fill="{AMBER}"/>')
+            if speed_w > 0:
+                lines.append(f'<rect x="{428 + code_w + res_w:.2f}" y="{y-20}" width="{speed_w:.2f}" height="16" rx="2" fill="{BLUE}"/>')
+        else:
+            lines.append(f'<rect x="428" y="{y-20}" width="{492*bits/scale:.2f}" height="16" rx="4" fill="{color}"/>')
         lines.append(line(f"{bits:,} bits", int(y), 31, x=1136, right=True, family=SANS, color=color, room=194))
     return "".join(lines)
 

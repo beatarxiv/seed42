@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from enum import Enum
@@ -14,7 +15,7 @@ from textwrap import shorten
 
 from scripts.layout import PAGES_URL
 from scripts.profiles import Profile, profiles
-from scripts.publish_datasets import Page, write_json
+from scripts.publish_datasets import Entry, Page, competition_ranks, write_json
 from seed42.dgp import DGPError, read_record
 
 
@@ -40,6 +41,112 @@ class Status(str, Enum):
 class Attribution(str, Enum):
     CLAIMED = "claimed"
     AUTHENTICATED = "authenticated"
+
+
+@dataclass(frozen=True)
+class ModelRank:
+    """Competition rank among distinct active model submissions and automatic baselines."""
+
+    position: int
+    count: int
+    tied: bool
+    bits_behind: int
+    beats_baseline: bool = False
+    baseline_bits: int = 0
+
+    @property
+    def leading(self) -> bool:
+        """True only when this model ranks #1 and strictly beats the best automatic baseline."""
+        return self.position == 1 and self.beats_baseline
+
+    @property
+    def label(self) -> str:
+        if self.count == 1:
+            return "Only entry"
+        return f"{'Tied for ' if self.tied else ''}#{self.position} of {self.count}"
+
+
+def is_beats_baseline(total_bits: int, baseline_bits: int) -> bool:
+    """Canonical check: a model beats automatic storage only when strictly shorter."""
+    return total_bits < baseline_bits
+
+
+def is_leading_model(rank: ModelRank | None) -> bool:
+    """Canonical check: a model leads a dataset iff #1 and strictly below the best baseline."""
+    return rank is not None and rank.leading
+
+
+def rank_dataset_models(
+    page: Page,
+    bylines: Mapping[str, Byline],
+) -> dict[str, ModelRank]:
+    """Canonical per-dataset ranking of active submitted models competing against baselines."""
+    submitted: list[tuple[int, list[str]]] = []
+    for entry in page.ranked:
+        available = [
+            ref for ref in entry.references if ref not in bylines or not bylines[ref].withdrawal
+        ]
+        if not available:
+            continue
+        refs_for_model = [
+            ref
+            for ref in available
+            if ref in bylines and bylines[ref].credit.kind is Kind.PROGRAM
+        ]
+        if refs_for_model:
+            submitted.append((entry.score.total_bits, refs_for_model))
+    if not submitted:
+        return {}
+    sv2 = page.data.storage_v2
+    baseline_sizes = [b.bits for b in sv2.baselines]
+    all_sizes = baseline_sizes + [size for size, _ in submitted]
+    counts = Counter(all_sizes)
+    positions = competition_ranks(all_sizes)
+    best_bits = min(all_sizes)
+    best_baseline = sv2.best.bits
+    ranks: dict[str, ModelRank] = {}
+    for size, credit_ids in submitted:
+        place = ModelRank(
+            position=positions[size],
+            count=len(all_sizes),
+            tied=counts[size] > 1,
+            bits_behind=size - best_bits,
+            beats_baseline=is_beats_baseline(size, best_baseline),
+            baseline_bits=best_baseline,
+        )
+        ranks.update(dict.fromkeys(credit_ids, place))
+    return ranks
+
+
+def active_solution_ids(
+    page: Page,
+    bylines: Mapping[str, Byline],
+) -> set[str]:
+    """Active verified challenge solution credit IDs holding the shortest program on a page."""
+    candidates: list[tuple[int, list[str]]] = []
+    for entry in page.ranked:
+        if not entry.withheld_verified:
+            continue
+        refs = [
+            ref
+            for ref in entry.references
+            if ref in bylines
+            and not bylines[ref].withdrawal
+            and bylines[ref].credit.kind is Kind.SOLUTION
+        ]
+        if refs:
+            candidates.append((entry.score.program_bits, refs))
+    if not candidates:
+        return set()
+    best_prog = min(bits for bits, _ in candidates)
+    return {ref for bits, refs in candidates if bits == best_prog for ref in refs}
+
+
+def _clip_highlight(text: str, max_len: int) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
 
 
 @dataclass(frozen=True)
@@ -252,16 +359,17 @@ def publish_credits(
     people = profiles(read_record(names), set(review.handles.values())) if names else {}
     dates = record_dates(repository) if repository else {}
     bylines: dict[str, Byline] = {}
-    rows: dict[str, dict[str, object]] = {}
-    results: set[str] = set()
+    credit_context: dict[str, tuple[Page, Entry | None]] = {}
+    results_seen: set[str] = set()
     for page in pages:
+        entry_by_ref = {ref: entry for entry in page.entries.values() for ref in entry.references}
         for credit in contributions(page):
-            if credit.id in rows:
+            if credit.id in bylines:
                 raise DGPError(f"duplicate credit {credit.id}")
             if credit.status in (Status.VERIFIED, Status.SCORED) and not credit.result_id:
                 raise DGPError(f"missing result ID for {credit.id}")
             result = credit.result_id or credit.id
-            results.add(result)
+            results_seen.add(result)
             handle = review.handles.get(credit.id)
             reason = review.withdrawn.get(result)
             publication = review.publications.get(credit.id)
@@ -269,28 +377,89 @@ def publish_credits(
             if publication is None and path in dates:
                 publication = Publication(dates[path])
             profile = people.get(handle) if handle and not reason else None
-            byline = Byline(handle, reason, credit, publication, profile)
-            bylines[credit.id] = byline
-            row = {k: v for k, v in asdict(credit).items() if v is not None}
-            # The hub opens a specific credit. Its evidence can be shared by several roles.
-            row["url"] = byline.result_url
-            if publication:
-                row["date"] = publication.day.isoformat()
-                if publication.title and not reason:
-                    row["title"] = publication.title
-                if publication.description and credit.kind in (Kind.NOTE, Kind.DATASET):
-                    row["summary"] = publication.description
-                if publication.model:
-                    row["model"] = publication.model
-            row["attribution"] = Attribution.CLAIMED
-            if handle:
-                row.update(handle=handle, attribution=Attribution.AUTHENTICATED)
-                if handle in review.github_user_ids:
-                    row["github_user_id"] = review.github_user_ids[handle]
-            if reason:
-                row.update(status=Status.WITHDRAWN, summary=reason)
-            rows[credit.id] = row
-    unknown = ((review.handles.keys() | review.publications.keys()) - rows.keys()) | (review.withdrawn.keys() - results)
+            bylines[credit.id] = Byline(handle, reason, credit, publication, profile)
+            credit_context[credit.id] = (page, entry_by_ref.get(credit.id))
+
+    model_ranks: dict[str, ModelRank] = {}
+    active_solutions: set[str] = set()
+    for page in pages:
+        model_ranks.update(rank_dataset_models(page, bylines))
+        active_solutions.update(active_solution_ids(page, bylines))
+
+    rows: dict[str, dict[str, object]] = {}
+    for ref, byline in bylines.items():
+        credit = byline.credit
+        publication = byline.publication
+        reason = byline.withdrawal
+        handle = byline.handle
+        page, entry = credit_context[ref]
+        row: dict[str, object] = {k: v for k, v in asdict(credit).items() if v is not None}
+        # The hub opens a specific credit. Its evidence can be shared by several roles.
+        row["url"] = byline.result_url
+        if publication:
+            row["date"] = publication.day.isoformat()
+            if publication.title and not reason:
+                row["title"] = publication.title
+            if publication.description and credit.kind in (Kind.NOTE, Kind.DATASET):
+                row["summary"] = publication.description
+            if publication.model:
+                row["model"] = publication.model
+        row["attribution"] = Attribution.CLAIMED
+        if handle:
+            row.update(handle=handle, attribution=Attribution.AUTHENTICATED)
+            if handle in review.github_user_ids:
+                row["github_user_id"] = review.github_user_ids[handle]
+        if reason:
+            row.update(status=Status.WITHDRAWN, summary=reason)
+        elif credit.kind is Kind.PROGRAM and entry is not None:
+            rank = model_ranks.get(ref)
+            is_active = is_leading_model(rank)
+            row["active_record"] = is_active
+            saved = page.data.storage_v2.best.bits - entry.score.total_bits
+            if is_active:
+                hl_label = "Active #1 model"
+            elif rank is not None and rank.beats_baseline:
+                hl_label = "Beats baseline"
+            else:
+                hl_label = "Scored model"
+            clean_title = page.title.replace("CO2", "CO₂")
+            hl_metric = _clip_highlight(f"{entry.score.total_bits:,} bits · {clean_title}", 80)
+            if saved > 0:
+                hl_delta = _clip_highlight(f"-{saved:,} bits vs baseline", 64)
+            elif saved == 0:
+                hl_delta = "ties baseline"
+            else:
+                hl_delta = _clip_highlight(f"+{-saved:,} bits vs baseline", 64)
+            row["highlight"] = {
+                "label": hl_label,
+                "metric": hl_metric,
+                "delta": hl_delta,
+                "visual_kind": "curve",
+                "link": byline.result_url,
+            }
+        elif credit.kind is Kind.SOLUTION and entry is not None:
+            is_active = ref in active_solutions
+            row["active_record"] = is_active
+            saved = page.data.storage_v2.best.bits - entry.score.total_bits
+            hl_metric = _clip_highlight(
+                f"{entry.withheld_verified}/{entry.withheld_verified} withheld · {entry.score.program_bits:,} bits",
+                80,
+            )
+            hl_delta = (
+                _clip_highlight(f"-{saved:,} bits vs baseline", 64)
+                if saved > 0
+                else _clip_highlight(f"{entry.score.visible + entry.withheld_verified} values exact", 64)
+            )
+            row["highlight"] = {
+                "label": "Verified witness",
+                "metric": hl_metric,
+                "delta": hl_delta,
+                "visual_kind": "witness",
+                "link": byline.result_url,
+            }
+        rows[ref] = row
+
+    unknown = ((review.handles.keys() | review.publications.keys()) - rows.keys()) | (review.withdrawn.keys() - results_seen)
     if unknown:
         raise DGPError(f"unknown credit or result IDs {sorted(unknown)}")
     write_json(site / "credits.json", {

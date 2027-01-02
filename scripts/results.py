@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import cached_property
@@ -13,9 +13,18 @@ from xml.etree import ElementTree as ET
 
 from scripts.activity import Author, record_url
 from scripts.corrections import Corrections
-from scripts.credits import Attribution, Byline, DatasetRole, Kind, Status
+from scripts.credits import (
+    Attribution,
+    Byline,
+    DatasetRole,
+    Kind,
+    ModelRank,
+    Status,
+    is_leading_model,
+    rank_dataset_models,
+)
 from scripts.layout import GITHUB_URL, PAGES_URL, agent_invitation, residual_invitation, submission_file
-from scripts.publish_datasets import Entry, Page, competition_ranks, write_json
+from scripts.publish_datasets import Entry, Page, write_json
 from scripts.storage import bits, difference, explanation, storage_bars
 from seed42.archive import ARCHIVE_SCHEMA, ARCHIVE_V2_SCHEMA, Coding, PythonArchive
 from seed42.dgp import PROGRAM_SCHEMA, Score, storage_v2_report
@@ -33,24 +42,6 @@ LABELS = {
 class Reading:
     link: str
     title: str
-
-
-@dataclass(frozen=True)
-class ModelRank:
-    """Competition rank among distinct active model submissions and automatic baselines."""
-
-    position: int
-    count: int
-    tied: bool
-    bits_behind: int
-    beats_baseline: bool = False
-    baseline_bits: int = 0
-
-    @property
-    def label(self) -> str:
-        if self.count == 1:
-            return "Only entry"
-        return f"{'Tied for ' if self.tied else ''}#{self.position} of {self.count}"
 
 
 @dataclass(frozen=True)
@@ -85,11 +76,7 @@ class Result:
     @property
     def leading(self) -> bool:
         """True only when this model ranks #1 and strictly beats the best automatic baseline."""
-        return (
-            self.model_rank is not None
-            and self.model_rank.position == 1
-            and self.model_rank.beats_baseline
-        )
+        return is_leading_model(self.model_rank)
 
     @property
     def anchor(self) -> str:
@@ -229,35 +216,14 @@ def results(pages: Sequence[Page], bylines: Mapping[str, Byline]) -> dict[str, R
     ranks: dict[str, ModelRank] = {}
     for p in pages:
         sources.update((k, note.based_on) for k, note in p.notes.items())
-        submitted: list[tuple[int, list[str]]] = []
         for entry in p.ranked:
             available = [ref for ref in entry.references if ref not in bylines or not bylines[ref].withdrawal]
             if not available:
                 continue
-            refs_for_model = [ref for ref in available if ref in bylines and bylines[ref].credit.kind is Kind.PROGRAM]
-            if refs_for_model:
-                submitted.append((entry.score.total_bits, refs_for_model))
             programs.update((ref, entry) for ref in available)
             sources[entry.id] = entry.dgp.based_on
             sources.update((c.id, c.based_on) for c in entry.also)
-        if submitted:
-            sv2 = p.data.storage_v2
-            baseline_sizes = [b.bits for b in sv2.baselines]
-            all_sizes = baseline_sizes + [size for size, _ in submitted]
-            counts = Counter(all_sizes)
-            positions = competition_ranks(all_sizes)
-            best_bits = min(all_sizes)
-            best_baseline = sv2.best.bits
-            for size, credits in submitted:
-                place = ModelRank(
-                    position=positions[size],
-                    count=len(all_sizes),
-                    tied=counts[size] > 1,
-                    bits_behind=size - best_bits,
-                    beats_baseline=size < best_baseline,
-                    baseline_bits=best_baseline,
-                )
-                ranks.update(dict.fromkeys(credits, place))
+        ranks.update(rank_dataset_models(p, bylines))
     active = {k for k, row in bylines.items() if not row.withdrawal}
     refs: dict[str, tuple[str, ...]] = {}
     for ref in active:
@@ -337,6 +303,11 @@ def comparison(score: Score, storage: StorageV2Summary) -> str:
         meta_bits.append(f"Grid quantum: {score.quantum.q}")
     detail = f'<p class="work-detail">{" · ".join(meta_bits)}</p>' if meta_bits else ""
     row_heading = "Program, corrections, and speed" if score.speed_bits else "Program and corrections"
+    speed_seg = (
+        f'<em class="seg-speed" style="width:{100*score.speed_bits/scale:.4f}%"></em>'
+        if score.speed_bits
+        else ""
+    )
     return f"""
 <h2>Does the program save space?</h2>
 <p>These scores compare ways of recovering the same {score.visible:,} visible values.
@@ -345,7 +316,7 @@ The shortest automatic baseline competes directly on the leaderboard.</p>
 <div class="cost-row">
 <div>{row_heading}<strong>{bits(score.total_bits)}</strong></div>
 <div class="cost-bar" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
-<i style="width:{100*(score.residual_bits + score.speed_bits)/scale:.4f}%"></i></div>
+<i style="width:{100*score.residual_bits/scale:.4f}%"></i>{speed_seg}</div>
 <p>{parts}</p>{detail}</div>
 <p><strong>{difference(score, storage)}</strong>
 <a href="notebook/storing-changes.html">How do the automatic baselines work?</a></p>"""

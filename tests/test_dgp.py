@@ -790,7 +790,8 @@ def test_empirical_domain_labels_and_residual_followup_stay_separate_from_fresh_
         assert res.program_url in prompt
         assert f"/datasets/{res.page.slug}/observations.json" in prompt
         assert "score.pyz" in prompt
-        assert "bytes" in prompt
+        assert "bits" in prompt
+        assert "speed bits" in prompt
 
     # Exact fits have zero correction bits and should not emit a residual follow-up section.
     spec = PlantSpec("exact-case", "hidden", (4,), Precision(PrecisionKind.FIXED_DECIMALS, 2))

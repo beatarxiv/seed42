@@ -9,8 +9,8 @@ from html import escape
 from pathlib import Path
 
 from scripts.corrections import series_meta
-from scripts.credits import Byline, Kind, dataset_credits
-from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, header
+from scripts.credits import Byline, Kind, dataset_credits, is_beats_baseline
+from scripts.layout import GITHUB_URL, THEME_INIT_JS, Area, agent_invitation, footer, header
 from scripts.publish_datasets import BaselineRow, Entry, Page
 from scripts.storage import bits, difference, explanation
 from seed42.dgp import PROGRAM_V1_SCHEMA
@@ -51,6 +51,7 @@ h3 { margin: 1.35rem 0 .45rem; font-size: 1.06rem; }
   background: var(--surface-2); margin: .75rem 0; }
 .track span { background: var(--acc); }
 .track i { background: var(--series-1); }
+.track em { background: var(--info); font-style: normal; }
 .key b { color: var(--acc); }
 .key em { color: var(--series-1); font-weight: 600; font-style: normal; }
 .scoreline strong { font-size: 1.12rem; }
@@ -143,6 +144,7 @@ def _verified_solution(page: Page, bylines: Mapping[str, Byline] | None) -> tupl
 
 def document(title: str, body: str, *, index: bool = False) -> str:
     up = "" if index else "../"
+    root = up + "../"
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -150,8 +152,9 @@ def document(title: str, body: str, *, index: bool = False) -> str:
 <title>{escape(title)} · Seed42</title>
 {THEME_INIT_JS}
 <link rel="stylesheet" href="{up}style.css">
-<script defer src="{up}../common.js"></script></head>
-<body>{header(Area.DATA, up + "../")}<main id="content">{body}</main></body></html>
+<script defer src="{root}common.js"></script>
+<script defer src="{root}observatory.js"></script></head>
+<body>{header(Area.DATA, root)}<main id="content">{body}</main>{footer(root)}</body></html>
 """
 
 
@@ -192,7 +195,7 @@ def _complete_status(page: Page, models: Sequence[Entry]) -> str:
     leader_bits = models[0].score.total_bits
     model_count = f"{len(models)} model{'s' if len(models) != 1 else ''}"
     board_link = f'<a href="../models.html#{page.slug}">{model_count}</a>'
-    if leader_bits >= default_bits:
+    if not is_beats_baseline(leader_bits, default_bits):
         goal = _target_bytes(default_bits)
         return (
             '<span class="badge b-order">Baseline leads</span>'
@@ -250,7 +253,7 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
         models = models_by_slug[page.slug]
         if not models:
             return (0 if page.empirical_file else 2, page.title)
-        if models[0].score.total_bits >= page.data.storage_v2.best.bits:
+        if not is_beats_baseline(models[0].score.total_bits, page.data.storage_v2.best.bits):
             return (1, page.title)
         return (2, page.title)
 
@@ -266,7 +269,7 @@ def directory(pages: Sequence[Page], *, bylines: Mapping[str, Byline] | None = N
         if p.data.target.rounding is not RoundingRule.INTERVAL
         and (
             not models_by_slug[p.slug]
-            or models_by_slug[p.slug][0].score.total_bits >= p.data.storage_v2.best.bits
+            or not is_beats_baseline(models_by_slug[p.slug][0].score.total_bits, p.data.storage_v2.best.bits)
         )
     ]
     summary_parts: list[str] = []
@@ -607,6 +610,11 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
                 )
             else:
                 detail_line = ""
+            speed_seg = (
+                f'<em style="width:{100*score.speed_bits/scale:.4f}%"></em>'
+                if score.speed_bits > 0
+                else ""
+            )
             body.append(f"""
 <article class="record panel" id="{entry.filename[:-5]}">
 <div class="scoreline"><strong>{score.total_bits:,} bits</strong>
@@ -614,7 +622,7 @@ def history(page: Page, links: dict[str, str], bylines: Mapping[str, Byline]) ->
 <a href="{entry.filename}" download>Get program</a>
 <a href="{entry.archive_name}" download>Reconstruction ({len(score.archive.data):,} bytes)</a></div>
 <div class="track" aria-hidden="true"><span style="width:{100*score.program_bits/scale:.4f}%"></span>
-<i style="width:{100*(score.residual_bits + score.speed_bits)/scale:.4f}%"></i></div>
+<i style="width:{100*score.residual_bits/scale:.4f}%"></i>{speed_seg}</div>
 <p class="meta">{match} · {byline(entry.id, dgp.author)}</p>
 {check_history}
 {citations(entry.cited_in_notes, links, "Cited in")}
