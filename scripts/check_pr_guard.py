@@ -19,8 +19,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-# Stable GitHub account ID for maintainer (queelius).
-MAINTAINER_IDS: frozenset[str] = frozenset({"1896674"})
+# Stable GitHub account IDs for the maintainers queelius and mf-chait[bot], respectively.
+MAINTAINER_IDS: frozenset[str] = frozenset({"1896674", "376172434"})
 REGULAR_FILE_MODE = "100644"
 MAX_NEW_DGPS = 16
 # Mirror the scorer without importing the package in the trusted-base guard.
