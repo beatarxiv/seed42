@@ -2187,6 +2187,7 @@ def _run_once(
     n: int,
     shape: tuple[int, ...],
     observed_values: tuple[float | None, ...] | None,
+    step_feedback: Callable[[int, float, str | None], tuple[float, bool]] | None,
     exponents: tuple[int, ...] | None,
     rounding: RoundingMode,
     quantum: tuple[int, int],
@@ -2199,7 +2200,9 @@ def _run_once(
     work_limit = config.work_limit if config.work_limit is not None else default_work_limit(n)
     rss_limit_bytes = config.rss_limit_mb * (1 << 20)
     stream_steps = (
-        mode is RunMode.SEQUENTIAL and not config.open_loop and observed_values is not None
+        mode is RunMode.SEQUENTIAL
+        and not config.open_loop
+        and (observed_values is not None or step_feedback is not None)
     )
     reply_token = secrets.token_hex(16)
 
@@ -2309,7 +2312,7 @@ def _run_once(
         prev_c_work = 0
 
         if stream_steps:
-            assert observed_values is not None
+            assert observed_values is not None or step_feedback is not None
             assert writer_file is not None
             step_writer = writer_file
             step_failed = False
@@ -2383,11 +2386,28 @@ def _run_once(
 
                 try:
                     if t < n - 1:
-                        obs_val = observed_values[t]
-                        if obs_val is not None:
-                            _write_frame(step_writer, {"feed": obs_val, "obs": True})
+                        if step_feedback is not None:
+                            qstr = streamed_qpreds[-1] if streamed_qpreds is not None else None
+                            fb_val, fb_obs = step_feedback(t, pred, qstr)
+                            if (
+                                isinstance(fb_val, bool)
+                                or not isinstance(fb_val, (int, float))
+                                or not math.isfinite(fb_val)
+                            ):
+                                raise ValueError(f"step_feedback({t}) returned non-finite feed value")
+                            if not isinstance(fb_obs, bool):
+                                raise ValueError(f"step_feedback({t}) returned non-bool observed flag")
+                            _write_frame(
+                                step_writer,
+                                {"feed": _normalize_float_value(float(fb_val)), "obs": fb_obs},
+                            )
                         else:
-                            _write_frame(step_writer, {"feed": fed_pred, "obs": False})
+                            assert observed_values is not None
+                            obs_val = observed_values[t]
+                            if obs_val is not None:
+                                _write_frame(step_writer, {"feed": obs_val, "obs": True})
+                            else:
+                                _write_frame(step_writer, {"feed": fed_pred, "obs": False})
                     else:
                         _write_frame(step_writer, {"done": True})
                         step_writer.close()
@@ -2596,6 +2616,7 @@ def run_python_program(
     n: int,
     shape: tuple[int, ...] = (),
     observed_values: tuple[float | None, ...] | None = None,
+    step_feedback: Callable[[int, float, str | None], tuple[float, bool]] | None = None,
     exponents: tuple[int, ...] | None = None,
     rounding: str = "half_even",
     quantum: tuple[int, int] = (1, 0),
@@ -2652,6 +2673,14 @@ def run_python_program(
     if isinstance(cfg.alpha, bool) or not math.isfinite(cfg.alpha) or cfg.alpha < 0.0:
         raise ValueError("config.alpha must be finite and non-negative")
 
+    if step_feedback is not None:
+        if not callable(step_feedback):
+            raise ValueError("step_feedback must be callable")
+        if observed_values is not None:
+            raise ValueError("cannot specify both observed_values and step_feedback")
+        if run_mode is not RunMode.SEQUENTIAL or cfg.open_loop:
+            raise ValueError("step_feedback is only valid in closed-loop sequential mode")
+
     valid_observed: tuple[float | None, ...] | None = None
     if run_mode is RunMode.SEQUENTIAL and not cfg.open_loop and observed_values is not None:
         if len(observed_values) != n:
@@ -2686,6 +2715,7 @@ def run_python_program(
         n=n,
         shape=resolved_shape,
         observed_values=valid_observed,
+        step_feedback=step_feedback,
         exponents=valid_exponents,
         rounding=rounding_mode,
         quantum=valid_quantum,
@@ -2702,6 +2732,7 @@ def run_python_program(
             n=n,
             shape=resolved_shape,
             observed_values=valid_observed,
+            step_feedback=step_feedback,
             exponents=valid_exponents,
             rounding=rounding_mode,
             quantum=valid_quantum,
