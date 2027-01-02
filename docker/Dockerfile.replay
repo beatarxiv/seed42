@@ -1,0 +1,48 @@
+# Minimal pinned Python 3.13 single-threaded CPU reference image for seed42-program/2 replay.
+#
+# Official CI and leaderboard grading should pin this image by immutable @sha256 digest
+# and run with full OCI isolation on top of in-process Landlock + seccomp confinement:
+#
+#   docker run --rm --network=none --read-only --cap-drop=ALL \
+#     --security-opt=no-new-privileges --pids-limit=32 --memory=1g --cpus=1 \
+#     --tmpfs /tmp:noexec,nosuid,size=64m <image@sha256:...> python3 -m seed42.verify ...
+#
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONSAFEPATH=1 \
+    PYTHONHASHSEED=0 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    BLIS_NUM_THREADS=1 \
+    OPENBLAS_CORETYPE=Haswell \
+    TZ=UTC \
+    LC_ALL=C.UTF-8
+
+WORKDIR /app
+
+# Install pinned scientific wheels (no build toolchain needed) and physically remove
+# bundled datasets from SciPy so they can never be imported or read at replay time.
+RUN pip install --no-cache-dir --only-binary=:all: \
+        numpy==2.6.0 \
+        scipy==1.18.1 && \
+    SCIPY_DATASETS="$(python3 -c 'import pathlib, scipy; print(pathlib.Path(scipy.__file__).resolve().parent / "datasets")')" && \
+    test -d "${SCIPY_DATASETS}" && \
+    rm -rf "${SCIPY_DATASETS}" && \
+    python3 -c "import importlib.util, numpy as np, scipy.special, scipy.stats, scipy.signal, scipy.interpolate, scipy.optimize, scipy.linalg, scipy.integrate, scipy.fft; assert importlib.util.find_spec('scipy.datasets') is None; assert float(np.dot(np.ones(2), np.ones(2))) == 2.0"
+
+COPY pyproject.toml /app/pyproject.toml
+COPY seed42 /app/seed42
+
+RUN pip install --no-cache-dir --no-deps /app && \
+    groupadd --gid 65532 seed42 && \
+    useradd --uid 65532 --gid 65532 --home-dir /nonexistent --shell /usr/sbin/nologin --no-create-home seed42 && \
+    chown -R root:root /app && \
+    chmod -R a+rX /app
+
+USER 65532:65532
+
+ENTRYPOINT ["python3"]
