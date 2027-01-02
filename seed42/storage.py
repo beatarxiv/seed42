@@ -1943,8 +1943,15 @@ def _build_column_changes(
             )
             if max(offsets) >= 1:
                 reconstructed_mixed: list[Decimal | None] = [None] * n
-                for flat_idx, dec in zip(visible_indices, decimals, strict=True):
-                    reconstructed_mixed[flat_idx] = dec
+                pow10_cache: dict[int, int] = {}
+                col_pos = [0] * cols
+                for flat_idx, off in zip(visible_indices, offsets, strict=True):
+                    c = flat_idx % cols
+                    v_int = col_ints[c][col_pos[c]]
+                    col_pos[c] += 1
+                    reconstructed_mixed[flat_idx] = _decimal_from_mixed_step(
+                        v_int, col_min_exp[c], Quantum(1, 0), off, pow10_cache,
+                    )
                 printing_mixed = Printing.describe(reconstructed_mixed, texts).prefix()
                 grid_options.append((offsets, printing_mixed))
 
@@ -2059,9 +2066,9 @@ def describe_storage_v2(
             if all(isinstance(e, int) and e <= _MAX_EXPONENT_ABS for e in raw_exps):
                 offsets = tuple(int(e) - min_exp for e in raw_exps)
                 if max(offsets) >= 1:
-                    reconstructed_mixed: list[Decimal | None] = [None] * n
-                    for idx, dec in zip(visible_indices, decimals, strict=True):
-                        reconstructed_mixed[idx] = dec
+                    reconstructed_mixed = _reconstructed_series_mixed(
+                        n, visible_indices, min_exp, Quantum(1, 0), ints, offsets,
+                    )
                     mixed_offsets = offsets
                     mixed_printing_prefix = Printing.describe(reconstructed_mixed, texts).prefix()
                     grid_options.append((mixed_offsets, mixed_printing_prefix))

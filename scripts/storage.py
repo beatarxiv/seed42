@@ -58,7 +58,7 @@ def explanation(storage: StorageV2Summary | Storage) -> str:
     if method is Method.CHANGES:
         name = "Storing the first value and each change"
     elif method is Method.COLUMN_CHANGES:
-        name = "Storing the first value and each column change"
+        name = "Storing the first row and each column change"
     else:
         name = "Storing the repeating pattern once"
     return direct + f" {name} takes {bits(default_bits)}."

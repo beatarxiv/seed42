@@ -377,6 +377,20 @@ def test_storage_v2_mixed_precision_trailing_and_leading_zeros() -> None:
         assert unpack_storage_v2(b.archive) == tuple(tiny_fixed)
         assert unpack(b.archive) == tuple(tiny_fixed)
 
+    # 4. Signed zeros ("-0.0", "-0.00", "-0") inside mixed-grid 1D and 2D series round-trip losslessly.
+    negzero_1d = ["-0.0", "0.05", "1.0", "2.25", "-0", "3.50", "-0.00", "4.05"] * 4
+    s_nz1 = describe_storage_v2(negzero_1d)
+    for b in s_nz1.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(negzero_1d)
+        assert unpack(b.archive) == tuple(negzero_1d)
+
+    negzero_2d = ["-0.0", "100", "0.05", "105", "1.0", "110", "2.25", "115", "-0.00", "120", "-0", "125"] * 4
+    s_nz2 = describe_storage_v2(negzero_2d, shape=(24, 2))
+    assert s_nz2.column_changes is not None
+    for b in s_nz2.baselines:
+        assert unpack_storage_v2(b.archive) == tuple(negzero_2d)
+        assert unpack(b.archive) == tuple(negzero_2d)
+
 
 def test_storage_v2_column_changes_heterogeneous_2d_and_gaps() -> None:
     # Heterogeneous 2D table (120 x 3):
