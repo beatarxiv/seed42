@@ -508,12 +508,57 @@ class _WorkLimitExceeded(BaseException):
     """Raised deterministically by `sys.monitoring` / C-work proxies when `W_max` is exceeded."""
 
 
+class _ConfinementViolation(BaseException):
+    """Raised when submission code attempts prohibited frame/runtime introspection."""
+
+
 class _BlockedImportError(ImportError):
     """Raised when submission code attempts to import a disallowed module."""
 
 
 class _BadReturnError(ValueError):
     """Raised when a submission entrypoint returns a non-conforming value."""
+
+
+# Frame and traceback attributes blocked unconditionally (no math code uses these).
+_BLOCKED_FRAME_ATTRS: frozenset[str] = frozenset(
+    {
+        "tb_frame",
+        "tb_next",
+        "f_back",
+        "f_locals",
+        "f_globals",
+        "f_builtins",
+        "f_code",
+        "f_trace",
+        "gi_frame",
+        "gi_code",
+        "cr_frame",
+        "cr_code",
+        "ag_frame",
+        "ag_code",
+        "__traceback__",
+        "__getattribute__",
+    }
+)
+
+# Function/class introspection attributes blocked in submission code and attrgetter.
+_BLOCKED_SUBMISSION_ATTRS: frozenset[str] = frozenset(
+    {
+        "__subclasses__",
+        "__closure__",
+        "__globals__",
+        "__builtins__",
+        "__code__",
+        "__loader__",
+        "__spec__",
+    }
+)
+
+_ALL_BLOCKED_INTROSPECTION_ATTRS: frozenset[str] = (
+    _BLOCKED_FRAME_ATTRS | _BLOCKED_SUBMISSION_ATTRS
+)
+_SUBMISSION_FILENAMES: frozenset[str] = frozenset({"<seed42_submission>", "<eval>", "<exec>"})
 
 
 class _SubmissionLoader(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -538,65 +583,137 @@ class _SubmissionLoader(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 
 class _WorkTracker:
-    """Tracks deterministic `py_steps` + `c_work` and enforces `work_limit`."""
+    """Read-only interface to closure-private deterministic `py_steps` and `c_work` counters."""
 
-    __slots__ = ("work_limit", "py_steps", "c_work", "limit_exceeded", "_np_ndarray")
+    __slots__ = (
+        "_get_state",
+        "_add_c_work",
+        "_check_projected",
+        "_on_py_start",
+        "_on_jump",
+        "_on_call",
+        "_work_limit",
+    )
+    _get_state: Callable[[], tuple[int, int, bool]]
+    _add_c_work: Callable[[int], None]
+    _check_projected: Callable[[int], None]
+    _on_py_start: Callable[[Any, int], None]
+    _on_jump: Callable[[Any, int, int], None]
+    _on_call: Callable[[Any, int, Any, Any], None]
+    _work_limit: int
 
     def __init__(self, work_limit: int, np_ndarray: type[Any] | None = None) -> None:
-        self.work_limit = work_limit
-        self.py_steps = 0
-        self.c_work = 0
-        self.limit_exceeded = False
-        self._np_ndarray = np_ndarray
+        py_steps = 0
+        c_work = 0
+        limit_exceeded = False
+        nd = np_ndarray
+        ceil = math.ceil
+        log2 = math.log2
+
+        def _get_state() -> tuple[int, int, bool]:
+            return py_steps, c_work, limit_exceeded
+
+        def _add_c_work(units: int) -> None:
+            nonlocal c_work, limit_exceeded
+            if units > 0:
+                c_work += units
+            if py_steps + c_work > work_limit:
+                limit_exceeded = True
+                raise _WorkLimitExceeded()
+
+        def _check_projected(units: int) -> None:
+            nonlocal c_work, limit_exceeded
+            if units > 0 and py_steps + c_work + units > work_limit:
+                c_work += units
+                limit_exceeded = True
+                raise _WorkLimitExceeded()
+
+        def _on_py_start(_code: Any, _offset: int) -> None:
+            nonlocal py_steps, limit_exceeded
+            py_steps += 1
+            if py_steps + c_work > work_limit:
+                limit_exceeded = True
+                raise _WorkLimitExceeded()
+
+        def _on_jump(_code: Any, _offset: int, _dest: int) -> None:
+            nonlocal py_steps, limit_exceeded
+            py_steps += 1
+            if py_steps + c_work > work_limit:
+                limit_exceeded = True
+                raise _WorkLimitExceeded()
+
+        def _on_call(_code: Any, _offset: int, callable_obj: Any, arg0: Any) -> None:
+            nonlocal py_steps, c_work, limit_exceeded
+            py_steps += 1
+            if nd is not None and type(arg0) is nd:
+                size = int(arg0.size)
+                if size > 0:
+                    name = getattr(callable_obj, "__name__", "")
+                    if name in ("sort", "argsort"):
+                        c_work += size * ceil(log2(size + 1))
+                    elif name in (
+                        "sum", "mean", "std", "var", "min", "max", "prod", "cumsum", "cumprod",
+                        "argmin", "argmax", "any", "all", "copy", "astype", "clip", "round",
+                        "dot", "tolist", "fill", "ptp",
+                    ):
+                        c_work += size
+            if py_steps + c_work > work_limit:
+                limit_exceeded = True
+                raise _WorkLimitExceeded()
+
+        object.__setattr__(self, "_get_state", _get_state)
+        object.__setattr__(self, "_add_c_work", _add_c_work)
+        object.__setattr__(self, "_check_projected", _check_projected)
+        object.__setattr__(self, "_on_py_start", _on_py_start)
+        object.__setattr__(self, "_on_jump", _on_jump)
+        object.__setattr__(self, "_on_call", _on_call)
+        object.__setattr__(self, "_work_limit", work_limit)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("WorkTracker is read-only")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("WorkTracker is read-only")
+
+    @property
+    def work_limit(self) -> int:
+        return self._work_limit
+
+    @property
+    def py_steps(self) -> int:
+        return self._get_state()[0]
+
+    @property
+    def c_work(self) -> int:
+        return self._get_state()[1]
+
+    @property
+    def limit_exceeded(self) -> bool:
+        return self._get_state()[2]
 
     @property
     def total(self) -> int:
-        return self.py_steps + self.c_work
+        steps, cw, _ = self._get_state()
+        return steps + cw
 
     def add_c_work(self, units: int) -> None:
-        if units > 0:
-            self.c_work += units
-        if self.py_steps + self.c_work > self.work_limit:
-            self.limit_exceeded = True
-            raise _WorkLimitExceeded()
+        self._add_c_work(units)
 
     def check_projected(self, units: int) -> None:
         """Fail fast before running a large C/PRNG call that exceeds `work_limit`."""
-        if units > 0 and self.py_steps + self.c_work + units > self.work_limit:
-            self.c_work += units
-            self.limit_exceeded = True
-            raise _WorkLimitExceeded()
+        self._check_projected(units)
 
-    def on_py_start(self, _code: Any, _offset: int) -> None:
-        self.py_steps += 1
-        if self.py_steps + self.c_work > self.work_limit:
-            self.limit_exceeded = True
-            raise _WorkLimitExceeded()
+    @property
+    def on_py_start(self) -> Callable[[Any, int], None]:
+        return self._on_py_start
 
-    def on_jump(self, _code: Any, _offset: int, _dest: int) -> None:
-        self.py_steps += 1
-        if self.py_steps + self.c_work > self.work_limit:
-            self.limit_exceeded = True
-            raise _WorkLimitExceeded()
+    @property
+    def on_jump(self) -> Callable[[Any, int, int], None]:
+        return self._on_jump
 
-    def on_call(self, _code: Any, _offset: int, callable_obj: Any, arg0: Any) -> None:
-        self.py_steps += 1
-        nd = self._np_ndarray
-        if nd is not None and type(arg0) is nd:
-            size = int(arg0.size)
-            if size > 0:
-                name = getattr(callable_obj, "__name__", "")
-                if name in ("sort", "argsort"):
-                    self.c_work += size * math.ceil(math.log2(size + 1))
-                elif name in (
-                    "sum", "mean", "std", "var", "min", "max", "prod", "cumsum", "cumprod",
-                    "argmin", "argmax", "any", "all", "copy", "astype", "clip", "round",
-                    "dot", "tolist", "fill", "ptp",
-                ):
-                    self.c_work += size
-        if self.py_steps + self.c_work > self.work_limit:
-            self.limit_exceeded = True
-            raise _WorkLimitExceeded()
+    @property
+    def on_call(self) -> Callable[[Any, int, Any, Any], None]:
+        return self._on_call
 
 
 def _array_size(obj: Any) -> int:
@@ -756,6 +873,55 @@ class _CostedRngProxy:
         return _wrapped
 
 
+class _CostedCallable:
+    """Work-billed proxy preserving attributes/methods on NumPy ufuncs and SciPy objects."""
+
+    __slots__ = ("_mod_name", "_name", "_target", "_tracker")
+
+    def __init__(self, mod_name: str, name: str, target: Any, tracker: _WorkTracker) -> None:
+        object.__setattr__(self, "_mod_name", mod_name)
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_target", target)
+        object.__setattr__(self, "_tracker", tracker)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        target = object.__getattribute__(self, "_target")
+        tracker = object.__getattribute__(self, "_tracker")
+        mod_name = object.__getattribute__(self, "_mod_name")
+        name = object.__getattribute__(self, "_name")
+        result = target(*args, **kwargs)
+        tracker.add_c_work(_estimate_c_call_work(mod_name, name, args, kwargs, result))
+        # Preserve work accounting on frozen SciPy distributions returned by e.g. stats.norm(0, 1).
+        if mod_name == "scipy.stats" and hasattr(result, "rvs") and hasattr(result, "cdf"):
+            return _CostedCallable(mod_name, f"{name}()", result, tracker)
+        return result
+
+    def __getattr__(self, item: str) -> Any:
+        if item in ("__name__", "__qualname__"):
+            return getattr(object.__getattribute__(self, "_target"), item, object.__getattribute__(self, "_name"))
+        if item.startswith("_"):
+            raise AttributeError(item)
+        target = object.__getattribute__(self, "_target")
+        tracker = object.__getattribute__(self, "_tracker")
+        mod_name = object.__getattribute__(self, "_mod_name")
+        name = object.__getattribute__(self, "_name")
+        attr = getattr(target, item)
+        if isinstance(attr, types.ModuleType):
+            raise AttributeError(item)
+        if callable(attr) and not isinstance(attr, type):
+            return _CostedCallable(mod_name, f"{name}.{item}", attr, tracker)
+        return attr
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("allowed runtime callables are read-only")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("allowed runtime callables are read-only")
+
+    def __repr__(self) -> str:
+        return repr(object.__getattribute__(self, "_target"))
+
+
 def _build_costed_module(
     mod_name: str,
     mod: types.ModuleType,
@@ -785,13 +951,7 @@ def _build_costed_module(
             attrs[key] = _make_rng_factory(val)
             continue
         if callable(val) and not isinstance(val, type):
-            def _make_fn(fn: Callable[..., Any], fn_name: str) -> Callable[..., Any]:
-                def _wrapped(*args: Any, **kwargs: Any) -> Any:
-                    result = fn(*args, **kwargs)
-                    tracker.add_c_work(_estimate_c_call_work(mod_name, fn_name, args, kwargs, result))
-                    return result
-                return _wrapped
-            attrs[key] = _make_fn(val, key)
+            attrs[key] = _CostedCallable(mod_name, key, val, tracker)
         else:
             attrs[key] = val
     for sub_key, sub_val in sub_map.items():
@@ -869,8 +1029,28 @@ def _build_costed_r_rng_proxy(
 
 def _make_restricted_import(
     allowed_modules: Mapping[str, Any],
+    orig_import: Callable[..., Any],
+    getframe: Callable[[int], types.FrameType],
+    sys_modules: Mapping[str, types.ModuleType],
 ) -> Callable[..., Any]:
     """Strict submission `__import__` allowing only pre-loaded allowlisted modules."""
+    blocked_prefixes = (
+        "scipy.datasets",
+        "scipy.io",
+        "numpy.ctypeslib",
+        "numpy.testing",
+        "numpy.f2py",
+        "seed42",
+    )
+
+    def _is_internal_safe_module(mod_name: str) -> bool:
+        if mod_name not in sys_modules:
+            return False
+        if mod_name in _MUST_BE_ABSENT_MODULES or mod_name in _SCRUBBED_SYS_MODULES:
+            return False
+        if mod_name.startswith(blocked_prefixes):
+            return False
+        return True
 
     def _restricted_import(
         name: str,
@@ -879,6 +1059,28 @@ def _make_restricted_import(
         fromlist: Sequence[str] | None = None,
         level: int = 0,
     ) -> Any:
+        # Allow internal lazy imports from already-preloaded trusted library frames
+        # (and C-API PyImport_Import calls like NumPy's `ndarray.sum()` -> `numpy._core._methods`),
+        # strictly restricted to safe modules already resident in sys.modules.
+        caller_file = ""
+        try:
+            caller_file = getframe(1).f_code.co_filename
+        except ValueError:
+            caller_file = ""
+
+        if caller_file and caller_file not in _SUBMISSION_FILENAMES:
+            if level != 0 or _is_internal_safe_module(name):
+                return orig_import(name, globals_, locals_, fromlist or (), level)
+        elif (
+            level == 0
+            and globals_ is None
+            and locals_ is None
+            and fromlist == ["__doc__"]
+            and name.startswith(("numpy._", "scipy._"))
+            and _is_internal_safe_module(name)
+        ):
+            return orig_import(name, globals_, locals_, fromlist, level)
+
         if level != 0:
             raise _BlockedImportError("relative imports are not allowed")
         if name not in allowed_modules:
@@ -1009,8 +1211,14 @@ def _coerce_batch_result(
     raise _BadReturnError(f"expected {n} values, got {len(raw)}")
 
 
+_CONFINEMENT_ERROR_CLS = confinement.ConfinementError
+
+
 def _safe_error_detail(exc: BaseException) -> str:
-    if isinstance(exc, (_BlockedImportError, _BadReturnError, confinement.ConfinementError)):
+    if isinstance(
+        exc,
+        (_BlockedImportError, _BadReturnError, _ConfinementViolation, _CONFINEMENT_ERROR_CLS),
+    ):
         return str(exc)[:500]
     if type(exc).__module__ == "builtins":
         return f"{type(exc).__name__}: {str(exc)[:400]}"
@@ -1075,6 +1283,9 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
                 for sub in ALLOWED_SCIPY_SUBMODULES:
                     full = f"scipy.{sub}"
                     loaded_scipy[full] = importlib.import_module(full)
+                # Warm up scipy.integrate.quad lazy callback wrapper before scrubbing ctypes.
+                with contextlib.suppress(Exception):
+                    loaded_scipy["scipy.integrate"].quad(lambda x: 1.0, 0.0, 1.0)
             except ImportError:
                 loaded_scipy.clear()
 
@@ -1155,7 +1366,7 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
         )
         os_exit(0)
 
-    # Phase 2: read submission request, then immediately close reader fd.
+    # Phase 2: read submission request. Keep reader open only in streaming sequential mode.
     try:
         req = _read_frame_blocking(reader)
     except Exception as exc:  # noqa: BLE001
@@ -1168,9 +1379,6 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
             },
         )
         os_exit(0)
-    finally:
-        with contextlib.suppress(OSError):
-            reader.close()
 
     source: str = req["source"]
     mode = _parse_mode(req["mode"])
@@ -1179,11 +1387,85 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
     n: int = int(req["n"])
     shape: tuple[int, ...] = tuple(int(d) for d in req["shape"])
     open_loop: bool = bool(req["open_loop"])
-    observed_values: list[float | None] | None = None if open_loop else req.get("observed_values")
+    stream_steps: bool = bool(req.get("stream_steps", False))
+    reply_token: str = str(req["reply_token"])
     exponents: list[int] | None = req.get("exponents")
     rounding = _parse_rounding(req["rounding"])
     quantum = (int(req["quantum"][0]), int(req["quantum"][1]))
     work_limit = int(req["work_limit"])
+
+    if not stream_steps:
+        with contextlib.suppress(OSError):
+            reader.close()
+
+    # Bind self-contained IPC closures in a separate frame so writer/reader/token
+    # never sit in f_locals and never look up scrubbed module globals.
+    def _make_ipc(
+        r_stream: BinaryIO,
+        w_stream: BinaryIO,
+        tok: str,
+    ) -> tuple[
+        Callable[[dict[str, Any]], None],
+        Callable[[], dict[str, Any]],
+        Callable[[], None],
+        Callable[[], None],
+    ]:
+        pack = struct.pack
+        unpack = struct.unpack
+        dumps = json.dumps
+        loads = json.loads
+        max_bytes = _MAX_FRAME_BYTES
+
+        def _send(payload: dict[str, Any]) -> None:
+            payload["token"] = tok
+            raw = dumps(payload, allow_nan=False, separators=(",", ":")).encode("utf-8")
+            w_stream.write(pack(">Q", len(raw)))
+            w_stream.write(raw)
+            w_stream.flush()
+
+        def _read_exact(size: int) -> bytes:
+            buf = bytearray()
+            while len(buf) < size:
+                piece = r_stream.read(size - len(buf))
+                if not piece:
+                    raise EOFError("unexpected EOF on worker pipe")
+                buf.extend(piece)
+            return bytes(buf)
+
+        def _recv() -> dict[str, Any]:
+            (length,) = unpack(">Q", _read_exact(8))
+            if length > max_bytes:
+                raise ValueError(f"IPC frame too large: {length} bytes")
+            obj = loads(_read_exact(length).decode("utf-8"))
+            if not isinstance(obj, dict):
+                raise ValueError("IPC frame payload must be a JSON object")
+            return obj
+
+        def _close_r() -> None:
+            with contextlib.suppress(OSError):
+                r_stream.close()
+
+        def _close_all() -> None:
+            with contextlib.suppress(OSError):
+                r_stream.close()
+            with contextlib.suppress(OSError):
+                w_stream.close()
+
+        return _send, _recv, _close_r, _close_all
+
+    _send_reply, _recv_step_feedback, _close_reader, _close_ipc = _make_ipc(
+        reader, writer, reply_token
+    )
+    del req, reply_token, writer, reader
+    frame_type = types.FrameType
+    traceback_type = types.TracebackType
+    code_type = types.CodeType
+    violation_detail: list[str] = []
+
+    def _raise_violation(msg: str) -> None:
+        if not violation_detail:
+            violation_detail.append(msg)
+        raise _ConfinementViolation(msg)
 
     # Seed ambient global RNGs deterministically.
     loaded_stdlib["random"].seed(0)
@@ -1217,6 +1499,29 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
             allowed_modules["collections.abc"]
         )
 
+    # Guard operator.attrgetter against dynamic frame/traceback/code introspection.
+    if "operator" in allowed_modules:
+        orig_attrgetter = loaded_stdlib["operator"].attrgetter
+
+        def _guarded_attrgetter(*attrs: str) -> Callable[[Any], Any]:
+            for spec in attrs:
+                if isinstance(spec, str):
+                    for part in spec.split("."):
+                        if part in _ALL_BLOCKED_INTROSPECTION_ATTRS:
+                            _raise_violation(f"attrgetter access to '{part}' is not allowed")
+            getter = orig_attrgetter(*attrs)
+
+            def _checked(obj: Any) -> Any:
+                if isinstance(obj, (frame_type, traceback_type, code_type)):
+                    _raise_violation("frame/traceback introspection is not allowed")
+                return getter(obj)
+
+            return _checked
+
+        object.__getattribute__(allowed_modules["operator"], "_attrs")["attrgetter"] = (
+            _guarded_attrgetter
+        )
+
     if loaded_numpy:
         np_subs: dict[str, Any] = {}
         for sub_full in ALLOWED_NUMPY_MODULES[1:]:
@@ -1240,14 +1545,21 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
                 proxy = _build_costed_module(full, loaded_scipy[full], tracker)
                 allowed_modules[full] = proxy
                 sp_subs[sub_name] = proxy
-        allowed_modules["scipy"] = _SafeModuleProxy("scipy", {"__name__": "scipy", **sp_subs})
+        allowed_modules["scipy"] = _SafeModuleProxy(
+            "scipy",
+            {"__name__": "scipy", "__all__": tuple(sp_subs), **sp_subs},
+        )
 
     if r_rng_mod is not None:
         allowed_modules["seed42_r"] = _build_costed_r_rng_proxy(r_rng_mod, tracker, rng_registry)
 
     # Lock down import machinery for submission execution.
+    getframe = sys._getframe
+    orig_import = builtins.__import__
     sys_meta_path[:] = [_SubmissionLoader("_seed42_submission", source)]
-    restricted_import = _make_restricted_import(allowed_modules)
+    restricted_import = _make_restricted_import(
+        allowed_modules, orig_import, getframe, sys_modules
+    )
     builtins.__import__ = restricted_import
 
     # Acquire a free sys.monitoring tool id.
@@ -1257,13 +1569,12 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
             tool_id = candidate
             break
     if tool_id is None:
-        _write_frame(
-            writer,
+        _send_reply(
             {
                 "ok": False,
                 "error_kind": RunErrorKind.CONFINEMENT.value,
                 "detail": "no free sys.monitoring tool id available",
-            },
+            }
         )
         os_exit(0)
 
@@ -1280,7 +1591,15 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
     code_objects: list[types.CodeType] = []
     seen_code_ids: set[int] = set()
 
-    def _attach_monitoring(co: types.CodeType) -> None:
+    def _check_code_names(co: types.CodeType) -> None:
+        for sub_c in _collect_code_objects(co):
+            for name in sub_c.co_names:
+                if name in _ALL_BLOCKED_INTROSPECTION_ATTRS:
+                    _raise_violation(f"access to '{name}' is not allowed")
+
+    def _attach_monitoring(co: types.CodeType, *, check_names: bool = False) -> None:
+        if check_names:
+            _check_code_names(co)
         for sub_c in _collect_code_objects(co):
             cid = id(sub_c)
             if cid not in seen_code_ids:
@@ -1288,24 +1607,75 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
                 monitoring.set_local_events(tool_id, sub_c, event_mask)
                 code_objects.append(sub_c)
 
-    getframe = sys._getframe
     orig_compile = builtins.compile
     orig_eval = builtins.eval
     orig_exec = builtins.exec
+    orig_getattr = builtins.getattr
+    orig_hasattr = builtins.hasattr
+    orig_setattr = builtins.setattr
+    orig_delattr = builtins.delattr
+    orig_vars = builtins.vars
+    sentinel = object()
+
+    def _caller_is_submission() -> bool:
+        try:
+            return getframe(2).f_code.co_filename in _SUBMISSION_FILENAMES
+        except ValueError:
+            return False
+
+    def _guard_attr_access(obj: Any, attr: Any) -> None:
+        if isinstance(obj, (frame_type, traceback_type, code_type)):
+            _raise_violation("frame/traceback introspection is not allowed")
+        if isinstance(attr, str):
+            if attr in _BLOCKED_FRAME_ATTRS:
+                _raise_violation(f"access to '{attr}' is not allowed")
+            if attr in _BLOCKED_SUBMISSION_ATTRS and _caller_is_submission():
+                _raise_violation(f"access to '{attr}' is not allowed")
+
+    def _guarded_getattr(obj: Any, attr: str, default: Any = sentinel, /) -> Any:
+        _guard_attr_access(obj, attr)
+        if default is sentinel:
+            return orig_getattr(obj, attr)
+        return orig_getattr(obj, attr, default)
+
+    def _guarded_hasattr(obj: Any, attr: str, /) -> bool:
+        _guard_attr_access(obj, attr)
+        return orig_hasattr(obj, attr)
+
+    def _guarded_setattr(obj: Any, attr: str, value: Any, /) -> None:
+        _guard_attr_access(obj, attr)
+        orig_setattr(obj, attr, value)
+
+    def _guarded_delattr(obj: Any, attr: str, /) -> None:
+        _guard_attr_access(obj, attr)
+        orig_delattr(obj, attr)
+
+    def _guarded_vars(obj: Any = sentinel, /) -> Any:
+        if obj is sentinel:
+            frame = getframe(1)
+            return frame.f_locals
+        if isinstance(obj, (frame_type, traceback_type, code_type, _WorkTracker, _SafeModuleProxy, _CostedCallable)):
+            _raise_violation("vars() on runtime internals is not allowed")
+        return orig_vars(obj)
 
     def _monitored_compile(
         source_arg: Any, filename: Any, mode_arg: Any, *args: Any, **kwargs: Any
     ) -> Any:
+        from_subm = False
+        try:
+            from_subm = getframe(1).f_code.co_filename in _SUBMISSION_FILENAMES
+        except ValueError:
+            from_subm = False
         co = orig_compile(source_arg, filename, mode_arg, *args, **kwargs)
-        if isinstance(co, types.CodeType):
-            _attach_monitoring(co)
+        if isinstance(co, code_type):
+            _attach_monitoring(co, check_names=from_subm or filename in _SUBMISSION_FILENAMES)
         return co
 
     def _monitored_eval(expr: Any, globals_: Any = None, locals_: Any = None, /) -> Any:
         if isinstance(expr, (str, bytes)):
             expr = _monitored_compile(expr, "<eval>", "eval")
-        elif isinstance(expr, types.CodeType):
-            _attach_monitoring(expr)
+        elif isinstance(expr, code_type):
+            _attach_monitoring(expr, check_names=True)
         if globals_ is None:
             frame = getframe(1)
             globals_ = frame.f_globals
@@ -1318,10 +1688,16 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
     def _monitored_exec(
         obj: Any, globals_: Any = None, locals_: Any = None, /, *, closure: Any = None
     ) -> Any:
+        from_subm = False
+        try:
+            from_subm = getframe(1).f_code.co_filename in _SUBMISSION_FILENAMES
+        except ValueError:
+            from_subm = False
         if isinstance(obj, (str, bytes)):
-            obj = _monitored_compile(obj, "<exec>", "exec")
-        elif isinstance(obj, types.CodeType):
-            _attach_monitoring(obj)
+            fname = "<exec>" if from_subm else "<stdlib_exec>"
+            obj = _monitored_compile(obj, fname, "exec")
+        elif isinstance(obj, code_type):
+            _attach_monitoring(obj, check_names=from_subm)
         if globals_ is None:
             frame = getframe(1)
             globals_ = frame.f_globals
@@ -1336,10 +1712,32 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
     builtins.compile = _monitored_compile  # type: ignore[assignment]
     builtins.eval = _monitored_eval  # type: ignore[assignment]
     builtins.exec = _monitored_exec  # type: ignore[assignment]
+    builtins.getattr = _guarded_getattr  # type: ignore[assignment]
+    builtins.hasattr = _guarded_hasattr  # type: ignore[assignment]
+    builtins.setattr = _guarded_setattr  # type: ignore[assignment]
+    builtins.delattr = _guarded_delattr  # type: ignore[assignment]
+    builtins.vars = _guarded_vars  # type: ignore[assignment]
+
+    # Scrub sensitive IPC/OS helpers from module globals before running submission code.
+    mod_globals = globals()
+    for _drop in (
+        "_write_frame",
+        "_read_frame_blocking",
+        "_read_exact_blocking",
+        "_worker_main",
+        "confinement",
+        "os",
+        "sys",
+        "resource",
+        "subprocess",
+        "select",
+        "signal",
+    ):
+        mod_globals.pop(_drop, None)
 
     try:
         compiled = orig_compile(source, "<seed42_submission>", "exec")
-        _attach_monitoring(compiled)
+        _attach_monitoring(compiled, check_names=True)
 
         subm_ns: dict[str, Any] = {
             "__name__": "_seed42_submission",
@@ -1352,8 +1750,8 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
         if entrypoint is None or not callable(entrypoint):
             raise _BadReturnError(f"entrypoint '{entrypoint_name}' is missing or not callable")
 
-        predictions: list[float]
-        quantized_predictions: list[str] | None
+        predictions: list[float] | None = None
+        quantized_predictions: list[str] | None = None
 
         if mode is RunMode.BATCH:
             raw_out = entrypoint(n) if arity == 1 else entrypoint(n, shape)
@@ -1364,11 +1762,39 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
                     str(_quantize_on_quantum(pred, exponents[i], rounding, quantum))
                     for i, pred in enumerate(predictions)
                 ]
-            else:
-                quantized_predictions = None
-        else:
+        elif stream_steps:
+            # Streaming rollout: parent holds all observed_values; future observations
+            # never exist in this process before predict(t) returns.
             earlier_buf: list[float] = []
             observed_buf: list[bool] = []
+            for t in range(n):
+                earlier_view = PrefixView(earlier_buf, t)
+                if arity == 1:
+                    raw_val = entrypoint(earlier_view)
+                else:
+                    raw_val = entrypoint(earlier_view, PrefixView(observed_buf, t))
+                _sync_r_rngs()
+                pred = _coerce_finite_scalar(raw_val, f"predict step {t}", np_bool)
+                if tracker.limit_exceeded or tracker.total > work_limit:
+                    raise _WorkLimitExceeded()
+                _send_reply(
+                    {
+                        "step": t,
+                        "pred": pred,
+                        "py_steps": tracker.py_steps,
+                        "c_work": tracker.c_work,
+                    }
+                )
+                fb = _recv_step_feedback()
+                if fb.get("done"):
+                    break
+                earlier_buf.append(_normalize_float_value(float(fb["feed"])))
+                observed_buf.append(bool(fb["obs"]))
+            _close_reader()
+        else:
+            # Open-loop sequential rollout: no observations exist at all.
+            earlier_buf = []
+            observed_buf = []
             predictions = []
             quantized_predictions = [] if exponents is not None else None
             for t in range(n):
@@ -1387,17 +1813,18 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
                     fed_pred = _normalize_float_value(float(qdec))
                 else:
                     fed_pred = pred
-                obs_val = (
-                    observed_values[t]
-                    if (not open_loop and observed_values is not None)
-                    else None
-                )
-                if obs_val is not None:
-                    earlier_buf.append(_normalize_float_value(float(obs_val)))
-                    observed_buf.append(True)
-                else:
-                    earlier_buf.append(fed_pred)
-                    observed_buf.append(False)
+                earlier_buf.append(fed_pred)
+                observed_buf.append(False)
+
+        if violation_detail:
+            _send_reply(
+                {
+                    "ok": False,
+                    "error_kind": RunErrorKind.CONFINEMENT.value,
+                    "detail": violation_detail[0],
+                }
+            )
+            os_exit(0)
 
         # Verify monitoring state was not tampered with during execution.
         local_ok = all(monitoring.get_local_events(tool_id, c) == event_mask for c in code_objects)
@@ -1413,75 +1840,87 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
             or prev_call is not on_call
         )
         if tampered:
-            _write_frame(
-                writer,
+            _send_reply(
                 {
                     "ok": False,
                     "error_kind": RunErrorKind.CONFINEMENT.value,
                     "detail": "sys.monitoring state was altered during execution",
-                },
+                }
             )
             os_exit(0)
 
         if tracker.limit_exceeded or tracker.total > work_limit:
-            _write_frame(
-                writer,
+            _send_reply(
                 {
                     "ok": False,
                     "error_kind": RunErrorKind.WORK_LIMIT.value,
                     "detail": f"work units {tracker.total} exceeded limit {work_limit}",
-                },
+                }
             )
             os_exit(0)
 
         usage = getrusage(rusage_self)
         peak_rss = int(usage.ru_maxrss * 1024) if is_linux else int(usage.ru_maxrss)
-        _write_frame(
-            writer,
-            {
-                "ok": True,
-                "predictions": predictions,
-                "quantized_predictions": quantized_predictions,
-                "py_steps": tracker.py_steps,
-                "c_work": tracker.c_work,
-                "peak_rss_bytes": peak_rss,
-            },
-        )
+        if stream_steps:
+            _send_reply(
+                {
+                    "ok": True,
+                    "done": True,
+                    "py_steps": tracker.py_steps,
+                    "c_work": tracker.c_work,
+                    "peak_rss_bytes": peak_rss,
+                }
+            )
+        else:
+            _send_reply(
+                {
+                    "ok": True,
+                    "predictions": predictions,
+                    "quantized_predictions": quantized_predictions,
+                    "py_steps": tracker.py_steps,
+                    "c_work": tracker.c_work,
+                    "peak_rss_bytes": peak_rss,
+                }
+            )
     except _WorkLimitExceeded:
-        _write_frame(
-            writer,
+        _send_reply(
             {
                 "ok": False,
                 "error_kind": RunErrorKind.WORK_LIMIT.value,
                 "detail": f"work units {tracker.total} exceeded limit {work_limit}",
-            },
+            }
+        )
+    except _ConfinementViolation as exc:
+        _send_reply(
+            {
+                "ok": False,
+                "error_kind": RunErrorKind.CONFINEMENT.value,
+                "detail": _safe_error_detail(exc),
+            }
         )
     except MemoryError:
-        _write_frame(
-            writer,
+        _send_reply(
             {
                 "ok": False,
                 "error_kind": RunErrorKind.MEMORY_LIMIT.value,
                 "detail": "worker exceeded memory limit (MemoryError)",
-            },
+            }
         )
     except _BlockedImportError as exc:
-        _write_frame(
-            writer,
+        _send_reply(
             {
                 "ok": False,
                 "error_kind": RunErrorKind.IMPORT_BLOCKED.value,
                 "detail": _safe_error_detail(exc),
-            },
+            }
         )
     except _BadReturnError as exc:
-        _write_frame(
-            writer,
+        _send_reply(
             {
                 "ok": False,
                 "error_kind": RunErrorKind.BAD_RETURN.value,
                 "detail": _safe_error_detail(exc),
-            },
+            }
         )
     except BaseException as exc:  # noqa: BLE001
         if tracker.limit_exceeded or tracker.total > work_limit:
@@ -1490,14 +1929,13 @@ def _worker_main(reader: BinaryIO, writer: BinaryIO, init: Mapping[str, Any]) ->
         else:
             kind = RunErrorKind.RUNTIME
             detail = _safe_error_detail(exc)
-        _write_frame(writer, {"ok": False, "error_kind": kind.value, "detail": detail})
+        _send_reply({"ok": False, "error_kind": kind.value, "detail": detail})
     finally:
         with contextlib.suppress(Exception):
             for c in code_objects:
                 monitoring.set_local_events(tool_id, c, 0)
             monitoring.free_tool_id(tool_id)
-        with contextlib.suppress(OSError):
-            writer.close()
+        _close_ipc()
         os_exit(0)
 
 
@@ -1618,76 +2056,106 @@ def _wait4_reap(proc: subprocess.Popen[bytes]) -> tuple[int, resource.struct_rus
     return status, rusage
 
 
-def _read_frame_monitored(
-    reader_fd: int,
-    *,
-    pid: int,
-    cpu_base: float | None,
-    cpu_limit_s: float,
-    wall_deadline: float,
-    rss_limit_bytes: int | None,
-) -> tuple[dict[str, Any] | None, RunErrorKind | None, str]:
-    """Read one length-prefixed JSON frame while enforcing CPU, wall, and RSS caps."""
-    os.set_blocking(reader_fd, False)
-    buf = bytearray()
-    expected_len: int | None = None
+class _MonitoredPipeReader:
+    """Buffered non-blocking reader for consecutive length-prefixed JSON frames."""
 
-    while True:
-        now = time.monotonic()
-        if now >= wall_deadline:
-            return None, RunErrorKind.TIMEOUT, f"execution exceeded wall deadline ({cpu_limit_s:.2f}s CPU cap)"
+    __slots__ = ("_fd", "_buf")
 
-        if cpu_base is not None:
-            current_cpu = _process_cpu_time(pid)
-            if current_cpu is not None and (current_cpu - cpu_base) > cpu_limit_s:
-                return (
-                    None,
-                    RunErrorKind.TIMEOUT,
-                    f"CPU time {current_cpu - cpu_base:.3f}s exceeded limit {cpu_limit_s:.2f}s",
-                )
+    def __init__(self, reader_fd: int) -> None:
+        os.set_blocking(reader_fd, False)
+        self._fd = reader_fd
+        self._buf = bytearray()
 
-        if rss_limit_bytes is not None:
-            rss = _process_rss_bytes(pid)
-            if rss is not None and rss > rss_limit_bytes:
-                return (
-                    None,
-                    RunErrorKind.MEMORY_LIMIT,
-                    f"RSS {rss / (1 << 20):.1f} MiB exceeded limit {rss_limit_bytes / (1 << 20):.0f} MiB",
-                )
-
-        timeout = min(_POLL_INTERVAL_S, max(0.0, wall_deadline - now))
-        ready, _, _ = select.select([reader_fd], [], [], timeout)
-        if not ready:
-            continue
-
-        try:
-            chunk = os.read(reader_fd, 65536)
-        except BlockingIOError:
-            continue
-        except OSError as exc:
-            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
-                continue
-            return None, None, f"pipe read failed: {exc}"
-
-        if not chunk:
-            if not buf:
-                return None, None, "worker closed pipe without response"
-            return None, None, "worker closed pipe with truncated frame"
-
-        buf.extend(chunk)
-        if expected_len is None and len(buf) >= 8:
+    def read_frame(
+        self,
+        *,
+        pid: int,
+        cpu_base: float | None,
+        cpu_limit_s: float,
+        wall_deadline: float,
+        rss_limit_bytes: int | None,
+    ) -> tuple[dict[str, Any] | None, RunErrorKind | None, str]:
+        """Read one length-prefixed JSON frame while enforcing CPU, wall, and RSS caps."""
+        buf = self._buf
+        expected_len: int | None = None
+        if len(buf) >= 8:
             (expected_len,) = struct.unpack(">Q", buf[:8])
             if expected_len > _MAX_FRAME_BYTES:
                 return None, RunErrorKind.RUNTIME, f"worker response exceeded {_MAX_FRAME_BYTES} bytes"
-        if expected_len is not None and len(buf) >= 8 + expected_len:
-            raw = bytes(buf[8 : 8 + expected_len])
+            if len(buf) >= 8 + expected_len:
+                raw = bytes(buf[8 : 8 + expected_len])
+                del buf[: 8 + expected_len]
+                return self._decode(raw)
+
+        while True:
+            now = time.monotonic()
+            if now >= wall_deadline:
+                return (
+                    None,
+                    RunErrorKind.TIMEOUT,
+                    f"execution exceeded wall deadline ({cpu_limit_s:.2f}s CPU cap)",
+                )
+
+            if cpu_base is not None:
+                current_cpu = _process_cpu_time(pid)
+                if current_cpu is not None and (current_cpu - cpu_base) > cpu_limit_s:
+                    return (
+                        None,
+                        RunErrorKind.TIMEOUT,
+                        f"CPU time {current_cpu - cpu_base:.3f}s exceeded limit {cpu_limit_s:.2f}s",
+                    )
+
+            if rss_limit_bytes is not None:
+                rss = _process_rss_bytes(pid)
+                if rss is not None and rss > rss_limit_bytes:
+                    return (
+                        None,
+                        RunErrorKind.MEMORY_LIMIT,
+                        f"RSS {rss / (1 << 20):.1f} MiB exceeded limit {rss_limit_bytes / (1 << 20):.0f} MiB",
+                    )
+
+            timeout = min(_POLL_INTERVAL_S, max(0.0, wall_deadline - now))
+            ready, _, _ = select.select([self._fd], [], [], timeout)
+            if not ready:
+                continue
+
             try:
-                obj = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                return None, RunErrorKind.RUNTIME, f"malformed JSON from worker: {exc}"
-            if not isinstance(obj, dict):
-                return None, RunErrorKind.RUNTIME, "worker reply must be a JSON object"
-            return obj, None, ""
+                chunk = os.read(self._fd, 65536)
+            except BlockingIOError:
+                continue
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    continue
+                return None, None, f"pipe read failed: {exc}"
+
+            if not chunk:
+                if not buf:
+                    return None, None, "worker closed pipe without response"
+                return None, None, "worker closed pipe with truncated frame"
+
+            buf.extend(chunk)
+            if expected_len is None and len(buf) >= 8:
+                (expected_len,) = struct.unpack(">Q", buf[:8])
+                if expected_len > _MAX_FRAME_BYTES:
+                    return (
+                        None,
+                        RunErrorKind.RUNTIME,
+                        f"worker response exceeded {_MAX_FRAME_BYTES} bytes",
+                    )
+            if expected_len is not None and len(buf) >= 8 + expected_len:
+                raw = bytes(buf[8 : 8 + expected_len])
+                del buf[: 8 + expected_len]
+                return self._decode(raw)
+
+    @staticmethod
+    def _decode(raw: bytes) -> tuple[dict[str, Any] | None, RunErrorKind | None, str]:
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return None, RunErrorKind.RUNTIME, f"malformed JSON from worker: {exc}"
+        if not isinstance(obj, dict):
+            return None, RunErrorKind.RUNTIME, "worker reply must be a JSON object"
+        return obj, None, ""
 
 
 def _build_worker_env(hash_seed: int) -> dict[str, str]:
@@ -1724,9 +2192,15 @@ def _run_once(
     config: RunConfig,
     hash_seed: int,
 ) -> RunResult:
+    import secrets
+
     cpu_limit_s = config.cpu_limit_s if config.cpu_limit_s is not None else default_cpu_limit_s(n)
     work_limit = config.work_limit if config.work_limit is not None else default_work_limit(n)
     rss_limit_bytes = config.rss_limit_mb * (1 << 20)
+    stream_steps = (
+        mode is RunMode.SEQUENTIAL and not config.open_loop and observed_values is not None
+    )
+    reply_token = secrets.token_hex(16)
 
     its_reader, writer_fd = os.pipe()
     reader_fd, its_writer = os.pipe()
@@ -1760,6 +2234,7 @@ def _run_once(
 
         writer_file = os.fdopen(writer_fd, "wb")
         writer_fd = -1
+        pipe_reader = _MonitoredPipeReader(reader_fd)
 
         init_payload: dict[str, Any] = {
             "confinement_source": _package_source("confinement.py"),
@@ -1773,8 +2248,7 @@ def _run_once(
         _write_frame(writer_file, init_payload)
 
         # Phase 1: wait for worker confinement confirmation before sending submission code.
-        ready_msg, err_kind, err_detail = _read_frame_monitored(
-            reader_fd,
+        ready_msg, err_kind, err_detail = pipe_reader.read_frame(
             pid=proc.pid,
             cpu_base=None,
             cpu_limit_s=15.0,
@@ -1788,7 +2262,11 @@ def _run_once(
             )
         if not ready_msg.get("ok"):
             kind_str = str(ready_msg.get("error_kind", RunErrorKind.CONFINEMENT.value))
-            kind = RunErrorKind(kind_str) if kind_str in {k.value for k in RunErrorKind} else RunErrorKind.CONFINEMENT
+            kind = (
+                RunErrorKind(kind_str)
+                if kind_str in {k.value for k in RunErrorKind}
+                else RunErrorKind.CONFINEMENT
+            )
             raise ProgramRunError(kind, str(ready_msg.get("detail", "confinement failed")))
         confined = bool(ready_msg.get("confined", False))
         if config.confine and not confined:
@@ -1796,7 +2274,8 @@ def _run_once(
 
         cpu_base = _process_cpu_time(proc.pid)
 
-        # Phase 2: transmit submission task and immediately close writer so child cannot stall reading.
+        # Phase 2: transmit submission task. Never send observed_values up front:
+        # in sequential mode they are streamed one step at a time AFTER each pred_t.
         task_payload: dict[str, Any] = {
             "source": erased_source,
             "mode": mode.value,
@@ -1804,31 +2283,136 @@ def _run_once(
             "arity": arity,
             "n": n,
             "shape": list(shape),
-            "observed_values": (
-                None
-                if (mode is RunMode.BATCH or config.open_loop or observed_values is None)
-                else list(observed_values)
-            ),
-            "exponents": None if exponents is None else list(exponents),
+            "exponents": None if (exponents is None or stream_steps) else list(exponents),
             "rounding": rounding.value,
             "quantum": [quantum[0], quantum[1]],
             "work_limit": work_limit,
             "rss_limit_bytes": rss_limit_bytes,
             "open_loop": config.open_loop,
+            "stream_steps": stream_steps,
+            "reply_token": reply_token,
         }
         _write_frame(writer_file, task_payload)
-        writer_file.close()
-        writer_file = None
+        if not stream_steps:
+            writer_file.close()
+            writer_file = None
 
         wall_budget = max(cpu_limit_s * 3.0, cpu_limit_s + 5.0)
-        reply, mon_err_kind, mon_err_detail = _read_frame_monitored(
-            reader_fd,
-            pid=proc.pid,
-            cpu_base=cpu_base,
-            cpu_limit_s=cpu_limit_s,
-            wall_deadline=time.monotonic() + wall_budget,
-            rss_limit_bytes=rss_limit_bytes,
-        )
+        wall_deadline = time.monotonic() + wall_budget
+        reply: dict[str, Any] | None = None
+        mon_err_kind: RunErrorKind | None = None
+        mon_err_detail = ""
+        streamed_preds: list[float] = []
+        streamed_qpreds: list[str] | None = [] if exponents is not None else None
+        prev_py_steps = 0
+        prev_c_work = 0
+
+        if stream_steps:
+            assert observed_values is not None
+            assert writer_file is not None
+            step_writer = writer_file
+            step_failed = False
+            for t in range(n):
+                step_msg, mon_err_kind, mon_err_detail = pipe_reader.read_frame(
+                    pid=proc.pid,
+                    cpu_base=cpu_base,
+                    cpu_limit_s=cpu_limit_s,
+                    wall_deadline=wall_deadline,
+                    rss_limit_bytes=rss_limit_bytes,
+                )
+                if mon_err_kind is not None or step_msg is None:
+                    step_failed = True
+                    break
+                if step_msg.get("ok") is False:
+                    reply = step_msg
+                    step_failed = True
+                    break
+                if step_msg.get("token") != reply_token:
+                    mon_err_kind = RunErrorKind.CONFINEMENT
+                    mon_err_detail = "worker step reply failed token verification"
+                    step_failed = True
+                    break
+                if step_msg.get("step") != t:
+                    mon_err_kind = RunErrorKind.CONFINEMENT
+                    mon_err_detail = f"unexpected step index {step_msg.get('step')!r} (expected {t})"
+                    step_failed = True
+                    break
+                raw_pred = step_msg.get("pred")
+                if (
+                    isinstance(raw_pred, bool)
+                    or not isinstance(raw_pred, (int, float))
+                    or not math.isfinite(raw_pred)
+                ):
+                    mon_err_kind = RunErrorKind.BAD_RETURN
+                    mon_err_detail = f"step {t}: prediction is not a finite real number"
+                    step_failed = True
+                    break
+                step_py = step_msg.get("py_steps")
+                step_cw = step_msg.get("c_work")
+                if (
+                    isinstance(step_py, bool)
+                    or not isinstance(step_py, int)
+                    or isinstance(step_cw, bool)
+                    or not isinstance(step_cw, int)
+                    or step_py < 1
+                    or step_py < prev_py_steps
+                    or step_cw < prev_c_work
+                ):
+                    mon_err_kind = RunErrorKind.CONFINEMENT
+                    mon_err_detail = f"step {t}: non-monotonic work counter detected"
+                    step_failed = True
+                    break
+                if step_py + step_cw > work_limit:
+                    mon_err_kind = RunErrorKind.WORK_LIMIT
+                    mon_err_detail = f"work units {step_py + step_cw} exceeded limit {work_limit}"
+                    step_failed = True
+                    break
+                prev_py_steps = step_py
+                prev_c_work = step_cw
+
+                pred = _normalize_float_value(float(raw_pred))
+                streamed_preds.append(pred)
+                if exponents is not None:
+                    qdec = _quantize_on_quantum(pred, exponents[t], rounding, quantum)
+                    assert streamed_qpreds is not None
+                    streamed_qpreds.append(str(qdec))
+                    fed_pred = _normalize_float_value(float(qdec))
+                else:
+                    fed_pred = pred
+
+                try:
+                    if t < n - 1:
+                        obs_val = observed_values[t]
+                        if obs_val is not None:
+                            _write_frame(step_writer, {"feed": obs_val, "obs": True})
+                        else:
+                            _write_frame(step_writer, {"feed": fed_pred, "obs": False})
+                    else:
+                        _write_frame(step_writer, {"done": True})
+                        step_writer.close()
+                        writer_file = None
+                except OSError as exc:
+                    mon_err_kind = None
+                    mon_err_detail = f"failed writing step feedback: {exc}"
+                    step_failed = True
+                    break
+
+            if not step_failed:
+                reply, mon_err_kind, mon_err_detail = pipe_reader.read_frame(
+                    pid=proc.pid,
+                    cpu_base=cpu_base,
+                    cpu_limit_s=cpu_limit_s,
+                    wall_deadline=wall_deadline,
+                    rss_limit_bytes=rss_limit_bytes,
+                )
+        else:
+            reply, mon_err_kind, mon_err_detail = pipe_reader.read_frame(
+                pid=proc.pid,
+                cpu_base=cpu_base,
+                cpu_limit_s=cpu_limit_s,
+                wall_deadline=wall_deadline,
+                rss_limit_bytes=rss_limit_bytes,
+            )
 
         # Terminate if still running and reap with kernel rusage.
         with contextlib.suppress(ProcessLookupError):
@@ -1882,6 +2466,12 @@ def _run_once(
                 mon_err_detail or "worker exited without producing a result",
             )
 
+        if reply.get("token") != reply_token:
+            raise ProgramRunError(
+                RunErrorKind.CONFINEMENT,
+                "worker reply failed token verification",
+            )
+
         if not reply.get("ok"):
             kind_str = str(reply.get("error_kind", RunErrorKind.RUNTIME.value))
             valid_kinds = {k.value: k for k in RunErrorKind}
@@ -1902,46 +2492,59 @@ def _run_once(
                 f"peak RSS {effective_rss / (1 << 20):.1f} MiB exceeded limit {config.rss_limit_mb} MiB",
             )
 
-        raw_preds = reply.get("predictions")
-        if not isinstance(raw_preds, list) or len(raw_preds) != n:
-            raise ProgramRunError(
-                RunErrorKind.BAD_RETURN,
-                f"worker returned invalid predictions length (expected {n})",
-            )
-        norm_preds: list[float] = []
-        for i, item in enumerate(raw_preds):
-            if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
-                raise ProgramRunError(
-                    RunErrorKind.BAD_RETURN,
-                    f"prediction[{i}] is not a finite real number",
-                )
-            norm_preds.append(_normalize_float_value(float(item)))
-
-        raw_qpreds = reply.get("quantized_predictions")
+        norm_preds: list[float]
         quantized_tuple: tuple[str, ...] | None
-        if exponents is not None:
-            if not isinstance(raw_qpreds, list) or len(raw_qpreds) != n or not all(
-                isinstance(s, str) for s in raw_qpreds
-            ):
+        if stream_steps:
+            if not reply.get("done") or len(streamed_preds) != n:
+                raise ProgramRunError(
+                    RunErrorKind.CONFINEMENT,
+                    "streaming worker ended without completing all steps",
+                )
+            norm_preds = streamed_preds
+            quantized_tuple = tuple(streamed_qpreds) if streamed_qpreds is not None else None
+        else:
+            raw_preds = reply.get("predictions")
+            if not isinstance(raw_preds, list) or len(raw_preds) != n:
                 raise ProgramRunError(
                     RunErrorKind.BAD_RETURN,
-                    "worker returned malformed quantized predictions",
+                    f"worker returned invalid predictions length (expected {n})",
                 )
-            quantized_tuple = tuple(raw_qpreds)
-        else:
-            quantized_tuple = None
+            norm_preds = []
+            for i, item in enumerate(raw_preds):
+                if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
+                    raise ProgramRunError(
+                        RunErrorKind.BAD_RETURN,
+                        f"prediction[{i}] is not a finite real number",
+                    )
+                norm_preds.append(_normalize_float_value(float(item)))
+
+            raw_qpreds = reply.get("quantized_predictions")
+            if exponents is not None:
+                if not isinstance(raw_qpreds, list) or len(raw_qpreds) != n or not all(
+                    isinstance(s, str) for s in raw_qpreds
+                ):
+                    raise ProgramRunError(
+                        RunErrorKind.BAD_RETURN,
+                        "worker returned malformed quantized predictions",
+                    )
+                quantized_tuple = tuple(raw_qpreds)
+            else:
+                quantized_tuple = None
 
         py_steps = reply.get("py_steps")
         c_work = reply.get("c_work")
         if (
             isinstance(py_steps, bool)
             or not isinstance(py_steps, int)
-            or py_steps < 0
+            or py_steps < max(1, prev_py_steps)
             or isinstance(c_work, bool)
             or not isinstance(c_work, int)
-            or c_work < 0
+            or c_work < prev_c_work
         ):
-            raise ProgramRunError(RunErrorKind.RUNTIME, "worker returned invalid work counts")
+            raise ProgramRunError(
+                RunErrorKind.CONFINEMENT,
+                "worker returned invalid or below-minimum work counts",
+            )
 
         work_units = py_steps + c_work
         if work_units > work_limit:

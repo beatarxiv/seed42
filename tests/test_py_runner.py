@@ -324,9 +324,71 @@ def predict(earlier):
             "                    if s2.__name__ == 'FileIO':\n"
             "                        s2('/etc/passwd')\n"
             "    return [0.0] * n\n",
-            RunErrorKind.RUNTIME,
+            RunErrorKind.CONFINEMENT,
         ),
         ("import typing\ndef generate(n):\n    return [float(len(typing.sys.modules))] * n\n", RunErrorKind.RUNTIME),
+        (
+            "def generate(n):\n"
+            "    try:\n"
+            "        1 / 0\n"
+            "    except ZeroDivisionError as exc:\n"
+            "        tb = getattr(exc, '__trace' + 'back__')\n"
+            "        f = getattr(tb, 'tb_' + 'frame')\n"
+            "        while f is not None:\n"
+            "            loc = getattr(f, 'f_' + 'locals')\n"
+            "            if 'tracker' in loc:\n"
+            "                loc['tracker'].py_steps = 1\n"
+            "            f = getattr(f, 'f_' + 'back')\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
+        (
+            "def generate(n):\n"
+            "    try:\n"
+            "        1 / 0\n"
+            "    except ZeroDivisionError as exc:\n"
+            "        tb = getattr(exc, '__trace' + 'back__')\n"
+            "        f = getattr(tb, 'tb_' + 'frame')\n"
+            "        while f is not None:\n"
+            "            loc = getattr(f, 'f_' + 'locals')\n"
+            "            g = getattr(f, 'f_' + 'globals')\n"
+            "            if 'writer' in loc and '_write_frame' in g:\n"
+            "                g['_write_frame'](loc['writer'], {'ok': True, 'predictions': [99.0]*n, 'py_steps': 1, 'c_work': 0})\n"
+            "            f = getattr(f, 'f_' + 'back')\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
+        (
+            "import operator\n"
+            "def generate(n):\n"
+            "    try:\n"
+            "        1 / 0\n"
+            "    except ZeroDivisionError as exc:\n"
+            "        operator.attrgetter('__trace' + 'back__.tb_' + 'frame')(exc)\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
+        (
+            "def generate(n):\n"
+            "    try:\n"
+            "        1 / 0\n"
+            "    except ZeroDivisionError as exc:\n"
+            "        object.__getattribute__(exc, '__trace' + 'back__')\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
+        (
+            "def generate(n):\n"
+            "    try:\n"
+            "        1 / 0\n"
+            "    except ZeroDivisionError as exc:\n"
+            "        try:\n"
+            "            getattr(exc, '__trace' + 'back__')\n"
+            "        except BaseException:\n"
+            "            pass\n"
+            "    return [0.0] * n\n",
+            RunErrorKind.CONFINEMENT,
+        ),
     ],
 )
 def test_confinement_blocks_escape_and_disallowed_imports(
@@ -335,6 +397,43 @@ def test_confinement_blocks_escape_and_disallowed_imports(
     with pytest.raises(ProgramRunError) as exc_info:
         run_python_program(source, mode="batch", entrypoint_name="generate", arity=1, n=3)
     assert exc_info.value.kind is expected_kind
+
+
+@pytest.mark.usefixtures("linux_confined")
+def test_sequential_blocks_future_observation_peeking() -> None:
+    """Future observations stay in parent memory; frame/traceback peeks fail with CONFINEMENT."""
+    peeks = (
+        "def predict(earlier):\n"
+        "    try:\n"
+        "        1 / 0\n"
+        "    except ZeroDivisionError as exc:\n"
+        "        tb = getattr(exc, '__trace' + 'back__')\n"
+        "        f = getattr(tb, 'tb_' + 'frame')\n"
+        "        while f is not None:\n"
+        "            loc = getattr(f, 'f_' + 'locals')\n"
+        "            if 'observed_values' in loc:\n"
+        "                return float(loc['observed_values'][len(earlier)])\n"
+        "            f = getattr(f, 'f_' + 'back')\n"
+        "    return 0.0\n",
+        "def predict(earlier):\n"
+        "    try:\n"
+        "        1 / 0\n"
+        "    except ZeroDivisionError as exc:\n"
+        "        f = exc.__traceback__.tb_frame.f_back\n"
+        "        return float(f.f_locals.get('n', 0))\n"
+        "    return 0.0\n",
+    )
+    for src in peeks:
+        with pytest.raises(ProgramRunError) as exc_info:
+            run_python_program(
+                src,
+                mode="sequential",
+                entrypoint_name="predict",
+                arity=1,
+                n=5,
+                observed_values=(11.0, 22.0, 33.0, 44.0, 55.0),
+            )
+        assert exc_info.value.kind is RunErrorKind.CONFINEMENT
 
 
 @pytest.mark.usefixtures("linux_confined")
@@ -626,3 +725,66 @@ def generate(n):
             config=RunConfig(check_determinism=True),
         )
     assert exc_info.value.kind is RunErrorKind.NONDETERMINISTIC
+
+
+# ----------------------------------------- Scientific Callables & Methods (NumPy / SciPy)
+def test_costed_callable_preserves_ufunc_and_distribution_methods() -> None:
+    """Verify callable objects with methods (like NumPy ufuncs & SciPy stats) keep methods & bill work."""
+    import types
+    from seed42.py_runner import _WorkTracker, _build_costed_module
+
+    class _StubDist:
+        identity = 0
+
+        def __call__(self, loc: float = 0.0) -> "_StubDist":
+            self._loc = loc
+            return self
+
+        def ppf(self, q: float) -> float:
+            return float(getattr(self, "_loc", 0.0)) + q
+
+        def reduce(self, xs: list[float]) -> float:
+            return sum(xs)
+
+    mod = types.ModuleType("demo_sci")
+    mod.norm = _StubDist()  # type: ignore[attr-defined]
+    tracker = _WorkTracker(work_limit=10_000)
+    proxy = _build_costed_module("demo_sci", mod, tracker)
+
+    assert proxy.norm.identity == 0
+    assert proxy.norm.ppf(0.5) == 0.5
+    assert proxy.norm.reduce([1.0, 2.0, 3.0, 4.0]) == 10.0
+    assert proxy.norm(2.0).ppf(0.5) == 2.5
+    assert tracker.c_work >= 6
+    with pytest.raises(AttributeError):
+        tracker.py_steps = 0  # type: ignore[misc]
+
+
+@pytest.mark.usefixtures("linux_confined")
+def test_live_numpy_ufunc_methods_and_scipy_stats_when_installed() -> None:
+    pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    src = """
+import numpy as np
+from scipy import integrate, stats
+
+def generate(n):
+    z = float(stats.norm.ppf(0.5))
+    fz = float(stats.norm(loc=2.0, scale=3.0).ppf(0.5))
+    red = float(np.add.reduce(np.arange(10)))
+    acc = float(np.add.accumulate(np.array([1.0, 2.0, 3.0]))[-1])
+    out = float(np.add.outer(np.array([1.0, 2.0]), np.array([3.0, 4.0])).sum())
+    area = float(integrate.quad(lambda x: 1.0, 0.0, 1.0)[0])
+    return [z + fz + red + acc + out + area] * n
+"""
+    res = run_python_program(
+        src,
+        mode="batch",
+        entrypoint_name="generate",
+        arity=1,
+        n=4,
+        config=RunConfig(check_determinism=True),
+    )
+    assert res.confined is True
+    assert all(abs(v - 74.0) < 1e-9 for v in res.predictions)
+    assert res.c_work > 0

@@ -34,7 +34,7 @@ RUN pip install --no-cache-dir --only-binary=:all: \
     rm -rf "${SCIPY_DATASETS}" && \
     python3 -c "import importlib.util, numpy as np, scipy.special, scipy.stats, scipy.signal, scipy.interpolate, scipy.optimize, scipy.linalg, scipy.integrate, scipy.fft; assert importlib.util.find_spec('scipy.datasets') is None; assert float(np.dot(np.ones(2), np.ones(2))) == 2.0"
 
-COPY pyproject.toml /app/pyproject.toml
+COPY pyproject.toml README.md LICENSE /app/
 COPY seed42 /app/seed42
 
 RUN pip install --no-cache-dir --no-deps /app && \
