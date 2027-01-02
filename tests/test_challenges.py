@@ -15,8 +15,14 @@ from scripts.credits import Attribution, Kind, Status, publish_credits
 from scripts.publish_datasets import collect_pages
 from scripts.results import results, write_index
 from scripts.standings import standings
+from seed42 import confinement
 from seed42.challenges import (
     BOARD_SCHEMA,
+    DGP_V2_SCHEMA,
+    MAX_PROGRAM_V2_BYTES,
+    PROGRAM_V2_SCHEMA,
+    SOLUTION_SCHEMA,
+    SOLUTION_V2_SCHEMA,
     BoardEntry,
     ChallengeError,
     Rejection,
@@ -27,13 +33,26 @@ from seed42.challenges import (
     load_board,
     load_solution,
     main,
+    parse_solution,
     withheld_digest,
 )
-from seed42.dgp import DGP, DGPError
-from seed42.plant import PlantKey, PlantSpec, SearchBudgetHint, make_plant_from_program
-from seed42.program import baseline_bits
+from seed42.dgp import DGP, DGPError, MAX_RECORD_BYTES
+from seed42.plant import (
+    PlantChallenge,
+    PlantKey,
+    PlantSpec,
+    SearchBudgetHint,
+    compute_challenge_digest,
+    make_plant_from_program,
+    make_target,
+    round_value,
+)
+from seed42.program import PROGRAM_SCHEMA, baseline_bits
+from seed42.py_runner import RunConfig
+from seed42.py_scorer import score_python_program
 from seed42.seal import CommitmentError, check_reveal, seal_commitment
-from seed42.target import Precision, PrecisionKind
+from seed42.storage import describe_storage_v2
+from seed42.target import Precision, PrecisionKind, RoundingRule
 from seed42.witness import parse_value
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -292,3 +311,421 @@ def test_batch_grades_the_same_draft_and_counts_only_the_shortest_success(
     assert checks["stale.json"]["verdict"] is None
     assert checks["miss.json"]["verdict"]["withheld_match"] is False
     assert Rejection(checks["partial.json"]["verdict"]["rejection"]) is Rejection.VISIBLE_MISMATCH
+
+
+@pytest.fixture
+def linux_confined() -> None:
+    try:
+        confinement.check_available()
+    except confinement.ConfinementError as exc:
+        pytest.skip(str(exc))
+
+
+def _make_rrng_board(directory: Path) -> tuple[BoardEntry, PlantKey]:
+    directory.mkdir()
+    spec = PlantSpec(
+        plant_id="open-rrng-v2",
+        family="hidden",
+        total_shape=(60,),
+        precision=Precision(PrecisionKind.FIXED_DECIMALS, 2),
+        withheld_indices=(10, 11, 12, 13, 14, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59),
+    )
+    challenge, key = make_plant_from_program(
+        spec,
+        "100 + 15 * r_rnorm(987654, 60)",
+        stream="r_mt:rnorm",
+        hidden_seed=987654,
+    )
+    (directory / f"{key.plant_id}.json").write_text(challenge.to_json(), encoding="utf-8")
+    manifest = {
+        "schema": BOARD_SCHEMA,
+        "challenges": [
+            {
+                "plant_id": key.plant_id,
+                "challenge_digest": key.challenge_digest,
+                "withheld_sha256": withheld_digest(key.challenge_digest, key.withheld_values),
+                "key_commitment": seal_commitment(key.to_dict(), "s" * 32)["commitment"],
+            }
+        ],
+    }
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return load_board(directory)[key.plant_id], key
+
+
+def _make_recurrence_entry() -> tuple[BoardEntry, tuple[str, ...]]:
+    n = 60
+    precision = Precision(PrecisionKind.FIXED_DECIMALS, 2)
+    rounding = RoundingRule.HALF_EVEN
+    withheld = (8, 9, 10, 11, 12, 30, 31, 32, 33, 34, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59)
+    withheld_set = set(withheld)
+    visible = tuple(i for i in range(n) if i not in withheld_set)
+
+    series: list[float] = []
+    full_values = []
+    for t in range(n):
+        if t == 0:
+            raw = 10.0
+        elif t == 1:
+            raw = 25.0
+        else:
+            raw = 1.35 * series[-1] - 0.92 * series[-2] + 5.0
+        val = round_value(raw, -2, rounding, fixed_decimals=2)
+        full_values.append(val)
+        series.append(float(val.decimal))
+
+    visible_values = tuple(full_values[i] for i in visible)
+    withheld_values = tuple(full_values[i] for i in withheld)
+    visible_target = make_target(
+        target_id="open-ar2-seq",
+        shape=(len(visible),),
+        selection="visible slice of recurrence challenge",
+        precision=precision,
+        rounding=rounding,
+        values=visible_values,
+    )
+    hint = SearchBudgetHint()
+    digest = compute_challenge_digest(
+        plant_id="open-ar2-seq",
+        visible_target=visible_target,
+        total_shape=(n,),
+        visible_indices=visible,
+        withheld_indices=withheld,
+        derived_indices=(),
+        grammar_version=PROGRAM_V2_SCHEMA,
+        budget_hint=hint,
+    )
+    challenge = PlantChallenge(
+        plant_id="open-ar2-seq",
+        visible_target=visible_target,
+        total_shape=(n,),
+        visible_indices=visible,
+        withheld_indices=withheld,
+        derived_indices=(),
+        grammar_version=PROGRAM_V2_SCHEMA,
+        budget_hint=hint,
+        challenge_digest=digest,
+    )
+    entry = BoardEntry(
+        challenge=challenge,
+        withheld_sha256=withheld_digest(digest, withheld_values),
+        key_commitment="0" * 64,
+    )
+    return entry, tuple(v.text for v in full_values)
+
+
+def test_v2_solution_schema_validation_and_utf8_size_cap(entry: BoardEntry, tmp_path: Path) -> None:
+    c = entry.challenge
+    base = {
+        "schema": SOLUTION_V2_SCHEMA,
+        "program_schema": PROGRAM_V2_SCHEMA,
+        "plant_id": c.plant_id,
+        "challenge_digest": c.challenge_digest,
+        "solver": "Scout (agent)",
+        "program": "def generate(n):\n    return [0.0] * n\n",
+    }
+    parsed = parse_solution(base)
+    assert parsed.program_schema == PROGRAM_V2_SCHEMA
+    assert parsed.based_on == () and parsed.note == ""
+
+    with_credit = parse_solution({**base, "based_on": ["dgps/prior.json"], "note": "Python replay."})
+    assert with_credit.based_on == ("dgps/prior.json",)
+    assert with_credit.note == "Python replay."
+
+    # Multi-byte UTF-8 comment exceeding 65,536 bytes even when char count is smaller.
+    oversized_utf8 = "def generate(n):\n    return [0.0] * n\n# " + ("é" * (MAX_PROGRAM_V2_BYTES // 2))
+    assert len(oversized_utf8) < MAX_PROGRAM_V2_BYTES
+    assert len(oversized_utf8.encode("utf-8")) > MAX_PROGRAM_V2_BYTES
+
+    for bad in (
+        {**base, "program_schema": PROGRAM_SCHEMA},
+        {k: v for k, v in base.items() if k != "program_schema"},
+        {**base, "extra": 1},
+        {**base, "program": "   \n"},
+        {**base, "program": oversized_utf8},
+        {**base, "based_on": ["dup", "dup"]},
+        {**base, "note": "bad\nnewline"},
+    ):
+        with pytest.raises(ChallengeError):
+            parse_solution(bad)
+
+    with pytest.raises(ChallengeError):
+        Solution(c.plant_id, c.challenge_digest, "t", "x", program_schema="seed42-program/99")
+
+    # v2 files may exceed v1's 32 KiB record cap up to 65,536-byte programs, while v1 files stay capped.
+    large_v2_src = "def generate(n):\n    return [0.0] * n\n# " + ("a" * 40_000)
+    v2_path = tmp_path / "large-v2.json"
+    v2_path.write_text(json.dumps({**base, "program": large_v2_src}), encoding="utf-8")
+    assert v2_path.stat().st_size > MAX_RECORD_BYTES
+    loaded_v2 = load_solution(v2_path)
+    assert loaded_v2.program_schema == PROGRAM_V2_SCHEMA
+
+    v1_path = tmp_path / "large-v1.json"
+    v1_path.write_text(
+        json.dumps({
+            "schema": SOLUTION_SCHEMA,
+            "plant_id": c.plant_id,
+            "challenge_digest": c.challenge_digest,
+            "solver": "Scout",
+            "program": "0 + " * (MAX_RECORD_BYTES // 4) + "arange(40)",
+        }),
+        encoding="utf-8",
+    )
+    with pytest.raises(ChallengeError):
+        load_solution(v1_path)
+
+
+@pytest.mark.usefixtures("linux_confined")
+def test_v2_batch_rrng_solution_and_mixed_v1_v2_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    board_dir = tmp_path / "open"
+    entry, key = _make_rrng_board(board_dir)
+    c = entry.challenge
+    py_source = (
+        "import seed42_r\n\n"
+        "def generate(n):\n"
+        "    return [100 + 15 * x for x in seed42_r.RRng(987654).rnorm(n)]\n"
+    )
+    expected_score = score_python_program(py_source)
+    expected_baseline = describe_storage_v2(
+        tuple(v.text for v in key.full_target.values),
+        shape=c.total_shape,
+    ).best.bits
+
+    submissions = tmp_path / "subs"
+    submissions.mkdir()
+    v2_sol_file = submissions / "v2-rrng.json"
+    v2_sol_file.write_text(
+        json.dumps({
+            "schema": SOLUTION_V2_SCHEMA,
+            "program_schema": PROGRAM_V2_SCHEMA,
+            "plant_id": c.plant_id,
+            "challenge_digest": c.challenge_digest,
+            "solver": "Python Solver",
+            "program": py_source,
+        }),
+        encoding="utf-8",
+    )
+    v2_dgp_file = submissions / "v2-draft.json"
+    v2_dgp_file.write_text(
+        json.dumps({
+            "schema": DGP_V2_SCHEMA,
+            "program_schema": PROGRAM_V2_SCHEMA,
+            "dataset": c.challenge_digest,
+            "author": "Draft Author",
+            "program": py_source,
+            "based_on": [],
+            "note": "Exact R Mersenne-Twister replay in Python.",
+        }),
+        encoding="utf-8",
+    )
+    v1_sol_file = submissions / "v1-dsl.json"
+    v1_sol_file.write_text(
+        json.dumps({
+            "schema": SOLUTION_SCHEMA,
+            "plant_id": c.plant_id,
+            "challenge_digest": c.challenge_digest,
+            "solver": "DSL Solver",
+            "program": "100 + 15 * r_rnorm(987654, 60)",
+        }),
+        encoding="utf-8",
+    )
+
+    board = load_board(board_dir)
+    loaded = load_solution(v2_sol_file, board=board)
+    verdict = grade_solution(entry, loaded)
+    assert verdict.solved is True
+    assert verdict.rejection is None
+    assert verdict.program_schema == PROGRAM_V2_SCHEMA
+    assert verdict.mode == "batch"
+    assert verdict.visible_exact == c.n_visible == verdict.visible_total
+    assert verdict.withheld_match is True
+    assert verdict.program_bits == expected_score.program_bits
+    assert verdict.speed_bits == 0
+    assert verdict.work_units is not None and verdict.work_units > 0
+    assert verdict.bits_saved == expected_baseline - expected_score.program_bits
+    assert verdict.bits_saved > 0
+
+    # CLI grades mixed v1 + v2 solution files and v2 DGP drafts together seamlessly.
+    assert main(["--board", str(board_dir), "--json", str(submissions)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["accepted_files"], report["solved"], report["withheld_checks"]) == (3, 1, 3)
+    by_name = {Path(f["path"]).name: f["verdict"] for f in report["files"]}
+    assert by_name["v2-rrng.json"]["program_schema"] == PROGRAM_V2_SCHEMA
+    assert by_name["v2-rrng.json"]["speed_bits"] == 0
+    assert by_name["v2-rrng.json"]["mode"] == "batch"
+    assert by_name["v2-draft.json"]["program_schema"] == PROGRAM_V2_SCHEMA
+    assert by_name["v1-dsl.json"]["program_schema"] == PROGRAM_SCHEMA
+    assert by_name["v1-dsl.json"]["speed_bits"] is None
+
+    # Real published board challenge `open-3b4649fd` is also solved cleanly via `seed42_r.RRng`.
+    real_entry = load_board()["open-3b4649fd"]
+    real_py = (
+        "import seed42_r\n\n"
+        "def generate(n):\n"
+        "    rng = seed42_r.RRng(23212383, skip_words=7)\n"
+        "    return sorted(98 + 22.8 * x for x in rng.rnorm(n))\n"
+    )
+    real_verdict = grade_solution(
+        real_entry,
+        Solution(
+            real_entry.challenge.plant_id,
+            real_entry.challenge.challenge_digest,
+            "Python Solver",
+            real_py,
+            program_schema=PROGRAM_V2_SCHEMA,
+        ),
+    )
+    assert real_verdict.solved is True
+    assert real_verdict.withheld_match is True
+    assert real_verdict.speed_bits == 0
+    assert real_verdict.mode == "batch"
+
+
+@pytest.mark.usefixtures("linux_confined")
+def test_v2_sequential_open_loop_recurrence_solves_across_withheld_gaps_without_leakage() -> None:
+    entry, full_texts = _make_recurrence_entry()
+    c = entry.challenge
+    expected_baseline = describe_storage_v2(full_texts, shape=c.total_shape).best.bits
+
+    seq_one_arg = (
+        "def predict(earlier):\n"
+        "    if not earlier:\n"
+        "        return 10.0\n"
+        "    if len(earlier) == 1:\n"
+        "        return 25.0\n"
+        "    return 1.35 * earlier[-1] - 0.92 * earlier[-2] + 5.0\n"
+    )
+    sol_one = Solution(
+        c.plant_id,
+        c.challenge_digest,
+        "Seq Solver",
+        seq_one_arg,
+        program_schema=PROGRAM_V2_SCHEMA,
+    )
+    v1 = grade_solution(entry, sol_one)
+    assert v1.solved is True
+    assert v1.mode == "sequential"
+    assert v1.program_schema == PROGRAM_V2_SCHEMA
+    assert v1.visible_exact == c.n_visible
+    assert v1.withheld_match is True
+    assert v1.speed_bits == 0
+    assert v1.work_units is not None and v1.work_units > 0
+    assert v1.program_bits == score_python_program(seq_one_arg).program_bits
+    assert v1.bits_saved == expected_baseline - v1.program_bits
+    assert v1.bits_saved > 0
+
+    # Zero-leakage proof: even if a caller passes open_loop=False, grade_solution forces
+    # open_loop=True with observed_values=None so `any(observed)` is strictly False.
+    seq_two_arg = (
+        "def predict(earlier, observed):\n"
+        "    if any(observed):\n"
+        "        return -99999.0\n"
+        "    if not earlier:\n"
+        "        return 10.0\n"
+        "    if len(earlier) == 1:\n"
+        "        return 25.0\n"
+        "    return 1.35 * earlier[-1] - 0.92 * earlier[-2] + 5.0\n"
+    )
+    sol_two = Solution(
+        c.plant_id,
+        c.challenge_digest,
+        "Seq Solver",
+        seq_two_arg,
+        program_schema=PROGRAM_V2_SCHEMA,
+    )
+    v2 = grade_solution(entry, sol_two, run_config=RunConfig(open_loop=False))
+    assert v2.solved is True
+    assert v2.mode == "sequential"
+    assert v2.withheld_match is True
+    assert v2.speed_bits == 0
+
+
+@pytest.mark.usefixtures("linux_confined")
+def test_v2_rejects_disallowed_imports_wrong_withheld_memorization_and_caps(tmp_path: Path) -> None:
+    entry, key = _make_rrng_board(tmp_path / "open")
+    c = entry.challenge
+    full_floats = [float(v.decimal) for v in key.full_target.values]
+    wrong_withheld_vals = list(full_floats)
+    for idx in c.withheld_indices:
+        wrong_withheld_vals[idx] = 0.0
+
+    def sol(src: str) -> Solution:
+        return Solution(c.plant_id, c.challenge_digest, "Tester", src, program_schema=PROGRAM_V2_SCHEMA)
+
+    cases: list[tuple[str, RunConfig | None, Rejection, bool | None]] = [
+        (
+            "import os\ndef generate(n):\n    return [0.0] * n\n",
+            None,
+            Rejection.DISALLOWED_IMPORT,
+            None,
+        ),
+        (
+            "import zlib\ndef generate(n):\n    return [0.0] * n\n",
+            None,
+            Rejection.DISALLOWED_IMPORT,
+            None,
+        ),
+        (
+            "def generate(n):\n    return [0.0] * (n - 1)\n",
+            None,
+            Rejection.INVALID_PROGRAM,
+            None,
+        ),
+        (
+            "def generate(n):\n    return [100.0] * n\n",
+            None,
+            Rejection.VISIBLE_MISMATCH,
+            None,
+        ),
+        (
+            f"def generate(n):\n    return {wrong_withheld_vals!r}[:n]\n",
+            None,
+            Rejection.WITHHELD_MISMATCH,
+            False,
+        ),
+        (
+            f"def generate(n):\n    return {full_floats!r}[:n]\n",
+            None,
+            Rejection.NOT_SHORTER,
+            True,
+        ),
+        (
+            "import seed42_r\ndef generate(n):\n    return seed42_r.RRng(42, skip_words=10_000_000).runif(n)\n",
+            RunConfig(work_limit=10_000),
+            Rejection.WORK_LIMIT,
+            None,
+        ),
+        (
+            "def generate(n):\n    x = 0\n    for i in range(50_000_000):\n        x ^= i\n    return [float(x)] * n\n",
+            RunConfig(work_limit=10**9, cpu_limit_s=0.15),
+            Rejection.TIMEOUT,
+            None,
+        ),
+    ]
+    for src, cfg, expected_rejection, expected_withheld in cases:
+        verdict = grade_solution(entry, sol(src), run_config=cfg)
+        assert verdict.solved is False
+        assert verdict.rejection is expected_rejection
+        assert verdict.withheld_match is expected_withheld
+        assert verdict.program_schema == PROGRAM_V2_SCHEMA
+
+    # Speed penalty counts against the baseline: burning work above W_0 * n can make an exact
+    # short program lose on `program_bits + speed_bits` -> Rejection.NOT_SHORTER.
+    slow_exact = (
+        "import seed42_r\n\n"
+        "def generate(n):\n"
+        "    t = 0\n"
+        "    for i in range(200_000):\n"
+        "        t += i\n"
+        "    return [100 + 15 * x + (t * 0) for x in seed42_r.RRng(987654).rnorm(n)]\n"
+    )
+    slow_verdict = grade_solution(
+        entry,
+        sol(slow_exact),
+        run_config=RunConfig(w0_per_obs=1, alpha=50.0, work_limit=2_000_000),
+    )
+    assert slow_verdict.rejection is Rejection.NOT_SHORTER
+    assert slow_verdict.withheld_match is True
+    assert slow_verdict.speed_bits is not None and slow_verdict.speed_bits > 0
+    assert slow_verdict.bits_saved is not None and slow_verdict.bits_saved <= 0
