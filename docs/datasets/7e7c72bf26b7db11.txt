@@ -1,0 +1,3 @@
+Antarctic monthly sea ice extent
+Satellite measurements map sea ice around Antarctica every day and count grid cells with at least 15% ice cover, reported as monthly averages in millions of square kilometres from January 1989 through December 2026. Values swing each year from summer lows near 2 million km² to winter peaks above 19 million km². The satellite data source changed in 2025.
+After decades of gentle growth, Antarctic sea ice plunged in 2016 and again in 2023. How well can a short program explain all 456 monthly readings?

@@ -1,0 +1,3 @@
+Central England monthly temperature
+Meteorologists compiled monthly mean air temperatures in degrees Celsius for Central England from January 1659 through December 2026, one value per month in chronological order. Earlier centuries rely on historical diaries and thermometer records whose reported precision changed over time.
+How much of the swing across seasons, colder centuries, and recent warming can a short program explain across 368 years?

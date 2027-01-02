@@ -1,0 +1,3 @@
+Daily US births
+These 3,652 numbers count babies born each day in the United States from January 1, 2005 (a Saturday) through December 31, 2014 (a Wednesday), as compiled from Social Security Administration records. The first reading, 7,317, is New Year's Day 2005; busy weekdays reach over 15,000.
+How much of the daily rhythm across weeks, seasons, holidays, and a ten-year demographic shift can a compact program capture?

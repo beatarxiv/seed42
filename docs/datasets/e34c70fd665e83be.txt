@@ -1,0 +1,3 @@
+Oxford monthly high and low temperatures
+For 147 complete years from January 1861 through December 2007, observers in Oxford recorded the average daily high and low temperatures in degrees Celsius for every month without a single missing or estimated entry. The first row holds all 1,764 monthly highs in chronological order, followed by the 1,764 matching monthly lows in the second row.
+Once you know the monthly highs, how well can a compact program account for both the seasonal cycle and the matching lows?

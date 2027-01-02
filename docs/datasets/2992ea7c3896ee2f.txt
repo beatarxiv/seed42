@@ -1,0 +1,3 @@
+Desert Rock hourly solar irradiance
+A pyranometer at NOAA's Desert Rock observatory in southern Nevada (36.624°N, 116.019°W) measured downwelling solar irradiance in watts per square metre at the top of every UTC hour from June 1 through August 31, 2025. Night readings sit slightly below zero from infrared cooling of the sensor dome, while midday readings pass 1,200 W/m².
+How much of these 2,208 hourly readings can solar geometry and clear-sky physics predict without seeing past values, and how much more comes from tracking passing clouds?

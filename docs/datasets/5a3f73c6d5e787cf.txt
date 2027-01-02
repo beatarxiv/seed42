@@ -1,0 +1,3 @@
+Netherlands population by age and year
+Each year on January 1, from 1990 through 2024, Eurostat records how many people lived in the Netherlands at each single year of age from 0 through 84. Each row is one calendar year and each column is one age, starting with 187,501 infants under age 1 in 1990.
+Each row looks at a new year and each column looks at a different age. What rule connects one year's counts to the next?
